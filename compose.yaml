@@ -1,0 +1,55 @@
+name: kraken-pulse
+services:
+  postgres:
+    image: postgres:16-bookworm
+    environment:
+      POSTGRES_DB: pulse
+      POSTGRES_USER: pulse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-paper-only}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pulse -d pulse"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+  trader:
+    build: .
+    environment:
+      DATABASE_URL: postgresql://pulse:${POSTGRES_PASSWORD:-local-paper-only}@postgres:5432/pulse?connect_timeout=5&tcp_user_timeout=5000&keepalives_idle=5&keepalives_interval=2&keepalives_count=2
+      FEED_MODE: ${FEED_MODE:-kraken}
+      INITIAL_CAPITAL: ${INITIAL_CAPITAL:-10000}
+      TAKER_FEE_BPS: ${TAKER_FEE_BPS:-80}
+      SLIPPAGE_BPS: ${SLIPPAGE_BPS:-2}
+      MAX_POSITION_USD: ${MAX_POSITION_USD:-1000}
+      RISK_PER_TRADE_PCT: ${RISK_PER_TRADE_PCT:-0.25}
+      MAX_DRAWDOWN_PCT: ${MAX_DRAWDOWN_PCT:-3}
+      MAX_SPREAD_BPS: ${MAX_SPREAD_BPS:-8}
+      EDGE_BUFFER_BPS: ${EDGE_BUFFER_BPS:-5}
+      STOP_BPS: ${STOP_BPS:-35}
+      TAKE_PROFIT_BPS: ${TAKE_PROFIT_BPS:-220}
+      MAX_HOLD_SECONDS: ${MAX_HOLD_SECONDS:-120}
+      COOLDOWN_SECONDS: ${COOLDOWN_SECONDS:-15}
+      WARMUP_SECONDS: ${WARMUP_SECONDS:-30}
+      STALE_MS: ${STALE_MS:-5000}
+      DECISION_MS: ${DECISION_MS:-100}
+      FILL_LATENCY_MS: ${FILL_LATENCY_MS:-100}
+    ports: ["${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-3001}:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    read_only: true
+    tmpfs: ["/tmp:size=16m"]
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]
+    # Deliberately do not restart automatically: a risk halt/failure must not reset the paper account unnoticed.
+    restart: "no"
+    mem_limit: 256m
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+volumes:
+  postgres_data:
