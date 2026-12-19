@@ -14,6 +14,10 @@ const fs=require('node:fs');
   assert.equal((await page.request.get(base+'/api/session?id=invalid')).status(),400);
   assert.equal((await page.request.get(base+'/healthz')).status(),200);
   assert.equal(await page.locator('.market-card').count(),2);
+  assert.equal(await page.locator('.market-card .signal').count(),12);
+  const current=await (await page.request.get(base+'/api/state')).json();
+  assert.equal(current.strategy_version,'pulse-multiwindow-v2');
+  for(const m of current.markets){assert(Number.isFinite(m.flow_alignment));assert(Number.isFinite(m.quote_response));assert(Number.isFinite(m.cost_coverage));}
   await page.locator('[data-window="60"]').click();
   await page.locator('#chart').hover();
   await page.locator('#events-tab').click();

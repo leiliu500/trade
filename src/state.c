@@ -10,6 +10,7 @@ static void boolean(json_object *o,const char *k,bool v){json_object_object_add(
 json_object *app_snapshot(const App *a,bool history) {
     const Engine *e=&a->engine; json_object *o=json_object_new_object();
     integer(o,"session",a->session); integer(o,"timestamp",e->now);str(o,"mode",a->mode);
+    str(o,"strategy_version","pulse-multiwindow-v2");
     boolean(o,"connected",e->connected);boolean(o,"exchange_online",e->exchange_online);
     boolean(o,"database_ok",a->db_ok);boolean(o,"halted",e->halted);boolean(o,"running",a->running);
     num(o,"initial_capital",e->config.capital);num(o,"cash",e->cash);num(o,"equity",e->equity);
@@ -35,6 +36,11 @@ json_object *app_snapshot(const App *a,bool history) {
         num(v,"bid_qty",m->quote.bid_qty);num(v,"ask_qty",m->quote.ask_qty);integer(v,"quote_ts",m->quote.ts);
         boolean(v,"fresh",m->was_fresh&&e->connected);num(v,"spread_bps",m->spread_bps);
         num(v,"pressure",m->pressure);num(v,"flow",m->flow);num(v,"drift_bps",m->drift_bps);
+        num(v,"flow_slow",m->flow_slow);num(v,"flow_alignment",m->flow_alignment);
+        num(v,"quote_response",m->quote_response);num(v,"micro_fast_bps",m->micro_fast_bps);num(v,"micro_slow_bps",m->micro_slow_bps);
+        num(v,"micro_signal",m->micro_signal);num(v,"drift_slow_bps",m->drift_slow_bps);num(v,"drift_agreement",m->drift_agreement);
+        num(v,"freshness",m->freshness);num(v,"cost_bps",m->cost_bps);num(v,"cost_coverage",m->coverage);
+        if(m->last_flow_event)integer(v,"trade_age_ms",e->now-m->last_flow_event);else json_object_object_add(v,"trade_age_ms",NULL);
         num(v,"score",m->score);num(v,"edge_bps",m->edge_bps);num(v,"qty",m->qty);num(v,"entry",m->entry);
         num(v,"realized_pnl",m->realized);num(v,"unrealized_pnl",engine_liquidation(e,i)-m->qty*m->entry-m->entry_fees);
         integer(v,"samples",m->samples);integer(v,"pending",m->pending);json_object_array_add(markets,v);

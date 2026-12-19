@@ -63,7 +63,7 @@ bool feed_message(App *a,const char *data,size_t len) {
             const char *side=string(v,"side");double qty=number(v,"qty");
             if(id<=e->markets[i].last_trade_id || ts<now-e->config.stale_ms||ts>now+2000||!isfinite(qty)||qty<=0)continue;
             if(strcmp(side,"buy")&&strcmp(side,"sell"))continue;
-            e->markets[i].last_trade_id=id;engine_trade(e,i,qty,!strcmp(side,"buy"));
+            e->markets[i].last_trade_id=id;engine_trade_at(e,i,qty,!strcmp(side,"buy"),now);
         }
     }
     json_object_put(root);return ok;

@@ -34,10 +34,10 @@ The latency-sensitive strategy has one owner thread and fixed-size state. `engin
 
 | Component | Implementation |
 |---|---|
-| Quotes, indicators, portfolio | Two fixed market structs; approximately 49.4 KiB total engine state on the tested x86-64 build |
+| Quotes, indicators, portfolio | Two fixed market structs; approximately 49.7 KiB total engine state on the tested x86-64 build |
 | Recent fills / events | Two 128-entry circular buffers |
 | Equity chart history | 300 entries, sampled at approximately 1 Hz |
-| PostgreSQL handoff | 64 preallocated engine snapshots; approximately 3.09 MiB, touched before feed startup |
+| PostgreSQL handoff | 64 preallocated engine snapshots; approximately 3.10 MiB, touched before feed startup |
 | Queue synchronization | C11 single-producer/single-consumer acquire/release atomics; no producer wait |
 | Dashboard publication | In-memory copy with `pthread_mutex_trylock`; a busy reader cannot block the trading thread |
 | WebSocket assembly | Fixed 256 KiB receive buffer; oversized messages disconnect |
@@ -45,7 +45,7 @@ The latency-sensitive strategy has one owner thread and fixed-size state. `engin
 
 `DECISION_MS` sets the strategy schedule from **1 to 1,000 ms**, default **100 ms**. It is independent of per-decision compute latency. EWMA coefficients and return rates use elapsed time, so a faster schedule does not turn a 30-second warmup into 30 milliseconds. Kraken messages are consumed as they arrive. All positions, cash, filters, and risk decisions stay in memory.
 
-Run `make bench` to measure the two-asset computation path on your own hardware. The benchmark reports mean, p50, p95, p99, and maximum over 200,000 iterations including synthetic entries and exits. Live telemetry separately reports observed mean and maximum `engine_step()` duration.
+Run `make bench` to measure the two-asset computation path on your own hardware. The benchmark reports mean, p50, p95, p99, and maximum over 200,000 iterations including synthetic entries and exits, separately for the decision step and for both assets' quote/trade ingestion plus the decision. Live telemetry reports observed mean and maximum `engine_step()` duration; indicator updates in quote/trade ingestion are outside that live timer.
 
 **Microsecond computation is not microsecond exchange latency.** Network transport, TLS, JSON parsing, Linux scheduling, and snapshot copies are outside the benchmark. libwebsockets/json-c may allocate on the transport path. This is ordinary Linux/Docker, not a hard real-time or colocated HFT system. CPU frequency, contention, interrupts, and page faults affect tail latency. A 1 ms setting is a requested cadence, not a scheduling guarantee.
 
@@ -57,12 +57,17 @@ These are custom composites of common market-microstructure concepts, with trans
 
 For each decision, let `dt` be elapsed seconds, `mid=(ask+bid)/2`, and `r=10,000 × log(mid / previous_mid)` in basis points. An EWMA with base coefficient `a` uses `a(dt)=1-(1-a)^dt`.
 
-1. **Liquidity Pressure (LP)**: `(bid_qty - ask_qty)/(bid_qty + ask_qty)`. Its spread-scaled value, `LP × spread_bps / 2`, is the top-of-book microprice displacement proxy. This uses level-one liquidity, not full-depth order flow or spoof detection.
-2. **Taker Flow Impulse (TFI)**: EWMA of `(buy_qty - sell_qty)/(buy_qty + sell_qty)` using trades received during the interval, base coefficient 0.35. An interval without trades contributes zero. Kraken's trade `side` identifies the taker. Trade IDs are deduplicated per market.
-3. **Persistent Drift (PD)**: EWMA of `r/dt`, base coefficient 0.20, in bps/second. Fast and slow price EWMAs use base coefficients 0.40 and 0.08. One-second variance is EWMA of `r²/dt`, coefficient 0.10.
-4. **Cost-Adjusted Continuation (CAC)**: first compute `score = .45*tanh(trend_bps/(volatility+1)) + .35*TFI + .20*LP`. Then `gross_proxy = max(PD,0)*20*max(score,0) + LP*spread_bps/2`, and `net_proxy = gross_proxy - (2*fee_bps + 2*slippage_bps + spread_bps)`.
+The current version is `pulse-multiwindow-v2`. It combines subsecond measurements with multi-second confirmation; it does not attempt to predict microsecond price changes.
 
-Entries require positive persistent drift, TFI above 0.10, score above 0.35, net proxy above `EDGE_BUFFER_BPS`, completed warmup, acceptable spread, fresh quotes, an online exchange, no position in that asset, no cooldown, and no drawdown halt. The fixed 20-second continuation horizon is an assumption that needs out-of-sample testing. Do not interpret the proxy as expected profit.
+1. **Event Flow Agreement** uses exponentially decayed buy/sell volume at **0.5-second and 3-second half-lives**. A trade contributes its actual quantity once; between trades both sides decay by `2^(-dt/half_life)`. Each balance is `(buy-sell)/(buy+sell)`. Agreement is the smaller magnitude with the common sign, or zero when signs differ. Empty timer ticks do not inject zero-volume opinions. The same timestamped trade stream produces the same flow values at matching observation times regardless of decision cadence. No new entries are allowed if the most recent trade is older than 3 seconds.
+2. **Quote Response** uses changes in successive observed best bid/ask prices and quantities. Bid contribution is `I(new_bid>=old_bid)*new_bid_qty - I(new_bid<=old_bid)*old_bid_qty`; ask contribution is analogous with reversed price comparisons. Divide bid-minus-ask by the sum of old/new top quantities, producing impulse `u`. Accumulate signed `u` and `abs(u)` with a **1-second half-life**, then output `signed_sum/(1+absolute_sum)`. It is a sampled BBO response proxy, not a reconstruction of full-depth order flow or proof of cancellations/trades.
+3. **Persistent Microprice** starts with `(bid_qty-ask_qty)/(bid_qty+ask_qty) * spread_bps/2`. Smooth it at **0.5-second and 3-second half-lives**. The score contribution is `clamp((fast+slow)/(spread_bps+.01),-1,1) * exp(-quote_age_seconds)`. Older quotes have less influence; the existing hard stale-data limit still applies.
+4. **Drift Agreement** compares the original EWMA of `r/dt` (base coefficient 0.20) with a slower EWMA using a **15-second time constant**. Use the common sign and smaller magnitude, or zero on disagreement. Its normalized value is `tanh(agreed_drift/(volatility+.1))`. Fast and slow price EWMAs retain base coefficients 0.40 and 0.08; one-second variance remains EWMA of `r²/dt`, coefficient 0.10.
+5. **Cost Coverage** combines these signals: `score=.30*tanh(trend_bps/(volatility+1))+.25*active_flow_agreement+.15*quote_response+.15*micro_signal+.15*drift_agreement`. The uncalibrated gross proxy is `max(agreed_drift,0)*20*max(score,0) + max(min(fast_micro,slow_micro),0)*quote_freshness`. Round-trip cost is `2*fee_bps+2*slippage_bps+spread_bps`; coverage is gross proxy divided by this cost, and net proxy subtracts it.
+
+Entries require both drift estimates positive, flow agreement above 0.10 with a trade no older than 3 seconds, positive microprice contribution, quote response above -0.15, score above 0.35, and net proxy above `EDGE_BUFFER_BPS`. Warmup, spread, freshness, cash, cooldown, and drawdown checks still apply. The weights, smoothing scales, and 20-second continuation multiplier are research assumptions, not optimized or validated profitability parameters. A positive proxy alone is not evidence of positive expected return.
+
+A [two-minute live-feed timing study](reports/market-timescales.md) supports the **100 ms default decision cadence** on this EC2 setup, with subsecond/multi-second indicator smoothing. It does not establish an optimal trading horizon. Repeat the study with `node scripts/profile_feed.mjs --seconds 120` (Node 22+; research helper only, not a production service dependency).
 
 Kraken's reviewed [spot fee schedule](https://www.kraken.com/pro/fees) listed entry-tier taker fees of **0.80% per side** on December 19, 2026. The default `TAKER_FEE_BPS=80` reflects that. Set the actual fee for your account/pair; do not reduce fees simply to manufacture positive tests. At retail fees, most seconds-scale signals will correctly result in **no trade**. Costs and available liquidity may make this strategy unprofitable.
 

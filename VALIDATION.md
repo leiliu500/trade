@@ -1,6 +1,6 @@
 # Validation record
 
-Checked December 19, 2026 in the supplied Linux x86-64 workspace. These checks establish implementation behavior, **not strategy profitability**.
+Checked December 19, 2026 in the supplied Linux x86-64 workspace. These checks establish implementation behavior, **not strategy profitability**. The original implementation results below are retained; see the v2 update at the end for the current indicator suite.
 
 | Check | Result |
 |---|---|
@@ -22,3 +22,13 @@ During a live feed check, mean decision computation was approximately **5–6 µ
 The synthetic replay completed 10 round trips and charged $161.76 in simulated fees under default configuration. Those intentionally exaggerated price paths are a correctness fixture, not a performance sample. No representative historical/out-of-sample profitability claim has been tested. Live observations showed the cost filter rejecting insufficient signals, as intended.
 
 Browser screenshots are generated locally under the ignored `test-results/` directory. See `README.md` for reproducible commands and known execution-model limitations.
+
+## Multi-window v2 update
+
+The two-minute [market-timescale study](reports/market-timescales.md) and its JSON summary record 1,378 BTC quote updates and 2,031 ETH quote updates. It supports keeping a 100 ms decision timer for this prototype and does not establish a profitable holding period.
+
+Added tests verify flow consistency at matching observation times for 10 ms versus 100 ms decisions, opposing fast/slow flow, out-of-order flow timestamps, quote-response sign and decay, quote freshness, and rejection of entry signals without a sufficiently recent trade. Core/feed/queue sanitizer suites, replay prefix causality, and isolated PostgreSQL fill persistence and failure recovery passed with the new indicators. The default synthetic replay still completed 10 round trips and charged $161.35 in simulated fees; this remains a correctness test only.
+
+The expanded local benchmark measured **0.390 µs mean / 0.619 µs p99** for the decision step and **0.524 µs mean / 0.837 µs p99** for both assets' quote/trade ingestion plus the decision. Observed maxima were approximately 122.5 µs, illustrating scheduling/outlier effects. Engine state is now **50,864 bytes**. Both timings exclude networking, JSON/TLS parsing, snapshot copies and persistence. Live dashboard timing covers only the decision step; event-ingestion indicator work is excluded.
+
+The v2 service was deployed to the paper dashboard on port 3001. Its public API reported both live feeds connected, PostgreSQL available, and queue depth zero; an initial live decision timing sample averaged approximately **6.98 µs**. Browser checks passed for all 12 indicator cells, finite API indicator values, desktop/mobile layout, read-only endpoints, session history, chart controls, filtering, and CSV export. Deployment starts a fresh paper session and retains preceding sessions.

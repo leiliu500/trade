@@ -81,8 +81,55 @@ static void test_config(void) {
     setenv("MAX_HOLD_SECONDS","1.5",1);assert(!config_load(&c));unsetenv("MAX_HOLD_SECONDS");
     assert(config_load(&c));
 }
+static void test_event_flow_cadence(void) {
+    Engine fast=create(),slow=create();
+    fast.config.decision_ms=10;slow.config.decision_ms=100;
+    quote(&fast,T,100,10,10);quote(&slow,T,100,10,10);
+    for(int ms=0;ms<=2000;ms+=10) {
+        /* Identical timestamped trades with different amounts, delivered to both engines. */
+        if(ms==0||ms==200||ms==700||ms==1000) {
+            bool buy=ms!=700;double qty=ms==700?1.4:ms==1000?1:0.1;
+            engine_trade_at(&fast,0,qty,buy,T+ms);engine_trade_at(&slow,0,qty,buy,T+ms);
+        }
+        engine_step(&fast,T+ms);
+        if(ms%100==0)engine_step(&slow,T+ms);
+    }
+    near(fast.markets[0].flow,slow.markets[0].flow);
+    near(fast.markets[0].flow_slow,slow.markets[0].flow_slow);
+    near(fast.markets[0].buy_fast,slow.markets[0].buy_fast);
+    /* New buy flow can disagree with the larger, older sell imbalance. */
+    assert(fast.markets[0].flow>0&&fast.markets[0].flow_slow<0&&fast.markets[0].flow_alignment==0);
+    double prior=fast.markets[0].buy_fast;
+    engine_trade_at(&fast,0,100,true,T+100);near(fast.markets[0].buy_fast,prior);
+}
+static void test_response_and_freshness(void) {
+    Engine e=create();quote(&e,T,100,10,10);engine_step(&e,T);
+    quote(&e,T+100,100,30,10);engine_step(&e,T+100);
+    assert(e.markets[0].quote_response>0&&e.markets[0].micro_signal>0);
+    double response=e.markets[0].quote_response;
+    engine_step(&e,T+1100);assert(e.markets[0].quote_response>0&&e.markets[0].quote_response<response);
+    near(e.markets[0].freshness,exp(-1));
+    quote(&e,T+1200,99,2,40);engine_step(&e,T+1200);
+    assert(e.markets[0].quote_response<0);
+    engine_disconnect(&e);assert(e.markets[0].flow_alignment==0&&e.markets[0].quote_response==0&&e.markets[0].drift_slow_bps==0);
+}
+static void test_trade_flow_freshness_gate(void) {
+    Engine e=create();e.halted=true;
+    for(int n=0;n<=20;n++) {
+        quote(&e,T+n*1000,100*exp(n*.002),100,20);
+        if(n<=15)engine_trade(&e,0,1,true);
+        engine_step(&e,T+n*1000);
+    }
+    e.halted=false;
+    quote(&e,T+21000,100*exp(21*.002),100,20);engine_step(&e,T+21000);
+    assert(e.fill_seq==0&&e.markets[0].pending==0);
+    assert(!strcmp(e.markets[0].gate,"waiting for fresh trade flow"));
+    engine_trade_at(&e,0,1,true,T+21500);engine_step(&e,T+21500);
+    assert(e.markets[0].pending==1&&e.fill_seq==0);
+}
 int main(void) {
     test_delayed_fill();test_fee_accounting_and_partial_exit();test_stale_and_reconnect();test_risk_halt();
     test_validation_and_clock();test_cost_gate_and_warmup();test_bounded_logs();test_config();
-    puts("PASS: delayed execution, costs, partial fills, stale feed, risk halt, validation, warmup, rings, configuration");
+    test_event_flow_cadence();test_response_and_freshness();test_trade_flow_freshness_gate();
+    puts("PASS: delayed execution, costs, partial fills, stale feed, risk halt, validation, warmup, rings, event-flow cadence, quote response, freshness, configuration");
 }

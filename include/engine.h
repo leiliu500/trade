@@ -19,6 +19,11 @@ typedef struct {
     Quote quote;
     double buy_volume, sell_volume, last_mid, fast, slow, variance;
     double flow, pressure, drift_bps, spread_bps, edge_bps, score;
+    double buy_fast, sell_fast, buy_slow, sell_slow, flow_slow, flow_alignment;
+    double response_sum, response_mass, quote_response;
+    double micro_fast_bps, micro_slow_bps, micro_signal, drift_slow_bps, drift_agreement;
+    double freshness, cost_bps, coverage;
+    int64_t flow_clock, last_flow_event, response_clock;
     double qty, entry, entry_fees, high, realized, fees;
     int samples, pending; /* 1 buy, -1 sell; execution is on a later tick */
     int64_t pending_at, opened_at, cooldown_until, last_trade_id, warmup_since;
@@ -59,6 +64,7 @@ void engine_init(Engine *e, Config c);
 void engine_event(Engine *e, const char *kind, const char *message);
 bool engine_quote(Engine *e, int asset, Quote q);
 void engine_trade(Engine *e, int asset, double qty, bool buy);
+void engine_trade_at(Engine *e, int asset, double qty, bool buy, int64_t received_ms);
 void engine_disconnect(Engine *e);
 void engine_step(Engine *e, int64_t now);
 double engine_liquidation(const Engine *e, int asset);

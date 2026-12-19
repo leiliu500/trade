@@ -48,15 +48,45 @@ void engine_event(Engine *e,const char *kind,const char *message) {
 bool engine_quote(Engine *e,int i,Quote q) {
     if(i<0||i>=ASSETS || !isfinite(q.bid)||!isfinite(q.ask)||!isfinite(q.bid_qty)||!isfinite(q.ask_qty)
        ||q.bid<=0||q.ask<q.bid||q.ask>1e12||q.bid_qty<=0||q.ask_qty<=0||q.bid_qty>1e12||q.ask_qty>1e12||q.ts<=0||q.ts<e->markets[i].quote.ts) return false;
-    e->markets[i].quote=q; return true;
+    Market *m=&e->markets[i];Quote old=m->quote;
+    if(old.ts && q.ts-old.ts<=e->config.stale_ms) {
+        double decay=m->response_clock?exp(-log(2.0)*(q.ts-m->response_clock)/1000.0):0;
+        m->response_sum*=decay;m->response_mass*=decay;
+        /* Observed BBO response only: this is not a full order-book OFI reconstruction. */
+        double bid=(q.bid>=old.bid?q.bid_qty:0)-(q.bid<=old.bid?old.bid_qty:0);
+        double ask=(q.ask<=old.ask?q.ask_qty:0)-(q.ask>=old.ask?old.ask_qty:0);
+        double impulse=(bid-ask)/(q.bid_qty+q.ask_qty+old.bid_qty+old.ask_qty);
+        m->response_sum+=impulse;m->response_mass+=fabs(impulse);
+    } else m->response_sum=m->response_mass=0;
+    m->response_clock=q.ts;m->quote=q; return true;
+}
+static void decay_flow(Market *m,int64_t now) {
+    if(m->flow_clock && now>m->flow_clock) {
+        double dt=(now-m->flow_clock)/1000.0;
+        double fast=exp(-log(2.0)*dt/0.5),slow=exp(-log(2.0)*dt/3.0);
+        m->buy_fast*=fast;m->sell_fast*=fast;m->buy_slow*=slow;m->sell_slow*=slow;
+    }
+    m->flow_clock=now;
+}
+void engine_trade_at(Engine *e,int i,double qty,bool buy,int64_t received_ms) {
+    if(i<0||i>=ASSETS||!isfinite(qty)||qty<=0||qty>1e9||received_ms<=0)return;
+    Market *m=&e->markets[i];if(received_ms<m->flow_clock)return;
+    decay_flow(m,received_ms);m->last_flow_event=received_ms;
+    if(buy){m->buy_volume+=qty;m->buy_fast+=qty;m->buy_slow+=qty;}
+    else {m->sell_volume+=qty;m->sell_fast+=qty;m->sell_slow+=qty;}
 }
 void engine_trade(Engine *e,int i,double qty,bool buy) {
-    if(i<0||i>=ASSETS||!isfinite(qty)||qty<=0||qty>1e9)return;
-    if(buy)e->markets[i].buy_volume+=qty; else e->markets[i].sell_volume+=qty;
+    if(i<0||i>=ASSETS)return;
+    int64_t now=e->markets[i].quote.ts?e->markets[i].quote.ts:e->now;
+    engine_trade_at(e,i,qty,buy,now);
 }
 static void reset_signal(Market *m) {
     m->samples=0; m->warmup_since=0; m->fast=m->slow=m->last_mid=0; m->variance=m->flow=m->drift_bps=0;
     m->buy_volume=m->sell_volume=0; m->pending=0;
+    m->buy_fast=m->sell_fast=m->buy_slow=m->sell_slow=m->flow_slow=m->flow_alignment=0;
+    m->response_sum=m->response_mass=m->quote_response=0;
+    m->micro_fast_bps=m->micro_slow_bps=m->micro_signal=m->drift_slow_bps=m->drift_agreement=0;
+    m->flow_clock=m->last_flow_event=m->response_clock=0;m->freshness=0;
 }
 void engine_disconnect(Engine *e) {
     e->connected=e->exchange_online=false;
@@ -117,7 +147,10 @@ static void fill(Engine *e,int i,int side,const char *reason) {
 static bool entry_ok(const Engine *e,const Market *m) {
     return !e->halted && !m->qty && m->warmup_since && e->now-m->warmup_since>=(int64_t)e->config.warmup_seconds*1000
         && e->now>=m->cooldown_until && m->spread_bps<=e->config.max_spread_bps
-        && m->edge_bps>=e->config.edge_buffer_bps && m->score>0.35 && m->drift_bps>0 && m->flow>0.1;
+        && m->edge_bps>=e->config.edge_buffer_bps && m->score>0.35
+        && m->drift_bps>0 && m->drift_slow_bps>0 && m->flow_alignment>0.1
+        && m->last_flow_event && e->now>=m->last_flow_event && e->now-m->last_flow_event<=3000
+        && m->micro_signal>0 && m->quote_response> -0.15;
 }
 static void queue(Engine *e,Market *m,int side,const char *why) {
     m->pending=side; m->pending_at=e->now;
@@ -129,12 +162,14 @@ void engine_step(Engine *e,int64_t now) {
     if(now<=e->last_step)return;
     bool gap=e->last_step && now-e->last_step>e->config.stale_ms;
     double dt=e->last_step?(now-e->last_step)/1000.0:e->config.decision_ms/1000.0;
-    double af=1-pow(0.6,dt),as=1-pow(0.92,dt),av=1-pow(0.9,dt),ad=1-pow(0.8,dt),at=1-pow(0.65,dt);
+    double af=1-pow(0.6,dt),as=1-pow(0.92,dt),av=1-pow(0.9,dt),ad=1-pow(0.8,dt);
+    double micro_fast=1-exp(-log(2.0)*dt/0.5),micro_slow=1-exp(-log(2.0)*dt/3.0);
+    double drift_slow=1-exp(-dt/15.0);
     e->now=now; e->last_step=now;
     mark(e);
     for(int i=0;i<ASSETS;i++) {
         Market *m=&e->markets[i]; const Config *c=&e->config;
-        bool fresh=e->connected&&e->exchange_online&&m->quote.ts>0&&now>=m->quote.ts&&now-m->quote.ts<=c->stale_ms;
+        bool fresh=e->connected&&e->exchange_online&&m->quote.ts>0&&now>=m->quote.ts&&now-m->quote.ts<=c->stale_ms&&now>=m->flow_clock;
         if(!fresh || gap) {
             if(m->was_fresh) {char msg[100];snprintf(msg,sizeof(msg),"%s feed stale or interrupted; pending orders cancelled",m->symbol);engine_event(e,"feed_stale",msg);}
             reset_signal(m); m->was_fresh=false; strcpy(m->gate,"stale feed / rewarming");
@@ -148,16 +183,31 @@ void engine_step(Engine *e,int64_t now) {
         m->fast+=af*(mid-m->fast); m->slow+=as*(mid-m->slow);
         m->variance=(1-av)*m->variance+av*ret*ret/dt;
         m->drift_bps=(1-ad)*m->drift_bps+ad*ret/dt;
-        double total=m->buy_volume+m->sell_volume;
-        m->flow=(1-at)*m->flow+at*(total?(m->buy_volume-m->sell_volume)/total:0);
+        m->drift_slow_bps=(1-drift_slow)*m->drift_slow_bps+drift_slow*ret/dt;
+        decay_flow(m,now);
+        double total_fast=m->buy_fast+m->sell_fast,total_slow=m->buy_slow+m->sell_slow;
+        m->flow=total_fast>1e-12?(m->buy_fast-m->sell_fast)/total_fast:0;
+        m->flow_slow=total_slow>1e-12?(m->buy_slow-m->sell_slow)/total_slow:0;
+        m->flow_alignment=m->flow*m->flow_slow>0?copysign(fmin(fabs(m->flow),fabs(m->flow_slow)),m->flow):0;
         m->pressure=(m->quote.bid_qty-m->quote.ask_qty)/(m->quote.bid_qty+m->quote.ask_qty);
         m->spread_bps=10000*(m->quote.ask-m->quote.bid)/mid;
         double trend=10000*(m->fast-m->slow)/mid;
         double vol=sqrt(m->variance);
-        m->score=0.45*tanh(trend/(vol+1))+0.35*m->flow+0.20*m->pressure;
+        m->freshness=exp(-(now-m->quote.ts)/1000.0);
+        double raw_micro=m->pressure*m->spread_bps/2;
+        m->micro_fast_bps+=micro_fast*(raw_micro-m->micro_fast_bps);
+        m->micro_slow_bps+=micro_slow*(raw_micro-m->micro_slow_bps);
+        m->micro_signal=fmax(-1,fmin(1,(m->micro_fast_bps+m->micro_slow_bps)/(m->spread_bps+0.01)))*m->freshness;
+        double response_decay=m->response_clock?exp(-log(2.0)*(now-m->response_clock)/1000.0):0;
+        m->quote_response=m->response_sum*response_decay/(1+m->response_mass*response_decay);
+        double agreed_drift=m->drift_bps*m->drift_slow_bps>0?copysign(fmin(fabs(m->drift_bps),fabs(m->drift_slow_bps)),m->drift_bps):0;
+        m->drift_agreement=tanh(agreed_drift/(vol+0.1));
+        double active_flow=m->last_flow_event&&now>=m->last_flow_event&&now-m->last_flow_event<=3000?m->flow_alignment:0;
+        m->score=0.30*tanh(trend/(vol+1))+0.25*active_flow+0.15*m->quote_response+0.15*m->micro_signal+0.15*m->drift_agreement;
         /* An uncalibrated continuation proxy in bps, NOT an expected-return estimate. */
-        double gross=fmax(0,m->drift_bps)*20*fmax(0,m->score)+m->pressure*m->spread_bps/2;
-        m->edge_bps=gross-(2*c->fee_bps+2*c->slippage_bps+m->spread_bps);
+        double gross=fmax(0,agreed_drift)*20*fmax(0,m->score)+fmax(0,fmin(m->micro_fast_bps,m->micro_slow_bps))*m->freshness;
+        m->cost_bps=2*c->fee_bps+2*c->slippage_bps+m->spread_bps;
+        m->edge_bps=gross-m->cost_bps;m->coverage=m->cost_bps>0?gross/m->cost_bps:0;
         m->last_mid=mid; if(m->samples<1000000000)m->samples++; m->buy_volume=m->sell_volume=0;
         if(m->pending && now-m->pending_at>=c->fill_latency_ms && m->quote.ts>m->pending_at) {
             int side=m->pending; m->pending=0;
@@ -180,12 +230,16 @@ void engine_step(Engine *e,int64_t now) {
             else if(m->score< -0.2)why="signal reversal";
             if(why&&!m->pending)queue(e,m,-1,why);
             strcpy(m->gate,m->pending<0?"exit pending":"position open");
-        } else if(entry_ok(e,m)) { if(!m->pending)queue(e,m,1,"cost-adjusted momentum");strcpy(m->gate,"entry pending"); }
+        } else if(entry_ok(e,m)) { if(!m->pending)queue(e,m,1,"multi-window confirmation");strcpy(m->gate,"entry pending"); }
         else if(e->halted)strcpy(m->gate,"drawdown halt");
         else if(now-m->warmup_since<(int64_t)c->warmup_seconds*1000)strcpy(m->gate,"warming up");
         else if(now<m->cooldown_until)strcpy(m->gate,"cooldown");
         else if(m->spread_bps>c->max_spread_bps)strcpy(m->gate,"spread too wide");
         else if(m->edge_bps<c->edge_buffer_bps)strcpy(m->gate,"edge below costs");
+        else if(!m->last_flow_event||now-m->last_flow_event>3000)strcpy(m->gate,"waiting for fresh trade flow");
+        else if(m->flow_alignment<=0.1)strcpy(m->gate,"flow windows disagree");
+        else if(m->drift_slow_bps<=0)strcpy(m->gate,"slow drift unconfirmed");
+        else if(m->micro_signal<=0||m->quote_response<=-0.15)strcpy(m->gate,"liquidity unconfirmed");
         else strcpy(m->gate,"waiting for confirmation");
     }
     mark(e);
