@@ -1,17 +1,19 @@
 # Meridian
 
-Meridian is a C11 simulator for Kraken's USD linear Bitcoin and Ethereum perpetuals. It uses public market data, needs no exchange credentials, and has no exchange order interface. Options have a separate read-only analytics path.
+Meridian is a C11 simulator for Kraken's USD linear Bitcoin and Ethereum perpetuals. It uses public market data, needs no exchange credentials, and has no exchange order interface. The dashboard compares six signals and tracks projected versus observed returns in paper trading.
 
-## First measured result
+## Replay comparison
 
-On December 19, 2026, a Kraken public stream captured from 07:26:17.799 to 07:38:17.322 UTC produced 461,431 messages. Replaying them in receipt order with the defaults below gave these results.
+Two December 19, 2026 public Kraken streams were replayed in receipt order with the prior commit and this build. Both used $10,000 of simulated collateral, 5 bp fees per side, 1 bp slippage per side and a minimum 120 ms order delay. Both ended flat. Net P&L includes fees and funding.
 
-| Contract | Closed trades | Net USD including funding | Ending position |
-|---|---:|---:|---:|
-| PF_XBTUSD | 0 | 0.00 | Flat |
-| PF_ETHUSD | 2 | −5.21 | Flat |
+| UTC start | Messages | Prior closed | Prior P&L | New closed | New P&L |
+|---|---:|---:|---:|---:|---:|
+| 07:26:17 | 461,431 | 2 ETH | −$5.21 | 0 | $0.00 |
+| 07:48:32 | 548,979 | 1 BTC | −$3.03 | 1 BTC | −$3.03 |
 
-The ETH long hit its time limit and lost about $0.84. The short hit its stop and lost about $4.38. Total fees were $1.99944 and net funding was −$0.00038. The projected response did not cover costs. This short engineering sample provides no evidence of profitability. It was inspected during development and is unsuitable as an independent validation set. See [the complete result and input digests](checks/replay-results.json). The engine also reports hypothetical observations separately from trades.
+On the first recording all four new orders lost confirmation before filling. In the second, one BTC long opened and exited at the time limit. Raising slippage to 2 bp per side and the delay to 250 ms resulted in zero new fills on either recording.
+
+**The model has not demonstrated profitability.** Of six completed 30-second checks with positive net projections, all six lost money. These hypothetical checks include setups filtered out by other rules. The two short, nearby samples collected during development cannot establish a predictive advantage. See the [comparison, settings and input digests](checks/signals-replay.json) and [original baseline result](checks/replay-results.json). Raw streams are excluded from Git.
 
 ## Run
 
@@ -24,7 +26,7 @@ docker-compose up -d --build
 docker-compose ps
 ```
 
-Keep the existing .env when restarting an installation. The PostgreSQL volume keeps its original password. The dashboard is served on [port 3001](http://localhost:3001/). Its unauthenticated HTTP interface supports GET only. The API exposes /api/state for the last committed account and recent events, /api/options for the latest valid chain and /healthz for storage readiness. The online and per-market ready fields report market readiness separately. PostgreSQL is internal to the Compose network.
+Keep the existing .env when restarting an installation. The PostgreSQL volume keeps its original password. The dashboard is served on [port 3001](http://localhost:3001/). Its unauthenticated HTTP interface supports GET only. The API exposes /api/state for the last committed account, signal readings and recent events and /healthz for storage readiness. The online and per-market ready fields report market readiness separately. PostgreSQL is internal to the Compose network.
 
 Each launch starts a **fresh paper account**. Prior runs remain in PostgreSQL, including their final positions and valuations. Restarting does not create closing fills or carry positions over. The desk has no automatic restart, so a failure cannot silently reset a risk halt. To stop use `docker-compose down`. To inspect results use
 
@@ -35,12 +37,49 @@ docker-compose exec -T ledger psql -U meridian -d meridian -c "SELECT run,sequen
 
 ## Data and decisions
 
-- [Unified WebSocket](https://docs.kraken.com/exchange/api-reference/unified-websocket) supplies depth 10, trades and hourly funding references. Each book update applies all changes before truncation and [CRC32 validation](https://docs.kraken.com/exchange/guides/websockets/book-checksum-v2). Invalid books trigger reconnection. The two contracts currently use decimal power-of-ten ticks and lots. A size or tick change stops the process for review.
+- [Unified WebSocket](https://docs.kraken.com/exchange/api-reference/unified-websocket) supplies [ten levels of depth](https://docs.kraken.com/exchange/api-reference/unified-ws/book), [taker trades](https://docs.kraken.com/exchange/api-reference/unified-ws/trade) and hourly funding references. Each book update applies all changes before truncation and [CRC32 validation](https://docs.kraken.com/exchange/guides/websockets/book-checksum-v2). Invalid books trigger reconnection. The two contracts currently use decimal power-of-ten ticks and lots. A size or tick change stops the process for review.
 - The REST worker loads [instrument specifications](https://futures.kraken.com/derivatives/api/v3/instruments) hourly. New positions require active specifications younger than three hours, an online exchange, current funding and mark and book ages under four seconds. Missing data cancels new entries. A sustained market interruption requests an exit when depth is available again.
-- The strategy runs independently per contract. Every event updates signed taker volume over the current and four preceding UTC seconds, and a five-level depth imbalance weighted by inverse level rank. Once a second it samples a 15-second impulse, the signed displacement divided by total absolute price travel, and a trailing minute's range. There is a 60-second warmup.
-- A setup needs a spread at most 3 bp, a trade within 1.8 seconds, at least two lots, at least the previous minute's average five-second volume, 50% signed flow imbalance, 10% depth imbalance, a 2 bp impulse and a 0.45 directional efficiency in agreement. Entry also requires range at least 1.25 times the cost estimate. The estimate includes spread, two fees, slippage, a rounding allowance and unfavorable funding over three minutes. Recent range is a feasibility check, not an expected return.
-- A separate one-lot probe observes the 60-second net return of confirmed pressure setups before the range check. It uses subsequent depth on both legs, avoids funding rollovers and times out after two seconds of extra delay. It never changes the wallet. The first twelve observations form a simple mean, followed by an exponential moving average with weight 1/12. A nonpositive value after at least twelve observations pauses that instrument's entries while observations continue. Initial paper trades can lose money before that evidence is available.
 - The engine targets a 45 bp move and requests exits at a 24 bp loss, a 12 bp reversal after a gain of at least 24 bp, opposing confirmation, or 180 seconds. The cooldown after closing is 45 seconds. Gaps and depth limits can increase actual losses.
+
+## How signals drive paper trades
+
+The strategy `perpetual-flow-2` recomputes both markets on each public message and idle evaluation. Each contract has its own flow, prices, depth, recent outcomes and cooldown. Only the lead-lag calculation reads the other book. Signals use local receipt time, with exchange timestamps checked separately for freshness.
+
+The base setup compares the current and four preceding UTC seconds of signed taker volume with a five-level book imbalance weighted by inverse level rank. It requires a spread of at most 3 bp, a trade in the last 1.8 seconds, at least two lots and the previous minute's average five-second volume, a flow imbalance of at least 50%, a depth imbalance of at least 10%, a 15-second impulse of at least 2 bp and directional efficiency of at least 0.45. Efficiency divides displacement by total absolute price travel using completed seconds and the latest mid. The signals must agree on direction.
+
+Each market keeps 64 slots holding the latest book in each 100 ms interval. Historical lookups use samples at or before the requested time with at most 500 ms of additional age. Disconnections clear the windows. Trading requires 60 seconds of warmup, a current book no more than 500 ms old, an available two-sided test size and usable depletion and absorption histories. Missing peer and recovery data have zero weight and appear as null in JSON.
+
+| Signal | Measurement and use |
+|---|---|
+| Liquidity depletion | Fraction of top-five ask volume lost minus the corresponding bid loss, divided by elapsed seconds over roughly one second. A positive value favors longs. Changes include cancellations and price levels shifting in and out of view. |
+| Price impact | Buy minus sell VWAP cost beyond the best quote in bp. The test walks both sides at the same whole-lot size, limited by max trade value, contract maximum and 10% of displayed depth on each side. Divide by one tick in bp and clip to ±1. Positive means buying moves through more price levels in value terms. |
+| Aggressive trade absorption | Signed flow imbalance times relative volume capped at one, discounted by favorable five-second movement up to the larger of 1 bp or two ticks. Absorbed buys weigh against longs and absorbed sells against shorts. A score of 0.80 or higher in the taker direction blocks entry. |
+| BTC–ETH lead-lag | Compare the peer return from three seconds ago to one second ago with this contract's return from three seconds ago through now. Retain only the unmatched part in the peer direction. Ignore peer moves under 1 bp, mismatched starting times over 100 ms apart and peer books older than 500 ms. Divide the gap by 3 bp and clip to ±1. This assumes equal sensitivity. |
+| Book recovery | A drop of at least 35% of a side's top-five volume in one update starts a timer until it regains 90% of its previous depth. A pending refill scores from 0 down to −1 over three seconds. Completed refills score from +1 immediately to −1 at the three-second timeout, fading to neutral over five seconds. Subtract ask from bid score and clip to ±1. |
+| Net opportunity | Project the 15-second impulse in the flow direction over 30 seconds, scaled by absolute efficiency. Each of the five normalized signals adjusts that scenario by up to 5% in either direction. Cap the gross move by the minute range and 45 bp target. Subtract spread, both depth costs, two fees, slippage on both legs, two ticks for rounding and unfavorable funding over the maximum 180-second hold. |
+
+The net estimate must be positive and the last minute's range at least 1.25 times the cost estimate. The engine rechecks entry conditions throughout the simulated delay. The order size cannot exceed the tested size. Weights, horizons and cutoffs are hypotheses. The projection has no fitted probability or guaranteed return.
+
+## Measuring projections
+
+The dashboard and `/api/state` report current readings in `markets[].signal`. The account status in `markets[].gate` also includes open positions, cooldowns and risk stops. Journal entries record readings when orders queue, cancel on re-evaluation or open. The `Filtered` event samples rejected base setups while flat and outside cooldown, at most once per five seconds, repeating the same reason at most once a minute. The ledger CSV exports decision-time values.
+
+Two independent checks use later order books, without placing orders or changing equity.
+
+- A 30-second check follows the first base setup with a finite estimate in each group, positive or nonpositive, per contract. One check per group can be pending. Waiting for the configured entry delay, it prices both legs at the original test size and subtracts simulated fees and accrued funding. The exit uses the first eligible book at least 30 seconds after entry. Missing size, disconnections and timeouts count as incomplete. The `above_cost` and `below_cost` summaries report completed counts, profitable counts, incomplete counts, pending status and mean projected and observed returns. Both groups can include filtered setups. Concurrent checks can overlap, and missing data can bias means. These are hypothetical returns.
+- A separate one-lot probe measures 60-second net returns of base setups. The first twelve observations form a simple mean, followed by an exponential moving average with weight 1/12. A nonpositive mean after at least twelve observations pauses that instrument's entries while observations continue. Both checks avoid funding rollovers.
+
+To review recorded checks by contract and projection sign, run this query in the Meridian database.
+
+```sql
+SELECT run, detail->>'symbol' AS contract,
+       (detail->'signal'->>'net_bp')::float8 > 0 AS projected_positive,
+       count(*) AS completed,
+       avg((detail->'signal'->>'net_bp')::float8) AS projected_bp,
+       avg((detail->>'return_bp')::float8) AS observed_bp
+FROM journal WHERE detail->>'kind' = 'Forecast'
+GROUP BY 1,2,3 ORDER BY 1 DESC,2,3;
+```
 
 ## Execution and risk
 
@@ -51,8 +90,6 @@ The account starts with $10,000 of USD collateral, a $1,000 position cap, 2× ma
 Margin equity uses exchange marks plus unsettled funding. The engine applies the generic published margin band by marked position notional and reserves at least notional divided by the leverage cap. Maintenance breach halts the account and schedules a full unwind with an additional charge of half the base maintenance percentage. This simplified model omits region-specific tiers, partial exchange liquidation rules and insurance mechanisms. [Kraken contract details](https://support.kraken.com/articles/4844359082772-linear-multi-collateral-derivatives-contract-specifications) and [fee mechanics](https://support.kraken.com/articles/360048917612-fee-schedule) describe the underlying venue.
 
 Funding accrues as negative signed units times the absolute USD hourly rate times elapsed hours. It settles hourly and on reductions. A missing rate interval flags incomplete accounting and halts entries. A late rollover update can fill the interval from the hour boundary.
-
-The options worker joins [public option tickers](https://futures.kraken.com/derivatives/api/v3/tickers?contractType=options) to [listed contracts](https://futures.kraken.com/derivatives/api/v3/instruments?contractType=options) every minute. Only unexpired BTC and ETH contracts with usable marks are displayed. Near-ATM IV averages available IVs at the nearest strike for that expiry. Missing fields remain null. Marks provide reference values. [Firm RFQ offers require private access](https://docs.kraken.com/exchange/api-reference/unified-ws/quotes).
 
 ## Verification
 
@@ -76,4 +113,4 @@ The replay consumes receipt milliseconds followed by raw WebSocket JSON, includi
 
 The C loop stores both books and rolling windows in fixed memory. The timing histogram covers the local decision and risk computation only. It excludes transport, JSON decoding, checksum validation, scheduling and simulated order latency. An asynchronous queue holds 32 account snapshots and the event ring holds 128 entries. A failed write or an overflow stops the service. A hard crash can lose uncommitted updates.
 
-PostgreSQL persists the latest run snapshot and new events in one transaction roughly once a second. Detailed observations are recorded every five seconds and on events, with seven days retained. Full options snapshots are kept for three days. Run summaries and journal events are retained indefinitely. The five-minute equity curve is cached in the service.
+PostgreSQL persists the latest run snapshot and new events in one transaction roughly once a second. Detailed observations are recorded every five seconds and on events, with seven days retained. The options worker, endpoint and dashboard were retired. Existing installations retain their historical volatility table untouched. New installations omit that table. Run summaries and journal events are retained indefinitely. The five-minute equity curve is cached in the service.

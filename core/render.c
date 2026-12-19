@@ -7,54 +7,23 @@ void puti(Json *j,const char *k,int64_t x){json_object_object_add(j,k,json_objec
 void putsj(Json *j,const char *k,const char *v){json_object_object_add(j,k,json_object_new_string(v));}
 void putb(Json *j,const char *k,bool b){json_object_object_add(j,k,json_object_new_boolean(b));}
 
-Json *options_view(Json *catalog,Json *tickers,Time now) {
-    Json *instruments=field(catalog,"instruments"),*rows=field(tickers,"tickers");
-    Time stamped=instant(word(tickers,"serverTime"));
-    if(!json_object_is_type(instruments,json_type_array)||!json_object_is_type(rows,json_type_array)||
-        strcmp(word(catalog,"result"),"success")||strcmp(word(tickers,"result"),"success")||
-        stamped<now-90000||stamped>now+3000) return NULL;
-    Json *mapping=json_object_new_object(),*chain=json_object_new_array();
-    for(size_t k=0;k<json_object_array_length(instruments);k++){
-        Json *r=json_object_array_get_idx(instruments,k);
-        if(!strcmp(word(r,"type"),"options")&&json_object_get_boolean(field(r,"tradeable"))&&
-           !json_object_get_boolean(field(r,"isExpired"))&&!json_object_get_boolean(field(r,"suspended")))
-            json_object_object_add(mapping,word(r,"symbol"),json_object_get(r));
-    }
-    for(size_t k=0;k<json_object_array_length(rows);k++){
-        Json *r=json_object_array_get_idx(rows,k);
-        const char *symbol=word(r,"symbol");
-        Json *spec=field(mapping,symbol);
-        if(!spec||json_object_get_boolean(field(r,"suspended"))) continue;
-        const char *coin=word(spec,"base"),*type=word(spec,"optionType");
-        double strike=scalar(spec,"strikePrice"),mark=scalar(r,"markPrice"),idx=scalar(r,"indexPrice");
-        Time expiry=instant(word(spec,"lastTradingTime"));
-        if((strcmp(coin,"BTC")&&strcmp(coin,"ETH"))||strcmp(word(spec,"quote"),"USD")||
-           (strcmp(type,"call")&&strcmp(type,"put"))||expiry<=now||
-           !(idx>0&&strike>0&&mark>=0&&isfinite(idx+strike+mark))) continue;
-        Json *v=json_object_new_object(),*greeks=field(r,"greeks");
-        putsj(v,"symbol",symbol); putsj(v,"asset",coin); putsj(v,"type",type);
-        puti(v,"expiry",expiry); putn(v,"strike",strike); putn(v,"mark",mark); putn(v,"index",idx);
-        putn(v,"distance_pct",100*(strike/idx-1));
-        double iv=scalar(r,"markIv");
-        putn(v,"iv",iv>=0?iv:NAN);
-        putn(v,"oi",scalar(r,"openInterest"));putn(v,"volume",scalar(r,"vol24h"));
-        const char *names[]={"delta","gamma","theta","vega","rho"};
-        for(int h=0;h<5;h++) putn(v,names[h],scalar(greeks,names[h]));
-        json_object_array_add(chain,v);
-    }
-    json_object_put(mapping);
-    if(!json_object_array_length(chain)){json_object_put(chain);return NULL;}
-    Json *view=json_object_new_object();
-    puti(view,"asof",stamped); puti(view,"received",json_object_array_length(rows));
-    putb(view,"analytics_only",true);
-    json_object_object_add(view,"chain",chain);
-    return view;
+static Json *reading(const Reading *r){
+    if(!r->at) return NULL;
+    Json *v=json_object_new_object();
+    puti(v,"at",r->at); puti(v,"side",r->side); putsj(v,"gate",r->gate);
+    putn(v,"depletion_per_s",r->depletion); putn(v,"impact_bp",r->impact);
+    putn(v,"buy_impact_bp",r->buy_bp); putn(v,"sell_impact_bp",r->sell_bp);
+    putn(v,"test_units",r->size); putn(v,"absorption",r->absorption);
+    putn(v,"peer_gap_bp",r->lag); putn(v,"recovery",r->recovery);
+    putn(v,"bid_refill_ms",r->bid_ms); putn(v,"ask_refill_ms",r->ask_ms);
+    putn(v,"gross_bp",r->gross); putn(v,"cost_bp",r->cost); putn(v,"net_bp",r->net);
+    return v;
 }
 
 Json *summary(const Desk *d,int64_t run) {
     Json *j=json_object_new_object(),*instruments=json_object_new_array(),*events=json_object_new_array();
     putsj(j,"mode",run?"paper":"replay"); putsj(j,"product","linear_perpetual");
-    putsj(j,"strategy","pressure-response-1");
+    putsj(j,"strategy","perpetual-flow-2");
     puti(j,"run",run); puti(j,"now",d->now); puti(j,"start",d->start);
     putb(j,"online",d->online&&d->connected); putb(j,"halted",d->halted);
     putb(j,"liquidating",d->liquidating); putb(j,"incomplete",d->incomplete);
@@ -110,6 +79,18 @@ Json *summary(const Desk *d,int64_t run) {
         putn(m,"response",s->response); putn(m,"impulse_bp",s->impulse); putn(m,"cost_bp",s->hurdle);
         puti(m,"observed",s->observed); puti(m,"positive",s->positive); puti(m,"probes",s->setups);
         putn(m,"recent_net_bp",s->observed?s->mean_net:NAN);
+        json_object_object_add(m,"signal",reading(&s->current));
+        for(int k=0;k<2;k++){
+            const Forecast *f=&s->checks[k];
+            Json *check=json_object_new_object();
+            puti(check,"completed",f->completed);
+            puti(check,"positive",f->positive);
+            puti(check,"missed",f->missed);
+            putb(check,"pending",f->pending.at!=0);
+            putn(check,"projected_bp",f->completed?f->mean_projection:NAN);
+            putn(check,"return_bp",f->completed?f->mean_return:NAN);
+            json_object_object_add(m,k?"above_cost":"below_cost",check);
+        }
         wins+=x->wins; closed+=x->roundtrips; paid+=x->paid; carry+=x->funding; realized+=x->net;
         json_object_array_add(instruments,m);
     }
@@ -122,7 +103,9 @@ Json *summary(const Desk *d,int64_t run) {
         puti(v,"seq",e->id);puti(v,"at",e->at);putsj(v,"symbol",e->pair<0?"Account":symbols[e->pair]);
         putsj(v,"kind",e->kind);putsj(v,"note",e->note);
         putn(v,"units",e->units);putn(v,"price",e->price);putn(v,"fee",e->fee);
-        putn(v,!strcmp(e->kind,"Observation")?"return_bp":"pnl",e->pnl);
+        bool diagnostic=!strcmp(e->kind,"Observation")||!strcmp(e->kind,"Forecast");
+        putn(v,diagnostic?"return_bp":"pnl",e->pnl);
+        if(e->signal.at) json_object_object_add(v,"signal",reading(&e->signal));
         json_object_array_add(events,v);
     }
     json_object_object_add(j,"markets",instruments);

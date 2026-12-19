@@ -8,7 +8,7 @@ const utc=t=>new Date(t).toISOString().slice(11,19);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const metric=(name,amount,extra,cls='')=>'<div class="metric"><span>'+name+'</span><b class="'+cls+'">'+amount+'</b><span>'+extra+'</span></div>';
 const pair=(key,value)=>'<div><span>'+key+'</span><b>'+value+'</b></div>';
-let last,options,points=[],shown=[];
+let last,points=[],shown=[];
 function plot(){
   const c=$('chart'),ctx=c.getContext('2d'),w=c.clientWidth,h=c.clientHeight,r=devicePixelRatio||1;
   c.width=w*r;c.height=h*r;ctx.scale(r,r);
@@ -62,47 +62,59 @@ function render(s){
       '</div><div class="position">'+pos+'<br>Margin '+usd(m.initial)+' · Funding '+usd(m.funding,6)+'</div></article>';
   }).join('');
   $('limits').textContent='Taker fee '+s.fee_bp+' bp per side, '+s.slip_bp+' bp slippage plus adverse tick rounding and depth impact. Orders wait at least '+s.delay_ms+' ms. Each position is capped at '+usd(s.max_trade,0)+' with a '+pct(s.risk_pct)+' risk budget. Stops at 24 bp, target at 45 bp, maximum hold 180 seconds. Gaps can increase losses.';
+  signals(s);
   ledger();
 }
 function ledger(){
   const filter=$('filter').value;
-  shown=[...(last?.events||[])].reverse().filter(e=>filter==='all'||(filter==='fills'?e.price>0:filter==='funding'?e.kind==='Funding':e.kind==='Observation'));
+  shown=[...(last?.events||[])].reverse().filter(e=>filter==='all'||(filter==='fills'?e.price>0:filter==='funding'?e.kind==='Funding':filter==='filtered'?e.kind==='Filtered':filter==='checks'?e.kind==='Forecast':e.kind==='Observation'));
   $('events').innerHTML=shown.map(e=>{
     const value=e.return_bp??e.pnl;
     const outcome=e.return_bp!=null?fmt(value)+' bp':e.kind.startsWith('Close')||e.kind==='Funding'?usd(value,5):'—';
-    return '<tr><td>'+utc(e.at)+'</td><td>'+esc(e.symbol)+'</td><td>'+esc(e.kind)+'</td><td>'+(e.units?fmt(e.units,4):'—')+'</td><td>'+(e.price?usd(e.price):'—')+'</td><td>'+(e.fee?usd(e.fee,4):'—')+'</td><td class="'+tone(value)+'">'+outcome+'</td><td>'+esc(e.note)+'</td></tr>';
-  }).join('')||'<tr><td colspan="8">No matching events yet.</td></tr>';
+    return '<tr><td>'+utc(e.at)+'</td><td>'+esc(e.symbol)+'</td><td>'+esc(e.kind)+'</td><td>'+(e.units?fmt(e.units,4):'—')+'</td><td>'+(e.price?usd(e.price):'—')+'</td><td>'+(e.fee?usd(e.fee,4):'—')+'</td><td class="'+tone(value)+'">'+outcome+'</td><td>'+bp(e.signal?.net_bp)+'</td><td>'+esc(e.note)+(e.return_bp!=null&&e.signal?' · '+esc(e.signal.gate):'')+'</td></tr>';
+  }).join('')||'<tr><td colspan="9">No matching events yet.</td></tr>';
 }
-function chain(){
-  if(!options?.asof){$('chain-time').textContent='Waiting for reference data';return}
-  const {asof}=options,asset=$('asset').value;
-  const stale=last.now-asof>125000;
-  $('chain-time').textContent=(stale?'Stale · ':'')+options.chain.length+' contracts · '+utc(asof)+' UTC';
-  $('chain-time').className=stale?'loss':'';
-  const series=options.chain.filter(x=>x.asset===asset&&x.expiry>last.now);
-  const expiry=$('expiry'),old=Number(expiry.value),dates=[...new Set(series.map(x=>x.expiry))].sort((a,b)=>a-b);
-  expiry.innerHTML=dates.map(t=>'<option value="'+t+'">'+new Date(t).toISOString().slice(0,16).replace('T',' ')+' UTC</option>').join('');
-  if(dates.includes(old))expiry.value=String(old);
-  const selected=series.filter(x=>x.expiry===Number(expiry.value));
-  const nearest=[...selected].sort((a,b)=>Math.abs(a.distance_pct)-Math.abs(b.distance_pct))[0];
-  const atm=selected.filter(x=>x.strike===nearest?.strike&&x.iv!=null);
-  const oi=type=>selected.filter(x=>x.type===type).reduce((v,x)=>v+(x.oi??0),0);
-  const call=oi('call'),put=oi('put');
-  $('stats').innerHTML=metric('Index',usd(nearest?.index),asset+' / USD')+
-    metric('Near-ATM IV',atm.length?pct(100*atm.reduce((v,x)=>v+x.iv,0)/atm.length,1):'—','Strike '+usd(nearest?.strike))+
-    metric('Put / call OI',call?fmt(put/call):'—','Selected expiry')+
-    metric('Open interest',fmt(call+put,1),selected.length+' contracts');
-  const type=$('type').value;
-  $('rows').innerHTML=selected.filter(x=>!type||x.type===type).sort((a,b)=>a.strike-b.strike||a.type.localeCompare(b.type)).map(x=>{
-    const cells=[usd(x.strike),x.type,x.mark==null?'—':usd(x.mark,4),x.iv==null?'—':pct(x.iv*100,1),fmt(x.delta,4),fmt(x.gamma,6),fmt(x.theta),fmt(x.vega),fmt(x.rho),fmt(x.oi,3),fmt(x.volume,3)];
-    return '<tr>'+cells.map(t=>'<td>'+esc(t)+'</td>').join('')+'</tr>';
-  }).join('')||'<tr><td colspan="11">No contracts for this selection.</td></tr>';
+const bp=n=>Number.isFinite(n)?fmt(n)+' bp':'—';
+const signed=n=>Number.isFinite(n)?(n>0?'+':'')+fmt(n):'—';
+function meter(value,label,detail){
+  const size=Math.min(1,Math.abs(value||0))*99;
+  const x=value<0?100-size:101;
+  return '<div class="reading"><b>'+label+'</b><svg width="100%" height="8" viewBox="0 0 200 8" preserveAspectRatio="none" aria-hidden="true">'+
+    '<rect width="200" height="4" y="2" rx="2" fill="#263447"/><rect width="'+size+'" height="4" x="'+x+'" y="2" rx="1" fill="'+(value<0?'#ff8990':'#5de1bf')+'"/>'+
+    '<path d="M100 0V8" stroke="#8192aa"/></svg><span>'+detail+'</span></div>';
+}
+function signals(s){
+  $('signals-time').textContent='Dashboard · '+utc(s.now)+' UTC';
+  $('checks').innerHTML=s.markets.map(m=>[m.above_cost,m.below_cost].map((v,k)=>
+    '<tr><td>'+esc(m.asset)+'</td><td>'+(k?'≤ 0 bp':'> 0 bp')+'</td><td>'+v.completed+(v.pending?' + 1 pending':'')+
+    '</td><td>'+bp(v.projected_bp)+'</td><td class="'+tone(v.return_bp)+'">'+bp(v.return_bp)+'</td><td>'+
+    (v.completed?pct(100*v.positive/v.completed,1):'—')+'</td><td>'+v.missed+'</td></tr>').join('')).join('');
+  const row=(name,hint,fn)=>'<div class="signal-row"><div class="measure"><b>'+name+'</b><span>'+hint+'</span></div>'+
+    s.markets.map(m=>fn(m.signal||{},m)).join('')+'</div>';
+  const ms=t=>Number.isFinite(t)?fmt(t,0)+' ms':'—';
+  const side=r=>r.side>0?'Long':r.side<0?'Short':'No direction';
+  $('matrix').innerHTML=row('Net opportunity','Projected move − costs',(r,m)=>{
+    const estimate=r.net_bp!=null?bp(r.gross_bp)+' − '+bp(r.cost_bp):!m.ready?'Feed unavailable':!r.side?'Waiting for flow':'Waiting for history';
+    return '<div class="estimate"><b>'+esc(m.asset)+' <small>'+side(r)+'</small></b><strong class="'+tone(r.net_bp)+'">'+bp(r.net_bp)+'</strong>'+
+      '<span>'+estimate+'</span><span class="accent">'+esc(r.gate||m.gate)+'</span></div>';
+  })+row('Liquidity depletion','Ask loss − bid loss · top five levels',r=>{
+    const v=r.depletion_per_s;
+    return meter(v,v==null?'—':pct(v*100,1)+'/s',v>0?'Asks thinning':v<0?'Bids thinning':v===0?'Balanced':'Waiting for depth');
+  })+row('Price impact','Buy − sell · equal size',r=>meter(r.impact_bp, bp(r.impact_bp),'Buy '+bp(r.buy_impact_bp)+' / Sell '+bp(r.sell_impact_bp)))+
+  row('Trade absorption','Aggressive volume with little movement',r=>{
+    const v=r.absorption;
+    return meter(-v,v==null?'—':pct(100*Math.abs(v),1),v>0?'Buys absorbed':v<0?'Sells absorbed':v===0?'No absorption':'Waiting for flow');
+  })+row('BTC–ETH lead-lag','Peer move still unmatched',(r,m)=>meter(r.peer_gap_bp/3,bp(r.peer_gap_bp),r.peer_gap_bp==null?'Waiting for both books':
+    r.peer_gap_bp===0?'No gap':(m.asset==='BTC'?'ETH':'BTC')+(r.peer_gap_bp>0?' led up':' led down')))+
+  row('Book recovery','Bid vs ask refill speed',r=>meter(r.recovery,signed(r.recovery),r.recovery==null?'No recent shock':
+    'Bid '+ms(r.bid_refill_ms)+' / Ask '+ms(r.ask_refill_ms)));
 }
 $('filter').onchange=ledger;
-for(const name of ['asset','type','expiry'])$(name).onchange=chain;
 $('export').onclick=()=>{
   const keys=['at','symbol','kind','units','price','fee','pnl','return_bp','note'];
-  const csv=[keys.join(','),...shown.map(row=>keys.map(key=>'"'+String(row[key]??'').replaceAll('"','""')+'"').join(','))].join('\n');
+  const metrics=['at','side','gate','depletion_per_s','impact_bp','absorption','peer_gap_bp','recovery','bid_refill_ms','ask_refill_ms','gross_bp','cost_bp','net_bp'];
+  const columns=keys.concat(metrics.map(k=>'signal_'+k));
+  const csv=[columns.join(','),...shown.map(row=>keys.map(key=>row[key]).concat(metrics.map(k=>row.signal?.[k])).map(value=>'"'+String(value??'').replaceAll('"','""')+'"').join(','))].join('\n');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
   a.download='meridian-run-'+last.run+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
@@ -118,9 +130,6 @@ async function tick(){
     if(last&&s.run===last.run&&last.now===s.now&&Date.now()-updated>5000)throw Error();
     if(!last||s.now!==last.now)updated=Date.now();
     render(s);
-    if(!options||s.options_asof!==options.asof){
-      try{options=await get('/api/options');chain()}catch{$('chain-time').textContent='Options update unavailable'}
-    }else if(options.asof&&s.now-options.asof>125000) chain();
   }catch{
     $('live').textContent='Offline';$('live').className='loss';
     $('error').hidden=false;$('error').textContent='Engine data unavailable. Displayed values may be stale.';

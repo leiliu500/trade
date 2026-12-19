@@ -19,11 +19,4 @@ CREATE TABLE IF NOT EXISTS observations (
     state jsonb NOT NULL,
     PRIMARY KEY (run,ms)
 );
-CREATE TABLE IF NOT EXISTS volatility (
-    run bigint NOT NULL REFERENCES runs,
-    ms bigint NOT NULL,
-    snapshot jsonb NOT NULL,
-    PRIMARY KEY (run,ms)
-);
 CREATE INDEX IF NOT EXISTS observations_age ON observations(ms);
-CREATE INDEX IF NOT EXISTS volatility_age ON volatility(ms);

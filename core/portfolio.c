@@ -34,7 +34,7 @@ void disconnect_feed(Desk *d) {
         if(p->pos.order) report(d,i,"Cancelled","Lost market connection",0,0,0,0);
         p->pos.order=0;
         p->pos.reduce=false;
-        p->s=(Signal){.observed=p->s.observed,.positive=p->s.positive,.mean_net=p->s.mean_net,.setups=p->s.setups};
+        reset_signal(&p->s);
     }
 }
 static void settle(Desk *d,int i) {
@@ -156,6 +156,7 @@ static void submit(Desk *d,int i,int side,bool reduce,const char *reason){
     x->order=side; x->reduce=reduce; x->sent=d->now;
     snprintf(x->reason,sizeof x->reason,"%s",reason);
     report(d,i,reduce?"Exit queued":side>0?"Long queued":"Short queued",reason,0,0,0,0);
+    if(!reduce) d->events[(d->seq-1)%AUDIT].signal=d->pairs[i].s.current;
 }
 static bool margins_current(Desk *d) {
     for(int i=0;i<NPAIR;i++) if(d->pairs[i].pos.units&&!ready(d,i)) return false;
@@ -170,6 +171,7 @@ static void process(Desk *d,int i) {
     if(!x->reduce&&(!ready(d,i)||!margins_current(d)||d->halted||p->s.direction!=side||
             d->now-x->sent>l->latency_ms+1500)){
         report(d,i,"Cancelled","Entry expired or confirmation lost",0,0,0,0);
+        d->events[(d->seq-1)%AUDIT].signal=p->s.current;
         x->order=0;
         x->cooldown=d->now+5000;
         return;
@@ -189,7 +191,7 @@ static void process(Desk *d,int i) {
         double margin=fmax(1/l->leverage,band(&p->contract,notional).initial);
         notional=fmin(notional,fmax(0,d->balance-d->initial)/(margin+p->s.hurdle/10000));
         double worst=side>0?p->book.ask[p->book.na-1].px:p->book.bid[0].px;
-        wanted=fmin(p->contract.max_units,notional/fmax(p->ref.mark,worst*(1+l->slip_bp/10000)+p->contract.tick));
+        wanted=fmin(p->s.current.size,notional/fmax(p->ref.mark,worst*(1+l->slip_bp/10000)+p->contract.tick));
     }
     double qty,px=execution(p,side,wanted,l->slip_bp,&qty);
     x->order=0;
@@ -211,6 +213,7 @@ static void process(Desk *d,int i) {
         x->peak_move=x->trade_net=0;
         d->wallet-=fee;
         report(d,i,side>0?"Open long":"Open short",x->reason,side*qty,px,fee,0);
+        d->events[(d->seq-1)%AUDIT].signal=p->s.current;
     }else{
         settle(d,i);
         if(d->liquidating){
@@ -274,7 +277,7 @@ void evaluate(Desk *d,Time now) {
         else if(x->cooldown>now) p->gate="Cooldown";
         else if(!margins_current(d)) p->gate="Collateral check";
         else if(p->s.direction){
-            submit(d,i,p->s.direction,false,"Flow and price aligned");
+            submit(d,i,p->s.direction,false,"Flow confirmed above costs");
             p->gate="Entry pending";
         }
     }

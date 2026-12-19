@@ -1,0 +1,327 @@
+{
+  "source": "Kraken public derivatives WebSocket for PF_XBTUSD and PF_ETHUSD, local receipt order",
+  "baseline_commit": "00c30219d18200545b2cf5109c103404130f7ad9",
+  "description": "Two short engineering samples. The projection checks use separate hypothetical quotes. Runs restart with a fresh paper account.",
+  "samples": [
+    {
+      "start": "2026-12-19T07:26:17.799Z",
+      "end": "2026-12-19T07:38:17.322Z",
+      "messages": 461431,
+      "tape_sha256": "758b42bea9cd52bbd26e779b645d42400078c3fe9e1108854ba9cb7dc4f8e551",
+      "spec_sha256": "56db727fac4e1533ebc0162587c0fc796ef3ce9a6ccb32737cb804d61f3685a4",
+      "runs": [
+        {
+          "strategy": "pressure-response-1",
+          "deposit": 10000,
+          "max_trade": 1000,
+          "fee_bp": 5,
+          "slip_bp": 1,
+          "delay_ms": 120,
+          "queued": 5,
+          "cancelled": 3,
+          "closed": 2,
+          "pnl": -5.214550890266764,
+          "drawdown_pct": 0.0610893521504563,
+          "fees": 1.9994378650000004,
+          "funding": -0.0003830252639717637,
+          "exposure": 0,
+          "p99_bound_us": 1,
+          "contracts": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 0,
+              "realized": 0
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 2,
+              "realized": -5.214550890264218
+            }
+          ]
+        },
+        {
+          "strategy": "perpetual-flow-2",
+          "deposit": 10000,
+          "max_trade": 1000,
+          "fee_bp": 5,
+          "slip_bp": 1,
+          "delay_ms": 120,
+          "queued": 4,
+          "cancelled": 4,
+          "closed": 0,
+          "pnl": 0,
+          "drawdown_pct": 0,
+          "fees": 0,
+          "funding": 0,
+          "exposure": 0,
+          "p99_bound_us": 2,
+          "contracts": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 0,
+              "realized": 0,
+              "above_cost": {
+                "completed": 0,
+                "positive": 0,
+                "missed": 0,
+                "pending": true,
+                "projected_bp": null,
+                "return_bp": null
+              },
+              "below_cost": {
+                "completed": 8,
+                "positive": 0,
+                "missed": 0,
+                "pending": true,
+                "projected_bp": -8.731288591859261,
+                "return_bp": -12.830900494497607
+              }
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 0,
+              "realized": 0,
+              "above_cost": {
+                "completed": 3,
+                "positive": 0,
+                "missed": 0,
+                "pending": false,
+                "projected_bp": 0.49118825511845543,
+                "return_bp": -13.492268752401827
+              },
+              "below_cost": {
+                "completed": 10,
+                "positive": 0,
+                "missed": 0,
+                "pending": true,
+                "projected_bp": -9.712376932825183,
+                "return_bp": -17.16156071736715
+              }
+            }
+          ]
+        },
+        {
+          "strategy": "perpetual-flow-2",
+          "deposit": 10000,
+          "max_trade": 1000,
+          "fee_bp": 5,
+          "slip_bp": 2,
+          "delay_ms": 250,
+          "queued": 1,
+          "cancelled": 1,
+          "closed": 0,
+          "pnl": 0,
+          "drawdown_pct": 0,
+          "fees": 0,
+          "funding": 0,
+          "exposure": 0,
+          "p99_bound_us": 2,
+          "contracts": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 0,
+              "realized": 0,
+              "above_cost": {
+                "completed": 0,
+                "positive": 0,
+                "missed": 0,
+                "pending": true,
+                "projected_bp": null,
+                "return_bp": null
+              },
+              "below_cost": {
+                "completed": 8,
+                "positive": 0,
+                "missed": 0,
+                "pending": true,
+                "projected_bp": -10.73128859185926,
+                "return_bp": -14.816686572391927
+              }
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 0,
+              "realized": 0,
+              "above_cost": {
+                "completed": 2,
+                "positive": 0,
+                "missed": 0,
+                "pending": false,
+                "projected_bp": 0.24287177364180224,
+                "return_bp": -16.472276709816132
+              },
+              "below_cost": {
+                "completed": 9,
+                "positive": 0,
+                "missed": 0,
+                "pending": true,
+                "projected_bp": -12.482532180634388,
+                "return_bp": -19.075363138715424
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "start": "2026-12-19T07:48:32.429Z",
+      "end": "2026-12-19T07:57:31.905Z",
+      "messages": 548979,
+      "tape_sha256": "a8f4dde31ae64ce43bea03239baf02611431a12db27e1cc97c0776ebf5368083",
+      "spec_sha256": "1d00e2bc8db3fc19e93f021165359962fd71160b9af37d183f4207ae553aab10",
+      "runs": [
+        {
+          "strategy": "pressure-response-1",
+          "deposit": 10000,
+          "max_trade": 1000,
+          "fee_bp": 5,
+          "slip_bp": 1,
+          "delay_ms": 120,
+          "queued": 4,
+          "cancelled": 3,
+          "closed": 1,
+          "pnl": -3.0345705097515747,
+          "drawdown_pct": 0.03309127567783232,
+          "fees": 0.9970537450000001,
+          "funding": -0.0006267647514273464,
+          "exposure": 0,
+          "p99_bound_us": 0.5,
+          "contracts": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 1,
+              "realized": -3.034570509751545
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 0,
+              "realized": 0
+            }
+          ]
+        },
+        {
+          "strategy": "perpetual-flow-2",
+          "deposit": 10000,
+          "max_trade": 1000,
+          "fee_bp": 5,
+          "slip_bp": 1,
+          "delay_ms": 120,
+          "queued": 5,
+          "cancelled": 4,
+          "closed": 1,
+          "pnl": -3.0330199787404126,
+          "drawdown_pct": 0.03442613420414631,
+          "fees": 0.99705463,
+          "funding": -0.0008453487415173743,
+          "exposure": 0,
+          "p99_bound_us": 2,
+          "contracts": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 1,
+              "realized": -3.0330199787417733,
+              "above_cost": {
+                "completed": 2,
+                "positive": 0,
+                "missed": 0,
+                "pending": false,
+                "projected_bp": 2.866162481006059,
+                "return_bp": -19.009056816086538
+              },
+              "below_cost": {
+                "completed": 3,
+                "positive": 0,
+                "missed": 1,
+                "pending": false,
+                "projected_bp": -8.26753241925311,
+                "return_bp": -11.358751827400205
+              }
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 0,
+              "realized": 0,
+              "above_cost": {
+                "completed": 1,
+                "positive": 0,
+                "missed": 0,
+                "pending": false,
+                "projected_bp": 4.406810535267674,
+                "return_bp": -30.25119662814146
+              },
+              "below_cost": {
+                "completed": 4,
+                "positive": 0,
+                "missed": 0,
+                "pending": false,
+                "projected_bp": -7.969107103649577,
+                "return_bp": -20.669106578273738
+              }
+            }
+          ]
+        },
+        {
+          "strategy": "perpetual-flow-2",
+          "deposit": 10000,
+          "max_trade": 1000,
+          "fee_bp": 5,
+          "slip_bp": 2,
+          "delay_ms": 250,
+          "queued": 5,
+          "cancelled": 5,
+          "closed": 0,
+          "pnl": 0,
+          "drawdown_pct": 0,
+          "fees": 0,
+          "funding": 0,
+          "exposure": 0,
+          "p99_bound_us": 2,
+          "contracts": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 0,
+              "realized": 0,
+              "above_cost": {
+                "completed": 2,
+                "positive": 0,
+                "missed": 0,
+                "pending": false,
+                "projected_bp": 0.8661624810060591,
+                "return_bp": -19.97791800637831
+              },
+              "below_cost": {
+                "completed": 4,
+                "positive": 0,
+                "missed": 0,
+                "pending": false,
+                "projected_bp": -9.141097941013474,
+                "return_bp": -14.44642270689636
+              }
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 0,
+              "realized": 0,
+              "above_cost": {
+                "completed": 1,
+                "positive": 0,
+                "missed": 0,
+                "pending": false,
+                "projected_bp": 2.406810535267674,
+                "return_bp": -32.80147423034943
+              },
+              "below_cost": {
+                "completed": 4,
+                "positive": 0,
+                "missed": 0,
+                "pending": false,
+                "projected_bp": -9.969107103649577,
+                "return_bp": -23.781700232738082
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

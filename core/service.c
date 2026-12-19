@@ -18,8 +18,8 @@ static struct {
     _Atomic unsigned in,out;
     Desk pending[BACKLOG];
     Instrument specs[NPAIR];
-    Time option_time, saved_option, sampled;
-    char *raw_options,*view,*options;
+    Time sampled;
+    char *view;
     char *assets[3];
     PGconn *db;
     struct MHD_Daemon *http;
@@ -76,17 +76,10 @@ static bool persist(Desk *d){
     if(d->seq-hub.saved>AUDIT){fprintf(stderr,"Journal overflow\n");return false;}
     Json *o=summary(d,hub.id);
     Json *events=field(o,"events");
-    char *new_options=NULL;
-    pthread_mutex_lock(&hub.data);
-    Time updated=hub.option_time;
-    if(updated>hub.saved_option) new_options=strdup(hub.raw_options);
-    pthread_mutex_unlock(&hub.data);
-    puti(o,"options_asof",updated);
     char *view=encode(o);
-    char stamp[32],last[32],asof[32];
+    char stamp[32],last[32];
     snprintf(stamp,sizeof stamp,"%lld",(long long)d->now);
     snprintf(last,sizeof last,"%llu",(unsigned long long)hub.saved);
-    snprintf(asof,sizeof asof,"%lld",(long long)updated);
     bool ok=view&&command("BEGIN",0,NULL);
     const char *a[]={hub.run,stamp,view};
     const char *latest[]={hub.run,view};
@@ -100,14 +93,9 @@ static bool persist(Desk *d){
         ok=command("INSERT INTO journal SELECT $1,(v->>'seq')::bigint,(v->>'at')::bigint,v "
                    "FROM jsonb_array_elements($3::jsonb) v WHERE (v->>'seq')::bigint>$2::bigint",3,args);
     }
-    if(ok&&new_options){
-        const char *opts[]={hub.run,asof,new_options};
-        ok=command("INSERT INTO volatility VALUES($1,$2,$3::jsonb)",3,opts);
-    }
     // Keep the high-volume snapshots bounded. Journal and end-of-run balances are retained.
     if(ok&&hub.ticks++%3600==0) ok=command(
-        "DELETE FROM observations WHERE ms<extract(epoch FROM now()-interval '7 days')*1000;"
-        "DELETE FROM volatility WHERE ms<extract(epoch FROM now()-interval '3 days')*1000",0,NULL);
+        "DELETE FROM observations WHERE ms<extract(epoch FROM now()-interval '7 days')*1000",0,NULL);
     if(ok) ok=command("COMMIT",0,NULL);
     else command("ROLLBACK",0,NULL);
     if(ok){
@@ -133,9 +121,8 @@ static bool persist(Desk *d){
         view=encode(o);
         pthread_mutex_lock(&hub.screen);
         free(hub.view);hub.view=view;
-        if(new_options){free(hub.options);hub.options=new_options;hub.saved_option=updated;}
         pthread_mutex_unlock(&hub.screen);
-    }else{free(view);free(new_options);}
+    }else free(view);
     json_object_put(o);
     return ok;
 }
@@ -185,7 +172,7 @@ static void *public_loop(void *ignored){
     CURL *curl=curl_easy_init();
     Body body={.bytes=malloc(BODY_LIMIT+1)};
     if(!curl||!body.bytes) atomic_store(&hub.failed,true);
-    Time refresh=0,chain=0;
+    Time refresh=0;
     while(!atomic_load(&hub.stop_read)&&!data_failed()){
         Time now=utc_ms();
         if(now>=refresh){
@@ -199,22 +186,6 @@ static void *public_loop(void *ignored){
             }else if(!atomic_load(&hub.stop_read)) fprintf(stderr,"Perpetual specifications unavailable\n");
             json_object_put(doc);
             refresh=now+(ok?HOUR:15000);
-        }
-        if(now>=chain){
-            Json *a=download(curl,&body,REST "instruments?contractType=options");
-            Json *b=download(curl,&body,REST "tickers?contractType=options");
-            Json *o=a&&b?options_view(a,b,utc_ms()):NULL;
-            if(o){
-                char *body_copy=encode(o);
-                if(body_copy){
-                    pthread_mutex_lock(&hub.data);
-                    free(hub.raw_options);hub.raw_options=body_copy;
-                    hub.option_time=json_object_get_int64(field(o,"asof"));
-                    pthread_mutex_unlock(&hub.data);
-                }
-            }else if(!atomic_load(&hub.stop_read)) fprintf(stderr,"Options snapshot unavailable\n");
-            json_object_put(o); json_object_put(a); json_object_put(b);
-            chain=now+60000;
         }
         pause_ms(100);
     }
@@ -250,7 +221,6 @@ static enum MHD_Result http(void *context,struct MHD_Connection *c,const char *p
     else if(!strcmp(path,"/screen.css")){mime="text/css";data=hub.assets[1];}
     else if(!strcmp(path,"/terminal.js")){mime="text/javascript";data=hub.assets[2];}
     else if(!strcmp(path,"/api/state")) data=hub.view;
-    else if(!strcmp(path,"/api/options")) data=hub.options?hub.options:"{\"asof\":0,\"chain\":[]}";
     else if(!strcmp(path,"/healthz")){
         if(!data_failed()&&hub.view) data="{\"storage\":\"ok\"}";
     }else {status=404;data="{}";}
@@ -292,5 +262,5 @@ void data_stop(Desk *d){
     pthread_join(hub.reader,NULL);
     curl_global_cleanup();
     for(int i=0;i<3;i++) free(hub.assets[i]);
-    free(hub.view);free(hub.options);free(hub.raw_options);
+    free(hub.view);
 }

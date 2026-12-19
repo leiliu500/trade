@@ -8,6 +8,7 @@
 #define DEPTH 10
 #define BAND_MAX 20
 #define WINDOW 181
+#define FAST_SLOTS 64
 #define AUDIT 128
 #define HOUR 3600000LL
 #define MAX_AGE 4000
@@ -42,9 +43,47 @@ typedef struct {
     double mid, aggressive, volume;
 } Bucket;
 typedef struct {
+    Time at;
+    double mid, bids, asks;
+} BookSample;
+typedef struct {
+    Time started, ended;
+    double target, elapsed;
+    bool active;
+} Recovery;
+typedef struct {
+    BookSample frames[FAST_SLOTS];
+    Recovery bid, ask;
+    Time stamp;
+    uint64_t updates;
+    double prev_bids, prev_asks;
+} BookWindow;
+// A copy goes into the journal at decision time, before simulated latency.
+typedef struct {
+    Time at;
+    int side;
+    double depletion, impact, absorption, lag, recovery;
+    double bid_ms, ask_ms, buy_bp, sell_bp, size;
+    double gross, cost, net;
+    const char *gate;
+} Reading;
+typedef struct {
+    Reading pending;
+    Time filled;
+    double entry, funding;
+    int completed, positive, missed;
+    double mean_projection, mean_return;
+} Forecast;
+typedef struct {
     Bucket samples[WINDOW];
+    BookWindow window;
+    Reading current, probe;
+    Forecast checks[2]; // nonpositive and positive net scenarios
     Time started, last_sample, last_trade;
+    Time last_rejection;
+    const char *rejection;
     double flow, depth, range, impulse, response, hurdle, intensity;
+    double high, low, latest, oldest, path;
     int direction;
     uint64_t setups;
     // Track the result of an independent, delayed 60-second quote observation.
@@ -84,6 +123,7 @@ typedef struct {
     int pair;
     char kind[24], note[96];
     double units, price, fee, pnl;
+    Reading signal;
 } Entry;
 typedef struct {
     Pair pairs[NPAIR];
@@ -102,12 +142,13 @@ void report(Desk *,int,const char *,const char *,double,double,double,double);
 void disconnect_feed(Desk *);
 void reference(Desk *,int,Reference);
 void flow_tick(Pair *,Time,double);
+void reset_signal(Signal *);
+void measure(Desk *,int,double,double,double);
 void evaluate(Desk *,Time);
 bool ready(const Desk *,int);
 double exit_value(const Desk *,int);
 double execution(const Pair *,int,double,double,double *);
 bool parse_instruments(Json *,Time,Instrument *);
-Json *options_view(Json *,Json *,Time);
 Json *summary(const Desk *,int64_t);
 bool dispatch(Desk *,Time,const char *,size_t);
 Time instant(const char *);

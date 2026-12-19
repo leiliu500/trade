@@ -124,19 +124,142 @@ static void market_errors(void){
     assert(json_object_array_length(field(snapshot,"events"))==AUDIT);
     json_object_put(snapshot);
 }
-static void options(void){
-    Json *cat=json_tokener_parse("{\"result\":\"success\",\"instruments\":[{\"type\":\"options\",\"symbol\":\"call1\",\"optionType\":\"call\",\"base\":\"BTC\",\"quote\":\"USD\",\"strikePrice\":100,\"tradeable\":true,\"lastTradingTime\":\"2027-01-01T08:00:00Z\"}]}");
-    Json *data=json_tokener_parse("{\"result\":\"success\",\"serverTime\":\"2026-12-19T01:00:00Z\",\"tickers\":[{\"symbol\":\"call1\",\"markPrice\":11,\"indexPrice\":110,\"greeks\":{\"delta\":0.9}},{\"symbol\":\"other\"}]}");
-    Time at=instant(word(data,"serverTime"));
-    Json *view=options_view(cat,data,at);
-    assert(view&&json_object_array_length(field(view,"chain"))==1);
-    Json *row=json_object_array_get_idx(field(view,"chain"),0);
-    assert(!field(row,"bid")&&!field(row,"iv")&&!field(row,"theta"));
-    eq(scalar(row,"delta"),.9);
-    assert(!options_view(cat,data,at+100000));
-    json_object_put(view);json_object_put(cat);json_object_put(data);
+
+static void quote(Desk *d,int asset,Time t,double price,double bids,double asks){
+    Pair *p=&d->pairs[asset];
+    p->book.bid[0]=(Level){price-.01,bids};
+    p->book.ask[0]=(Level){price+.01,asks};
+    p->book.stamp=t;
+    p->book.updates++;
+    p->ref=(Reference){t,T+HOUR,price,0,0,100,false};
 }
+static void liquidity(void){
+    Desk d=fresh();
+    Pair *p=d.pairs;
+    Reading *r=&p->s.current;
+    quote(&d,0,T,100,200,200);
+    evaluate(&d,T);
+    assert(isnan(r->net)&&isnan(r->depletion)&&isnan(r->recovery));
+    quote(&d,0,T+1000,100,200,100);
+    evaluate(&d,T+1000);
+    eq(r->depletion,.5);
+    assert(p->s.window.ask.active);
+    evaluate(&d,T+1100);
+    assert(r->recovery>0&&isnan(r->ask_ms));
+    quote(&d,0,T+1250,100,200,180);
+    evaluate(&d,T+1250);
+    eq(r->ask_ms,250);
+    eq(r->recovery,-(1-250./1500));
+    quote(&d,0,T+2000,100,50,180);
+    evaluate(&d,T+2000);
+    eq(r->depletion,-.75);
+    for(int k=3;k<=10;k++){
+        quote(&d,0,T+1000*k,100,50,180);
+        evaluate(&d,T+1000*k);
+        if(k==5) eq(r->bid_ms,3000);
+    }
+    assert(isnan(r->bid_ms)&&isnan(r->recovery));
+    // Buy ten units. Half fill at the ask, half at two ticks above.
+    quote(&d,0,T+10100,100,200,50);
+    p->book.na=2; p->book.ask[1]=(Level){100.03,100};
+    evaluate(&d,T+10100);
+    eq(r->size,10); eq(r->impact,1); eq(r->buy_bp,1); eq(r->sell_bp,0);
+    eq(r->cost,17);
+    quote(&d,0,T+10200,100,50,200);
+    p->book.na=1; p->book.nb=2;
+    p->book.bid[1]=(Level){99.97,100};
+    evaluate(&d,T+10200);
+    eq(r->impact,-1); eq(r->cost,17);
+    p->book.nb=1;
+    quote(&d,0,T+10300,100,.001,100);
+    evaluate(&d,T+10300);
+    assert(!r->size&&isnan(r->impact)&&isnan(r->net));
+    disconnect_feed(&d);
+    assert(!r->at&&!p->s.window.stamp);
+    Json *view=summary(&d,0);
+    assert(!field(json_object_array_get_idx(field(view,"markets"),0),"signal"));
+    json_object_put(view);
+}
+static void lead_lag(int leader,int side){
+    Desk d=fresh();
+    int follower=1-leader;
+    Reading *r=&d.pairs[follower].s.current;
+    for(int k=0;k<=3;k++){
+        Time t=T+1000*k;
+        // Today's peer move cannot leak into the earlier impulse.
+        quote(&d,leader,t,k==3?99:100+side*.05*k,200,200);
+        quote(&d,follower,t,k==3?100+side*.02:100,200,200);
+        evaluate(&d,t);
+    }
+    eq(r->lag,side*8);
+    quote(&d,follower,T+3200,100+side*.12,200,200);
+    evaluate(&d,T+3200);
+    eq(r->lag,0);
+    quote(&d,follower,T+3600,100,200,200);
+    evaluate(&d,T+3600);
+    assert(isnan(r->lag));
+}
+static void decisions(int side){
+    Desk d=fresh();
+    Pair *p=d.pairs;
+    Reading *r=&p->s.current;
+    // A strong earlier impulse followed by five seconds of absorbed flow.
+    for(int k=0;k<=60;k++) update(&d,T+k*1000,100+side*fmin(k,55)*.02,side);
+    eq(r->absorption,side);
+    assert(r->net>0&&!p->pos.order&&!strcmp(r->gate,"Aggressive flow absorbed"));
+    assert(d.seq==1&&!strcmp(d.events[0].kind,"Filtered"));
+    double projected=r->net;
+    evaluate(&d,T+60020);
+    assert(d.seq==1);
+    // A probe retains its original reading, regardless of intervening books.
+    for(int k=61;k<=121;k++) update(&d,T+k*1000,100+side*1.1,side);
+    Forecast *f=&p->s.checks[1];
+    assert(f->completed==1&&!f->positive&&!f->missed&&f->mean_return<0);
+    eq(f->mean_projection,projected);
+    Entry *obs=&d.events[(d.seq-1)%AUDIT];
+    assert(!strcmp(obs->kind,"Observation")&&obs->signal.at==T+60000);
+    eq(obs->signal.net,projected);
+    eq(d.equity,d.cfg.deposit);
+    Json *view=summary(&d,0);
+    Json *first=field(json_object_array_get_idx(field(view,"events"),0),"signal");
+    eq(scalar(first,"net_bp"),projected);
+    assert(!field(first,"peer_gap_bp"));
+    Json *check=json_object_array_get_idx(field(view,"events"),1);
+    assert(!strcmp(word(check,"kind"),"Forecast")&&!field(check,"pnl"));
+    eq(scalar(check,"return_bp"),f->mean_return);
+    eq(scalar(field(check,"signal"),"net_bp"),projected);
+    json_object_put(view);
+    disconnect_feed(&d);
+    assert(f->completed==1&&!f->pending.at);
+
+    // The baseline flow, depth, impulse, efficiency and range checks pass
+    // here. Additional fees alone can switch off a pending opportunity.
+    d=fresh();
+    for(int k=0;k<=60;k++) update(&d,T+k*1000,100+side*k*.01,side);
+    assert(p->pos.order==side&&r->net>0&&isnan(r->lag));
+    eq(r->net,r->gross-r->cost);
+    double net=r->net;
+    d.cfg.fee_bp+=10;
+    evaluate(&d,T+60010);
+    eq(r->net,net-20);
+    assert(r->net<0&&!p->pos.order&&!strcmp(r->gate,"Move below trading costs"));
+    assert(p->s.checks[0].pending.at==T+60010);
+    // Incomplete entry depth and lost connections count as missing outcomes.
+    p->book.stamp=T+60200;
+    p->book.ask[0].units=p->book.bid[0].units=.01;
+    evaluate(&d,T+60200);
+    assert(p->s.checks[0].missed==1&&p->s.checks[1].missed==1);
+    assert(!f->completed&&!p->s.checks[0].completed);
+    d=fresh();
+    for(int k=0;k<=60;k++) update(&d,T+k*1000,100+side*k*.01,side);
+    evaluate(&d,T+60501);
+    assert(isnan(r->net)&&!p->pos.order&&!d.fills);
+    disconnect_feed(&d);
+    assert(f->missed==1&&!f->pending.at);
+}
+
 int main(void) {
-    trend(1);trend(-1);funding();liquidation();market_errors();options();
-    puts("Verified long/short fills, margin, funding rollover, liquidation, stale data and analytics");
+    liquidity();lead_lag(0,1);lead_lag(1,-1);decisions(1);decisions(-1);
+    trend(1);trend(-1);funding();liquidation();market_errors();
+    puts("Verified long/short fills, margin, funding rollover, liquidation, stale data, six signals and decision audit");
 }
