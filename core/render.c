@@ -27,7 +27,7 @@ static Json *reading(const Reading *r){
 Json *summary(const Desk *d,int64_t run) {
     Json *j=json_object_new_object(),*instruments=json_object_new_array(),*events=json_object_new_array();
     putsj(j,"mode",run?"paper":"replay"); putsj(j,"product","linear_perpetual");
-    putsj(j,"strategy","adaptive-perpetuals-4");
+    putsj(j,"strategy","dual-research-5");
     puti(j,"run",run); puti(j,"now",d->now); puti(j,"start",d->start);
     putb(j,"online",d->online&&d->connected); putb(j,"halted",d->halted);
     putb(j,"liquidating",d->liquidating); putb(j,"incomplete",d->incomplete);

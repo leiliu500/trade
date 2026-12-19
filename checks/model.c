@@ -449,7 +449,63 @@ static void learning(void){
     assert(!a.approved&&!a.tested);
 }
 
+static void coordinators(void){
+    bool a[CANDIDATES],b[CANDIDATES];
+    Json *memory=json_tokener_parse("[{\"candidate_id\":9,\"training\":{\"net_usd\":2}}]");
+    deterministic_plan(T,0,memory,a);deterministic_plan(T,0,memory,b);
+    assert(!memcmp(a,b,sizeof a)&&a[8]&&a[9]&&a[10]);
+    int count=0;for(int k=0;k<CANDIDATES;k++)count+=a[k];assert(count==SEARCH_BUDGET);
+    deterministic_plan(T,1,memory,b);assert(memcmp(a,b,sizeof a));json_object_put(memory);
+    memset(a,0,sizeof a);count=0;
+    Json *ids=json_tokener_parse("[0,1,419]");assert(extend_plan(ids,a,&count)&&count==3);
+    assert(!extend_plan(ids,a,&count)&&count==3);json_object_put(ids);
+    memcpy(b,a,sizeof a);
+    ids=json_tokener_parse("[3,420]");assert(!extend_plan(ids,a,&count));json_object_put(ids);
+    assert(!memcmp(a,b,sizeof a)&&count==3);
+    ids=json_tokener_parse("[3,4.5]");assert(!extend_plan(ids,a,&count));json_object_put(ids);
+    ids=json_tokener_parse("[3,2147483648]");assert(!extend_plan(ids,a,&count));json_object_put(ids);
+    assert(!extend_plan(NULL,a,&count));
+    memset(a,0,sizeof a);for(int k=0;k<48;k++)a[k]=true;count=48;
+    ids=json_tokener_parse("[49]");assert(!extend_plan(ids,a,&count)&&count==48);json_object_put(ids);
+
+    Desk source=fresh(),first=fresh(),second=fresh();
+    sample_history(0,1);
+    memory=json_object_new_array();deterministic_plan(T,0,memory,a);json_object_put(memory);
+    Study winner;research_selected(history,BATCH_ROWS,&source.pairs[0].contract,source.cfg,a,&winner);
+    assert(winner.candidates==48&&winner.approved);
+    Time base=winner.tested+1000;source.now=first.now=second.now=base;winner.updated=base;
+    for(int i=0;i<NPAIR;i++)source.pairs[i].contract.received=base;
+    first.pairs[0].contract=source.pairs[0].contract;
+    assert(publish_study(&first,0,&winner));
+    int warm=winner.model.hold_s>=300?winner.model.hold_s:60;
+    for(int k=0;k<=warm;k++){
+        update(&source,base+1000*k,100+k*.01,1);
+        benchmark_step(&first,&source,true);benchmark_step(&second,&source,true);
+    }
+    assert(first.pairs[0].pos.order==1&&!second.pairs[0].pos.order&&!second.fills);
+    uint64_t cancelled=first.pairs[0].decisions.cancelled;
+    benchmark_step(&first,&source,false);
+    assert(!first.pairs[0].pos.order&&first.pairs[0].decisions.cancelled==cancelled+1);
+    for(int k=1;k<=6;k++){
+        update(&source,source.now+1000,100+warm*.01+k*.01,1);
+        benchmark_step(&first,&source,false);
+    }
+    benchmark_step(&first,&source,true);assert(first.pairs[0].pos.order==1);
+    update(&source,source.now+300,100+warm*.01+.07,1);
+    benchmark_step(&first,&source,true);
+    assert(first.pairs[0].pos.units>0&&first.fills==1);
+    double wallet=first.wallet;benchmark_step(&first,&source,false);
+    eq(first.wallet,wallet);assert(first.pairs[0].pos.units>0);
+    update(&source,source.now+1000,102+warm*.01,1);
+    benchmark_step(&first,&source,false);assert(first.pairs[0].pos.reduce);
+    update(&source,source.now+300,102+warm*.01,1);
+    benchmark_step(&first,&source,false);
+    assert(!first.pairs[0].pos.units&&first.pairs[0].pos.roundtrips==1);
+    eq(second.wallet,second.cfg.deposit);assert(!second.fills);
+}
+
 int main(void) {
+    coordinators();
     trailing_features();horizon_decisions(300,1);horizon_decisions(900,-1);
     learning();
     liquidity();lead_lag(0,1);lead_lag(1,-1);decisions(1);decisions(-1);

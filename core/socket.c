@@ -68,6 +68,7 @@ static int handle(struct lws *w,enum lws_callback_reasons event,void *session,vo
             if(!dispatch(d,now,t->frame,t->bytes)) return -1;
             t->bytes=0;
             evaluate(d,now);
+            data_benchmarks(d);
         }
     }else lost(t);
     return 0;
@@ -118,7 +119,7 @@ int serve(Desk *d) {
         if(d->pairs[0].contract.received) connect_if_needed(&t,now);
         if(lws_service(t.ctx,0)<0) break;
         now=utc_ms();
-        if(now-d->now>=100) evaluate(d,now);
+        if(now-d->now>=100){evaluate(d,now);data_benchmarks(d);}
         if(now>=next){
             push_snapshot(d);
             next=now+1000;

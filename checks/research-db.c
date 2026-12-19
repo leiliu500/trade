@@ -37,15 +37,41 @@ int main(void){
     Desk d=fresh();
     hub.db=PQconnectdb("connect_timeout=5 options='-c statement_timeout=10000'");
     assert(PQstatus(hub.db)==CONNECTION_OK);
-    assert(command("CREATE TEMP TABLE research_frames(run bigint,symbol text,ms bigint,frame jsonb,"
-        "PRIMARY KEY(run,symbol,ms)); CREATE TEMP TABLE research_trials(run bigint,symbol text,"
-        "through_ms bigint,result jsonb,PRIMARY KEY(run,symbol,through_ms));"
-        "CREATE INDEX ON research_frames(symbol,ms,run)",0,NULL));
+    char *schema=read_file("ledger.sql");assert(schema);
+    const char *needle="CREATE TABLE IF NOT EXISTS",*replacement="CREATE TEMP TABLE IF NOT EXISTS";
+    char *temporary=calloc(strlen(schema)*2+1,1);assert(temporary);
+    const char *read=schema;char *write=temporary;const char *hit;
+    while((hit=strstr(read,needle))){
+        size_t n=(size_t)(hit-read);memcpy(write,read,n);write+=n;
+        memcpy(write,replacement,strlen(replacement));write+=strlen(replacement);read=hit+strlen(needle);
+    }
+    strcpy(write,read);assert(command(temporary,0,NULL));free(temporary);free(schema);
+    assert(command("INSERT INTO runs(id) OVERRIDING SYSTEM VALUE VALUES(101),(102),(103)",0,NULL));
+    assert(load_control(hub.db));
     snprintf(hub.run,sizeof hub.run,"102");
     hub.limits=d.cfg;
     for(int i=0;i<NPAIR;i++) hub.specs[i]=d.pairs[i].contract;
     Time start=utc_ms()-BATCH_ROWS*1000LL-60000;
     for(int i=0;i<NPAIR;i++) populate(i,start);
+    // Seed LLM plans as explicit test fixtures. Recovery uses the production
+    // planner replay path and must make zero external API calls.
+    for(int i=0;i<NPAIR;i++){
+        const int checkpoints[]={900,3600,7200,TRAIN_ROWS};
+        for(int k=0;k<4;k++){
+            bool selected[CANDIDATES];Json *memory=json_object_new_array();
+            deterministic_plan(start,i,memory,selected);json_object_put(memory);
+            Json *doc=json_object_new_object();putb(doc,"evaluated",true);
+            json_object_object_add(doc,"selected_ids",plan_json(selected));
+            Json *ctx=research_context(&hub.specs[i],&hub.limits);
+            char first[32],through[32];snprintf(first,sizeof first,"%lld",(long long)start);
+            snprintf(through,sizeof through,"%lld",(long long)(start+1000LL*(checkpoints[k]-1)));
+            const char *args[]={symbols[i],first,through,json_object_to_json_string_ext(ctx,JSON_C_TO_STRING_PLAIN),
+                json_object_to_json_string_ext(doc,JSON_C_TO_STRING_PLAIN)};
+            PGresult *r=PQexecParams(hub.db,"INSERT INTO coordinator_trials(run,engine,symbol,first_ms,through_ms,revision,context,result) "
+                "VALUES(101,'llm',$1,$2,$3,1,$4::jsonb,$5::jsonb)",5,NULL,args,NULL,NULL,0);
+            assert(PQresultStatus(r)==PGRES_COMMAND_OK);PQclear(r);json_object_put(doc);json_object_put(ctx);
+        }
+    }
     // Same timestamp, incompatible assumptions, newer run: it must be ignored.
     assert(command("INSERT INTO research_frames SELECT 103,symbol,ms,"
         "jsonb_set(frame,'{context,tick}','0.02'::jsonb) FROM research_frames "
@@ -55,7 +81,7 @@ int main(void){
     for(int i=0;i<NPAIR;i++){
         assert(research_step(hub.db,i,b)&&b->count==900);
         assert(research_step(hub.db,i,b)&&b->count==3600);
-        Model frozen=b->preview.model;
+        Model frozen=b->preview[0].model;
         // Different limits cannot mix with the compatible unfinished batch.
         hub.limits.fee_bp++;
         assert(research_step(hub.db,i,b)&&!b->count);
@@ -63,22 +89,35 @@ int main(void){
         restart(b);
         assert(research_step(hub.db,i,b)&&b->count==900);
         assert(research_step(hub.db,i,b)&&b->count==3600);
-        assert(!memcmp(&frozen,&b->preview.model,sizeof frozen));
+        assert(!memcmp(&frozen,&b->preview[0].model,sizeof frozen));
         assert(research_step(hub.db,i,b)&&b->count==7200);
         assert(research_step(hub.db,i,b)&&b->count==TRAIN_ROWS);
-        assert(!hub.progress[i].tested&&!hub.progress[i].approved);
+        assert(!hub.progress[0][i].tested&&!hub.progress[0][i].approved);
         assert(research_step(hub.db,i,b)&&!b->count);
-        assert(hub.outcome[i].validated&&hub.outcome[i].approved==(i==0));
-        Time consumed=hub.outcome[i].tested;
+        assert(hub.outcome[0][i].validated&&hub.outcome[0][i].approved==(i==0));
+        Time consumed=hub.outcome[0][i].tested;
         restart(b);
         assert(research_step(hub.db,i,b)&&!b->count&&b->cursor==consumed);
         restart(b);
     }
+    for(int e=0;e<ENGINES;e++) reset(&hub.accounts[e],d.cfg,start);
     d.now=start+(BATCH_ROWS-1)*1000LL+5000;
     data_pump(&d);
-    assert(using_model(d.pairs,d.now)&&!using_model(d.pairs+1,d.now));
-    PGresult *r=PQexec(hub.db,"SELECT count(*) FROM research_trials");
-    assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"10"));
-    PQclear(r);PQfinish(hub.db);free(b);
-    puts("Verified cross-run recovery, context isolation, chronological checkpoints, consumed holdouts and independent promotion");
+    assert(!using_model(d.pairs,d.now)&&!using_model(d.pairs+1,d.now));
+    for(int e=0;e<ENGINES;e++){
+        assert(using_model(hub.accounts[e].pairs,d.now)&&!using_model(hub.accounts[e].pairs+1,d.now));
+        assert(hub.outcome[e][0].approved&&!hub.outcome[e][1].approved);
+    }
+    PGresult *r=PQexec(hub.db,"SELECT count(*) FROM coordinator_trials WHERE run=102");
+    assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"20"));
+    PQclear(r);
+    r=PQexec(hub.db,"SELECT count(*) FROM agent_calls");
+    assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"0"));PQclear(r);
+    // An exhausted budget must fail before any network call, even with a key.
+    Control limited=hub.control;limited.daily_calls=0;
+    Json *request=json_object_new_object(),*audit=json_object_new_object();
+    assert(!agent_request(hub.db,0,&limited,request,audit));json_object_put(request);json_object_put(audit);
+    assert(strstr(hub.status[1][0],"budget"));
+    PQfinish(hub.db);free(b);
+    puts("Verified dual-engine recovery, context isolation, consumed holdouts, independent promotion and zero API calls during plan replay");
 }

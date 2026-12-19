@@ -260,6 +260,9 @@ static bool beats(Score test,Score baseline,const Limits *cfg){
         test.drawdown<cfg->halt_pct*.5;
 }
 void research(const Frame *v,int n,const Instrument *c,Limits cfg,Study *out){
+    research_selected(v,n,c,cfg,NULL,out);
+}
+void research_selected(const Frame *v,int n,const Instrument *c,Limits cfg,const bool *selected,Study *out){
     *out=(Study){.rows=n,.reason="Collecting history",.contract=*c};
     if(n<=0||n>BATCH_ROWS) return;
     out->through=v[n-1].now;
@@ -277,10 +280,16 @@ void research(const Frame *v,int n,const Instrument *c,Limits cfg,Study *out){
     for(int h=0;h<HORIZONS;h++) horizon_best[h]=-INFINITY;
     static const int buffers[]={0,2,5};
     for(int h=0;h<HORIZONS;h++) for(int anchor=-1;anchor<FACTORS;anchor++){
+        int first=(h*(FACTORS+1)+anchor+1)*6;
+        bool requested=!selected;
+        for(int k=0;selected&&k<6;k++) requested|=selected[first+k];
+        if(!requested) continue;
         Model candidate={.anchor=anchor,.hold_s=horizons[h]};
         int labels=fit(v,train,&candidate);
         if(labels<60) continue;
         for(int j=0;j<3;j++) for(int z=0;z<2;z++){
+            int id=first+j*2+z;
+            if(selected&&!selected[id]) continue;
             candidate.buffer=buffers[j];
             candidate.stop_scale=z?1:.5;
             out->candidates++;
@@ -298,6 +307,7 @@ void research(const Frame *v,int n,const Instrument *c,Limits cfg,Study *out){
             if(!out->model.hold_s||(activity==previous?objective>best:activity)){
                 best=objective;
                 out->objective=objective;
+                out->candidate_id=id;
                 out->model=candidate;
                 out->train=score;
                 out->labels=labels;
@@ -355,6 +365,7 @@ Json *study_json(const Study *s){
     puti(o,"rows",s->rows); puti(o,"required",BATCH_ROWS); puti(o,"training_rows",TRAIN_ROWS);
     puti(o,"test_rows",TEST_ROWS);
     puti(o,"fitted",s->fitted); puti(o,"labels",s->labels); puti(o,"candidates",s->candidates);
+    if(s->model.hold_s) puti(o,"candidate_id",s->candidate_id);
     putb(o,"approved",s->approved);
     putb(o,"training_activity_pass",s->train.valid&&s->train.trades>=12&&s->train.active_blocks==4);
     putb(o,"training_profit_pass",s->train.valid&&s->objective>0);

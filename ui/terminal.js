@@ -65,13 +65,65 @@ function render(s){
       '</div><div class="position">'+pos+'<br>Margin '+usd(m.initial)+' · Funding '+usd(m.funding,6)+'</div></article>';
   }).join('');
   $('limits').textContent='Taker fee '+s.fee_bp+' bp per side, '+s.slip_bp+' bp slippage plus adverse tick rounding and depth impact. Orders wait at least '+s.delay_ms+' ms. Each position is capped at '+usd(s.max_trade,0)+' with a '+pct(s.risk_pct)+' risk budget. Baseline stops at 24 bp, target at 45 bp, maximum hold 180 seconds. See Strategy research for active limits. Gaps can increase losses.';
+  benchmarks(s);
   research(s);
   signals(s);
   ledger();
 }
+let settingsLoaded=false,operatorToken='';
+function loadSettings(c){
+  if(!c)return;
+  $('det-enabled').checked=c.deterministic_enabled;$('llm-enabled').checked=c.llm_enabled;
+  $('agent-model').value=c.model;$('daily-calls').value=c.max_calls_per_day;
+  $('input-price').value=c.input_usd_per_million;$('cached-price').value=c.cached_usd_per_million;
+  $('output-price').value=c.output_usd_per_million;settingsLoaded=true;
+}
+function benchmarks(s){
+  if(!settingsLoaded)loadSettings(s.research_control);
+  const c=s.research_control||{};
+  $('credential-status').textContent=c.credential_rejected?'API credential rejected':c.credential_configured?'API credential configured · revision '+c.revision:'API credential missing';
+  $('benchmarks').innerHTML=(s.benchmarks||[]).map(b=>{
+    const a=b.account,llm=b.engine==='llm';
+    const state=!b.enabled?'Disabled':a.markets.some(m=>m.adaptive)?'Trading qualified models':'Research active';
+    return '<article class="box study benchmark"><div class="line"><h3>'+(llm?'LLM research agent':'Deterministic coordinator')+'</h3><span class="tag">'+state+'</span></div>'+
+      pair('Paper net P&L',usd(a.pnl))+pair('Net after API estimate',usd(b.pnl_after_api_estimate))+
+      pair('Exit equity / initial balance',usd(a.equity)+' / '+usd(a.deposit))+
+      pair('Closed trades / fills',a.closed+' / '+a.fills)+pair('Max drawdown',pct(a.drawdown_pct))+
+      pair('Fees / funding',usd(a.fees,4)+' / '+usd(a.funding,4))+
+      pair('API calls / tokens',b.api_calls+' / '+fmt(b.input_tokens+b.output_tokens,0))+
+      pair('Input / cached / output tokens',fmt(b.input_tokens,0)+' / '+fmt(b.cached_tokens,0)+' / '+fmt(b.output_tokens,0))+
+      pair('Estimated API cost',usd(b.estimated_api_usd,5)+(b.unpriced_calls?' + '+b.unpriced_calls+' unpriced calls':''))+
+      a.markets.map(m=>pair(esc(m.asset)+' · entries / closed',m.decision.entry_fills+' / '+m.closed)+
+        pair(esc(m.asset)+' · decision',esc(m.gate))+pair(esc(m.asset)+' · research',esc(m.coordinator_status))).join('')+
+      '<p class="muted">'+(llm?'Bounded OpenAI tool calls; model chooses experiments.':'Reproducible selection and structured memory. Zero LLM-token usage.')+'</p></article>';
+  }).join('');
+}
+$('reload-settings').onclick=async()=>{
+  try{loadSettings(await get('/api/research/control'));$('control-result').textContent='Saved settings loaded';}
+  catch{$('control-result').textContent='Unable to load settings';}
+};
+$('research-form').onsubmit=async event=>{
+  event.preventDefault();
+  const token=$('operator-token').value||operatorToken;
+  const body={deterministic_enabled:$('det-enabled').checked,llm_enabled:$('llm-enabled').checked,
+    model:$('agent-model').value,max_calls_per_day:Number($('daily-calls').value),
+    input_usd_per_million:Number($('input-price').value),cached_usd_per_million:Number($('cached-price').value),
+    output_usd_per_million:Number($('output-price').value)};
+  if($('api-key').value)body.api_key=$('api-key').value;
+  $('save-research').disabled=true;$('control-result').textContent='Applying…';
+  try{
+    const r=await fetch('/api/research/control',{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+token},body:JSON.stringify(body),signal:AbortSignal.timeout(10000)});
+    if(!r.ok)throw Error(r.status===401?'Operator token rejected':'Update failed ('+r.status+')');
+    loadSettings(await r.json());operatorToken=token;$('operator-token').value='';$('operator-token').required=false;
+    $('control-result').textContent='Applied without restart';
+  }catch(e){$('control-result').textContent=e.message;}
+  finally{$('api-key').value='';$('save-research').disabled=false;}
+};
 function ledger(){
   const filter=$('filter').value;
-  shown=[...(last?.events||[])].reverse().filter(e=>filter==='all'||(filter==='fills'?e.price>0:filter==='funding'?e.kind==='Funding':filter==='filtered'?e.kind==='Filtered':filter==='checks'?e.kind==='Forecast':e.kind==='Observation'));
+  const account=$('account-filter').value;
+  const events=account==='reference'?last?.events:last?.benchmarks?.find(b=>b.engine===account)?.account.events;
+  shown=[...(events||[])].reverse().filter(e=>filter==='all'||(filter==='fills'?e.price>0:filter==='funding'?e.kind==='Funding':filter==='filtered'?e.kind==='Filtered':filter==='checks'?e.kind==='Forecast':e.kind==='Observation'));
   $('events').innerHTML=shown.map(e=>{
     const value=e.return_bp??e.pnl;
     const outcome=e.return_bp!=null?fmt(value)+' bp':e.kind.startsWith('Close')||e.kind==='Funding'?usd(value,5):'—';
@@ -88,10 +140,10 @@ function meter(value,label,detail){
     '<path d="M100 0V8" stroke="#8192aa"/></svg><span>'+detail+'</span></div>';
 }
 function research(s){
-  $('studies').innerHTML=s.markets.map(m=>{
+  $('studies').innerHTML=(s.benchmarks||[]).flatMap(b=>b.account.markets.map(m=>({...m,engine:b.engine,enabled:b.enabled}))).map(m=>{
     const r=m.research,t=m.last_trial,active=m.adaptive;
-    const stale=s.now-(r.updated||s.start)>45000;
-    const label=active?'Validated model':'Baseline';
+    const stale=s.now-(r.updated||s.start)>180000;
+    const label=!m.enabled?'Disabled':active?'Validated model':'Awaiting qualification';
     const result=score=>score?.valid?usd(score.net_usd)+' · '+score.trades+' trades':'—';
     const trial=t?.validation?.map((v,j)=>pair('Test '+(j+1)+' · model / baseline',result(v.candidate)+' / '+result(v.baseline))+
       (v.stressed_candidate?pair('Test '+(j+1)+' · stressed model',result(v.stressed_candidate)):'')).join('')||'';
@@ -100,8 +152,8 @@ function research(s){
     const formula=r.interaction==='linear'?'Linear':r.interaction?'Interaction with '+esc(r.interaction.replace('_',' ')):'—';
     const limits=bp(m.stop_bp)+' / '+bp(m.target_bp)+' / '+m.hold_s+'s';
     const current=active&&m.signal?.model_id?pair('Model move / threshold',bp(m.signal.model_move_bp)+' / '+bp(m.signal.model_threshold_bp)):'';
-    return '<article class="box study"><div class="line"><h3>'+esc(m.asset)+'</h3><span class="tag '+(active?'profit':'')+'">'+label+'</span></div>'+
-      '<div class="line"><span class="'+(stale?'loss':'')+'">'+(stale?'Research delayed':esc(r.reason))+'</span><b>'+fmt(r.rows,0)+' / '+fmt(r.required,0)+'</b></div>'+
+    return '<article class="box study"><div class="line"><h3>'+esc(m.asset)+' · '+(m.engine==='llm'?'LLM agent':'Deterministic')+'</h3><span class="tag '+(active?'profit':'')+'">'+label+'</span></div>'+
+      '<div class="line"><span class="'+(stale?'loss':'')+'">'+(stale?'Research delayed':esc(m.coordinator_status||r.reason))+'</span><b>'+fmt(r.rows,0)+' / '+fmt(r.required,0)+'</b></div>'+
       '<progress aria-label="'+esc(m.asset)+' research samples" value="'+r.rows+'" max="'+r.required+'"></progress>'+
       pair('Active stop / target / hold',limits)+current+
       pair('Candidate formulas tested',fmt(r.candidates,0))+
@@ -142,6 +194,7 @@ function signals(s){
     'Bid '+ms(r.bid_refill_ms)+' / Ask '+ms(r.ask_refill_ms)));
 }
 $('filter').onchange=ledger;
+$('account-filter').onchange=ledger;
 $('export').onclick=()=>{
   const keys=['at','symbol','kind','units','price','fee','pnl','return_bp','note'];
   const metrics=['at','side','gate','depletion_per_s','impact_bp','absorption','peer_gap_bp','recovery','bid_refill_ms','ask_refill_ms','gross_bp','cost_bp','net_bp','model_id','model_move_bp','model_threshold_bp'];
@@ -149,7 +202,7 @@ $('export').onclick=()=>{
   const csv=[columns.join(','),...shown.map(row=>keys.map(key=>row[key]).concat(metrics.map(k=>row.signal?.[k])).map(value=>'"'+String(value??'').replaceAll('"','""')+'"').join(','))].join('\n');
   const a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
-  a.download='meridian-run-'+last.run+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
+  a.download='meridian-'+$('account-filter').value+'-run-'+last.run+'.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
 async function get(url){
   const res=await fetch(url,{signal:AbortSignal.timeout(3500)});

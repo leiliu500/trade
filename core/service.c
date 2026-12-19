@@ -8,17 +8,34 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <math.h>
+#include <fcntl.h>
+#include <unistd.h>
 
 #define BACKLOG 32
 #define BODY_LIMIT (4U*1024*1024)
+static const char *const engines[ENGINES]={"deterministic","llm"};
+typedef struct {Desk reference,account[ENGINES];} Snapshot;
+typedef struct {
+    int64_t revision;
+    bool enabled[ENGINES];
+    char model[96];
+    double input_price,cached_price,output_price;
+    int daily_calls;
+} Control;
 static struct {
     pthread_t writer, reader, researcher;
     Limits limits;
-    Study progress[NPAIR],outcome[NPAIR];
+    Study progress[ENGINES][NPAIR],outcome[ENGINES][NPAIR];
+    char status[ENGINES][NPAIR][96];
+    Control control;
+    _Atomic bool enabled[ENGINES],credential_failed;
+    _Atomic int64_t revision;
+    Desk accounts[ENGINES];
     pthread_mutex_t data, screen;
     _Atomic bool failed, stop_read, drain;
     _Atomic unsigned in,out;
-    Desk pending[BACKLOG];
+    Snapshot pending[BACKLOG];
     Instrument specs[NPAIR];
     Time sampled;
     char *view;
@@ -28,6 +45,9 @@ static struct {
     char run[24];
     int64_t id;
     uint64_t saved;
+    uint64_t benchmark_saved[ENGINES];
+    int64_t llm_calls,input_tokens,cached_tokens,output_tokens,unpriced_calls;
+    double estimated_spend;
     int ticks;
 } hub={.data=PTHREAD_MUTEX_INITIALIZER,.screen=PTHREAD_MUTEX_INITIALIZER};
 static void pause_ms(int ms){
@@ -92,9 +112,37 @@ static Json *research_context(const Instrument *c,const Limits *l){
     json_object_object_add(v,"bands",bands);
     return v;
 }
-static bool persist(Desk *d){
+#include "control.inc"
+static bool persist(Snapshot *snapshot){
+    Desk *d=&snapshot->reference;
     if(d->seq-hub.saved>AUDIT){fprintf(stderr,"Journal overflow\n");return false;}
     Json *o=summary(d,hub.id);
+    putsj(o,"role","reference_baseline");
+    json_object_object_add(o,"research_control",control_json());
+    Json *benchmarks=json_object_new_array();
+    for(int e=0;e<ENGINES;e++){
+        Json *item=json_object_new_object(),*account=summary(&snapshot->account[e],hub.id);
+        putsj(item,"engine",engines[e]);putb(item,"enabled",atomic_load(&hub.enabled[e]));
+        Json *markets=field(account,"markets");
+        pthread_mutex_lock(&hub.data);
+        for(int i=0;i<NPAIR;i++){
+            Json *market=json_object_array_get_idx(markets,i);
+            putsj(market,"coordinator_status",hub.status[e][i]);
+            Json *decision=field(market,"decision");
+            if(!atomic_load(&hub.enabled[e])){
+                putb(market,"adaptive",false);putsj(decision,"strategy","disabled");
+            }else if(!using_model(&snapshot->account[e].pairs[i],snapshot->account[e].now))
+                putsj(decision,"strategy","awaiting_validated_model");
+        }
+        puti(item,"api_calls",e?hub.llm_calls:0);puti(item,"input_tokens",e?hub.input_tokens:0);
+        puti(item,"cached_tokens",e?hub.cached_tokens:0);puti(item,"output_tokens",e?hub.output_tokens:0);
+        putn(item,"estimated_api_usd",e?hub.estimated_spend:0);puti(item,"unpriced_calls",e?hub.unpriced_calls:0);
+        putn(item,"pnl_after_api_estimate",e&&hub.unpriced_calls?NAN:
+            snapshot->account[e].equity-snapshot->account[e].cfg.deposit-(e?hub.estimated_spend:0));
+        pthread_mutex_unlock(&hub.data);
+        json_object_object_add(item,"account",account);json_object_array_add(benchmarks,item);
+    }
+    json_object_object_add(o,"benchmarks",benchmarks);
     Json *events=field(o,"events");
     char *view=encode(o);
     char stamp[32],last[32];
@@ -123,6 +171,20 @@ static bool persist(Desk *d){
         ok=command("INSERT INTO journal SELECT $1,(v->>'seq')::bigint,(v->>'at')::bigint,v "
                    "FROM jsonb_array_elements($3::jsonb) v WHERE (v->>'seq')::bigint>$2::bigint",3,args);
     }
+    for(int e=0;ok&&e<ENGINES;e++){
+        const Desk *b=&snapshot->account[e];
+        if(b->seq-hub.benchmark_saved[e]>AUDIT){ok=false;break;}
+        Json *account=field(json_object_array_get_idx(benchmarks,e),"account");
+        const char *args[]={hub.run,engines[e],stamp,json_object_to_json_string_ext(account,JSON_C_TO_STRING_PLAIN)};
+        ok=command("INSERT INTO benchmark_accounts VALUES($1,$2,$3,$4::jsonb) ON CONFLICT(run,engine) "
+            "DO UPDATE SET ms=excluded.ms,state=excluded.state",4,args);
+        char cursor[32];snprintf(cursor,sizeof cursor,"%llu",(unsigned long long)hub.benchmark_saved[e]);
+        const char *events_args[]={hub.run,engines[e],cursor,
+            json_object_to_json_string_ext(field(account,"events"),JSON_C_TO_STRING_PLAIN)};
+        if(ok) ok=command("INSERT INTO benchmark_journal SELECT $1,$2,(v->>'seq')::bigint,"
+            "(v->>'at')::bigint,v FROM jsonb_array_elements($4::jsonb) v "
+            "WHERE (v->>'seq')::bigint>$3::bigint",4,events_args);
+    }
     // Keep the high-volume snapshots bounded. Journal and end-of-run balances are retained.
     if(ok&&hub.ticks++%3600==0) ok=command(
         "DELETE FROM research_frames WHERE ms<extract(epoch FROM now()-interval '7 days')*1000;"
@@ -132,6 +194,7 @@ static bool persist(Desk *d){
     if(ok){
         if(sample) hub.sampled=d->now;
         hub.saved=d->seq;
+        for(int e=0;e<ENGINES;e++) hub.benchmark_saved[e]=snapshot->account[e].seq;
         // Serve a rolling trace even on first page load, without copying it
         // through the execution queue or duplicating it in each SQL record.
         static struct {Time ms;double equity;} trace[300];
@@ -160,7 +223,8 @@ static bool persist(Desk *d){
 void push_snapshot(const Desk *d){
     unsigned head=atomic_load(&hub.in);
     if(head-atomic_load(&hub.out)>=BACKLOG){atomic_store(&hub.failed,true);return;}
-    hub.pending[head%BACKLOG]=*d;
+    hub.pending[head%BACKLOG].reference=*d;
+    for(int e=0;e<ENGINES;e++) hub.pending[head%BACKLOG].account[e]=hub.accounts[e];
     atomic_store(&hub.in,head+1);
 }
 static void *save_loop(void *ignored){
@@ -176,123 +240,7 @@ static void *save_loop(void *ignored){
     return NULL;
 }
 
-// The research thread reads only committed observations via its own
-// PostgreSQL connection. No training work runs on the WebSocket thread.
-typedef struct {
-    Frame frames[BATCH_ROWS];
-    int count;
-    Time cursor;
-    Instrument contract;
-    Study preview;
-    char *context;
-} Batch;
-static bool record_trial(PGconn *db,int i,Study *s,const char *context){
-    char stamp[32];
-    snprintf(stamp,sizeof stamp,"%lld",(long long)s->through);
-    Json *doc=study_json(s);
-    json_object_object_add(doc,"context",json_tokener_parse(context));
-    const char *args[]={hub.run,symbols[i],stamp,
-        json_object_to_json_string_ext(doc,JSON_C_TO_STRING_PLAIN)};
-    PGresult *r=PQexecParams(db,
-        "INSERT INTO research_trials VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING",
-        4,NULL,args,NULL,NULL,0);
-    bool ok=PQresultStatus(r)==PGRES_COMMAND_OK;
-    PQclear(r);
-    json_object_put(doc);
-    return ok;
-}
-static bool research_step(PGconn *db,int i,Batch *batch){
-    Instrument contract;
-    pthread_mutex_lock(&hub.data);
-    contract=hub.specs[i];
-    pthread_mutex_unlock(&hub.data);
-    if(!contract.received) return true;
-    Json *ctx=research_context(&contract,&hub.limits);
-    char *context=encode(ctx);
-    json_object_put(ctx);
-    if(!context) return false;
-    if(!batch->context||strcmp(batch->context,context)){
-        // A restart reconstructs the unfinished batch. Completed holdouts are
-        // consumed once and cannot become a later training set in this version.
-        const char *args[]={symbols[i],context};
-        PGresult *r=PQexecParams(db,
-            "SELECT GREATEST(COALESCE(max(through_ms),0),"
-            "(extract(epoch FROM now()-interval '7 days')*1000)::bigint) "
-            "FROM research_trials WHERE symbol=$1 AND result->'context'=$2::jsonb "
-            "AND (result->>'tested')::bigint>0",2,NULL,args,NULL,NULL,0);
-        bool ok=PQresultStatus(r)==PGRES_TUPLES_OK&&PQntuples(r)==1;
-        if(ok){
-            batch->cursor=strtoll(PQgetvalue(r,0,0),NULL,10);
-            batch->count=0;batch->preview=(Study){0};batch->contract=contract;
-            free(batch->context);batch->context=context;context=NULL;
-        }
-        PQclear(r);
-        if(!ok){free(context);return false;}
-    }
-    free(context);
-    int n=batch->count;
-    char stamp[32],limit[16];
-    snprintf(stamp,sizeof stamp,"%lld",(long long)batch->cursor);
-    // Stop exactly at checkpoints so no later quotes exist in the training input.
-    int next=n<900?900:n<3600?3600:n<7200?7200:n<TRAIN_ROWS?TRAIN_ROWS:BATCH_ROWS;
-    snprintf(limit,sizeof limit,"%d",next-n);
-    const char *args[]={symbols[i],stamp,limit,batch->context};
-    PGresult *q=PQexecParams(db,
-        "SELECT DISTINCT ON(ms) frame FROM research_frames WHERE symbol=$1 AND ms>$2 "
-        "AND frame->'context'=$4::jsonb ORDER BY ms,run DESC LIMIT $3",
-        4,NULL,args,NULL,NULL,0);
-    bool ok=PQresultStatus(q)==PGRES_TUPLES_OK;
-    for(int k=0;ok&&k<PQntuples(q);k++){
-        Json *j=json_tokener_parse(PQgetvalue(q,k,0));
-        Frame *row=&batch->frames[n];
-        ok=parse_frame(j,row)&&row->now>(n?batch->frames[n-1].now:batch->cursor);
-        json_object_put(j);
-        n++;
-    }
-    PQclear(q);
-    if(!ok) return false;
-    Study s=batch->preview;
-    if(n==next){
-        if(n<=TRAIN_ROWS){
-            research(batch->frames,n,&batch->contract,hub.limits,&s);
-        }else validate_model(batch->frames,&batch->contract,hub.limits,&s);
-        s.updated=utc_ms();
-        if(!record_trial(db,i,&s,batch->context)) return false;
-    }
-    s.rows=n;
-    if(n) s.through=batch->frames[n-1].now;
-    s.updated=utc_ms();
-    pthread_mutex_lock(&hub.data);
-    hub.progress[i]=s;
-    if(s.tested) hub.outcome[i]=s;
-    pthread_mutex_unlock(&hub.data);
-    batch->cursor=s.through? s.through:batch->cursor;
-    batch->count=n==BATCH_ROWS?0:n;
-    batch->preview=n==BATCH_ROWS?(Study){0}:s;
-    return true;
-}
-static void *research_loop(void *ignored){
-    (void)ignored;
-    Batch *batch=calloc(NPAIR,sizeof *batch);
-    PGconn *db=NULL;
-    if(!batch){fprintf(stderr,"Research allocation failed\n");return NULL;}
-    while(!atomic_load(&hub.stop_read)&&!data_failed()){
-        if(!db){
-            db=PQconnectdb("connect_timeout=4 tcp_user_timeout=5000 options='-c statement_timeout=5000'");
-        }
-        bool ok=PQstatus(db)==CONNECTION_OK;
-        for(int i=0;i<NPAIR&&ok;i++) ok=research_step(db,i,batch+i);
-        if(!ok){
-            fprintf(stderr,"Research paused, retrying after database or frame error\n");
-            PQfinish(db); db=NULL;
-        }
-        for(int k=0;k<150&&!atomic_load(&hub.stop_read);k++) pause_ms(100);
-    }
-    if(db) PQfinish(db);
-    for(int i=0;i<NPAIR;i++) free(batch[i].context);
-    free(batch);
-    return NULL;
-}
+#include "agents.inc"
 
 typedef struct {char *bytes; size_t size;} Body;
 static size_t write_body(char *buf,size_t size,size_t count,void *context){
@@ -345,10 +293,15 @@ static void *public_loop(void *ignored){
 void data_pump(Desk *d){
     if(pthread_mutex_trylock(&hub.data)) return;
     for(int i=0;i<NPAIR;i++){
-        if(hub.progress[i].updated>d->pairs[i].progress.updated)
-            d->pairs[i].progress=hub.progress[i];
-        if(hub.outcome[i].tested>d->pairs[i].study.tested)
-            publish_study(d,i,&hub.outcome[i]);
+        if(hub.progress[0][i].updated>d->pairs[i].progress.updated)
+            d->pairs[i].progress=hub.progress[0][i];
+        for(int e=0;e<ENGINES;e++){
+            Desk *b=&hub.accounts[e];
+            b->now=d->now;b->pairs[i].contract=hub.specs[i];
+            b->pairs[i].progress=hub.progress[e][i];
+            if(atomic_load(&hub.enabled[e])&&hub.outcome[e][i].tested>b->pairs[i].study.tested)
+                publish_study(b,i,&hub.outcome[e][i]);
+        }
         Instrument *c=&d->pairs[i].contract;
         if(hub.specs[i].received>c->received){
             if(c->received&&(c->tick!=hub.specs[i].tick||c->lot!=hub.specs[i].lot)){
@@ -361,15 +314,50 @@ void data_pump(Desk *d){
     }
     pthread_mutex_unlock(&hub.data);
 }
+void data_benchmarks(const Desk *d){
+    for(int e=0;e<ENGINES;e++) benchmark_step(&hub.accounts[e],d,atomic_load(&hub.enabled[e]));
+}
 bool data_failed(void){return atomic_load(&hub.failed);}
 
 static enum MHD_Result http(void *context,struct MHD_Connection *c,const char *path,
     const char *method,const char *version,const char *upload,size_t *len,void **state){
-    (void)context;(void)version;(void)upload;(void)len;(void)state;
+    (void)context;(void)version;
     unsigned status=200;
     const char *data=NULL,*mime="application/json";
+    char *owned=NULL;
+    if(!strcmp(path,"/api/research/control")){
+        if(!strcmp(method,"POST")){
+            if(!authorized(c)){status=401;data="{\"error\":\"Authentication required\"}";}
+            else if(!*state){
+                *state=calloc(1,sizeof(ControlRequest));return *state?MHD_YES:MHD_NO;
+            }else if(*len){
+                ControlRequest *request=*state;
+                if(*len>sizeof request->body-1-request->size)request->overflow=true;
+                else if(!request->overflow){memcpy(request->body+request->size,upload,*len);request->size+=*len;}
+                *len=0;return MHD_YES;
+            }else{
+                ControlRequest *request=*state;
+                const char *type=MHD_lookup_connection_value(c,MHD_HEADER_KIND,"Content-Type");
+                Json *j=NULL;
+                if(request->overflow)status=413;
+                else if(!type||strncmp(type,"application/json",16))status=415;
+                else{
+                    struct json_tokener *tok=json_tokener_new();
+                    j=json_tokener_parse_ex(tok,request->body,(int)request->size);
+                    bool valid=json_tokener_get_error(tok)==json_tokener_success;
+                    size_t end=json_tokener_get_parse_end(tok);
+                    for(size_t k=end;k<request->size;k++)if(!strchr(" \r\n\t",request->body[k]))valid=false;
+                    status=valid?update_control(j):400;json_tokener_free(tok);
+                }
+                json_object_put(j);
+                if(status!=200)data="{\"error\":\"Control update rejected\"}";
+            }
+        }else if(strcmp(method,"GET")){status=405;data="{}";}
+        if(status==200){Json *j=control_json();owned=encode(j);json_object_put(j);data=owned;}
+    }
     pthread_mutex_lock(&hub.screen);
-    if(strcmp(method,"GET")){status=405;data="{}";}
+    if(data){} // Control responses are already authenticated and sanitized.
+    else if(strcmp(method,"GET")){status=405;data="{}";}
     else if(!strcmp(path,"/")){mime="text/html; charset=utf-8";data=hub.assets[0];}
     else if(!strcmp(path,"/screen.css")){mime="text/css";data=hub.assets[1];}
     else if(!strcmp(path,"/terminal.js")){mime="text/javascript";data=hub.assets[2];}
@@ -380,6 +368,7 @@ static enum MHD_Result http(void *context,struct MHD_Connection *c,const char *p
     if(!data){status=503;data="{\"error\":\"waiting for ledger\"}";}
     struct MHD_Response *r=MHD_create_response_from_buffer(strlen(data),(void *)data,MHD_RESPMEM_MUST_COPY);
     pthread_mutex_unlock(&hub.screen);
+    free(owned);
     if(!r) return MHD_NO;
     MHD_add_response_header(r,"Content-Type",mime);
     MHD_add_response_header(r,"Cache-Control","no-store");
@@ -393,8 +382,13 @@ bool data_start(Desk *d){
     if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK) return false;
     const char *files[]={"ui/index.html","ui/screen.css","ui/terminal.js"};
     for(int i=0;i<3;i++) if(!(hub.assets[i]=read_file(files[i]))) return false;
-    if(!begin_run()) return false;
+    if(!begin_run()||!load_control(hub.db)) return false;
+    for(int e=0;e<ENGINES;e++){
+        reset(&hub.accounts[e],d->cfg,d->start);
+        for(int i=0;i<NPAIR;i++) research_status(e,i,"Collecting training history");
+    }
     hub.http=MHD_start_daemon(MHD_USE_INTERNAL_POLLING_THREAD,3001,NULL,NULL,http,NULL,
+        MHD_OPTION_NOTIFY_COMPLETED,request_done,NULL,
         MHD_OPTION_CONNECTION_LIMIT,(unsigned)48,MHD_OPTION_CONNECTION_TIMEOUT,(unsigned)8,MHD_OPTION_END);
     if(!hub.http) return false;
     hub.limits=d->cfg;

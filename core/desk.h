@@ -18,6 +18,9 @@
 #define TRAIN_ROWS 14400
 #define TEST_ROWS 7200
 #define BATCH_ROWS (TRAIN_ROWS+2*TEST_ROWS)
+#define ENGINES 2
+#define CANDIDATES (HORIZONS*(FACTORS+1)*6)
+#define SEARCH_BUDGET 48
 typedef int64_t Time;
 typedef json_object Json;
 extern const char *const symbols[NPAIR];
@@ -51,6 +54,7 @@ typedef struct {
 typedef struct {
     Time through, split, tested, updated;
     int rows, fitted, candidates, labels;
+    int candidate_id;
     double objective;
     Instrument contract;
     Model model;
@@ -202,6 +206,11 @@ Json *frame_json(const Frame *);
 bool parse_frame(Json *,Frame *);
 void restore_trailing_features(Frame *,int);
 void research(const Frame *,int,const Instrument *,Limits,Study *);
+void research_selected(const Frame *,int,const Instrument *,Limits,const bool *,Study *);
+void deterministic_plan(Time,int,Json *,bool *);
+bool extend_plan(Json *,bool *,int *);
+Json *training_brief(const Frame *,int);
+void benchmark_step(Desk *,const Desk *,bool);
 void validate_model(const Frame *,const Instrument *,Limits,Study *);
 Json *study_json(const Study *);
 bool using_model(const Pair *,Time);
@@ -221,6 +230,7 @@ int serve(Desk *);
 void push_snapshot(const Desk *);
 bool data_start(Desk *);
 void data_pump(Desk *);
+void data_benchmarks(const Desk *);
 bool data_failed(void);
 void data_stop(Desk *);
 static inline Json *field(Json *o,const char *key) {return json_object_object_get(o,key);}

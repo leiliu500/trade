@@ -1,6 +1,6 @@
 # Meridian
 
-Meridian is a C11 simulator for Kraken's USD linear Bitcoin and Ethereum perpetuals. It uses public market data, needs no exchange credentials, and has no exchange order interface. The dashboard compares six signals and tracks projected versus observed returns in paper trading.
+Meridian is a C11 simulator for Kraken's USD linear Bitcoin and Ethereum perpetuals. It uses public market data, needs no exchange credentials, and has no exchange order interface. The dashboard compares a deterministic research coordinator (zero LLM tokens), an OpenAI research agent, and a separate reference baseline in paper trading.
 
 ## Baseline replay comparison
 
@@ -22,13 +22,15 @@ Docker Compose v2 is required. On a fresh installation generate a private databa
 ```sh
 umask 077
 openssl rand -hex 32 | sed 's/^/LEDGER_PASSWORD=/' > .env
+openssl rand -hex 32 | sed 's/^/RESEARCH_CONTROL_TOKEN=/' >> .env
+# Add OPENAI_API_KEY to .env using your secret manager or editor.
 docker-compose up -d --build
 docker-compose ps
 ```
 
-Keep the existing .env when restarting an installation. The PostgreSQL volume keeps its original password. The dashboard is served on [port 3001](http://localhost:3001/). Its unauthenticated HTTP interface supports GET only. The API exposes /api/state for the last committed account, signal readings and recent events and /healthz for storage readiness. The online and per-market ready fields report market readiness separately. PostgreSQL is internal to the Compose network.
+Keep the existing .env when restarting an installation. The PostgreSQL volume keeps its original password. The dashboard is served on [port 3001](http://localhost:3001/). Read-only dashboard and state endpoints are unauthenticated. Control updates require the operator token. The API exposes /api/state for the last committed account, signal readings and recent events and /healthz for storage readiness. The online and per-market ready fields report market readiness separately. PostgreSQL is internal to the Compose network.
 
-Each launch starts a **fresh paper account**. Prior runs remain in PostgreSQL, including their final positions and valuations. Restarting does not create closing fills or carry positions over. The desk has no automatic restart, so a failure cannot silently reset a risk halt. To stop use `docker-compose down`. To inspect results use
+Each launch starts **three fresh, independent paper accounts**: reference baseline, deterministic coordinator, and LLM agent. Each has the same configured deposit. These are alternative benchmarks; do not sum their balances or P&L. Prior runs remain in PostgreSQL, including their final positions and valuations. Restarting does not create closing fills or carry positions over. The desk has no automatic restart, so a failure cannot silently reset a risk halt. To stop use `docker-compose down`. To inspect results use
 
 ```sh
 docker-compose exec -T ledger psql -U meridian -d meridian -c "SELECT id,status,snapshot->>'pnl' AS net_usd FROM runs ORDER BY id DESC"
@@ -37,7 +39,29 @@ docker-compose exec -T ledger psql -U meridian -d meridian -c "SELECT run,sequen
 
 ## Independent BTC and ETH research
 
-Open [Strategy research](http://localhost:3001/#research) to see which strategy is active, how much data has accumulated, the latest training result, and the last completed decision for each contract. At launch both contracts run the previously deployed `perpetual-flow-2` baseline. The `adaptive-perpetuals-4` engine trains separately by contract. It can adopt a model on one while the other remains on baseline. Shared collateral, liquidation and account risk limits still apply.
+Open [Research benchmark](http://localhost:3001/#benchmark) to compare both research accounts and [Strategy research](http://localhost:3001/#research) for four separate engine/asset trials. `dual-research-5` trains distinct BTC and ETH models within each coordinator. BTC and ETH share collateral only within their own account. The reference account continues the original baseline; research accounts trade only approved research models, without a baseline fallback.
+
+### Two active research approaches
+
+Both are enabled on first installation. A single background worker coordinates separate engine/asset state; it does not put API calls on the market event loop. The LLM is one reusable agent implementation invoked with asset-specific knowledge and memory, rather than two services competing for an API budget.
+
+- **Deterministic:** reproducible candidate selection, numerical evaluation tools, and structured PostgreSQL experiment memory. Up to 12 slots favor positive prior training winners and neighboring configurations; a permutation fills the remaining 48-slot allocation. This code path never calls OpenAI and uses zero LLM tokens. Its policy is documented in [research/deterministic.md](research/deterministic.md).
+- **LLM agent:** OpenAI Responses function calling selects candidate configurations, calls `evaluate_candidates`, observes the numerical result, and can refine its selection or `finish_research`. [research/agent.md](research/agent.md) supplies the research instructions and candidate knowledge. Only these two bounded tools are exposed. The agent cannot place orders, run commands, change risk gates, choose a different test winner, or read future validation data.
+- **Comparable experiments:** the same chronological batch, candidate catalog, maximum 48 distinct configurations per checkpoint, numerical fitting, execution costs and validation gates apply to both. The LLM may choose fewer candidates. Each benchmark account receives the same live feed, with independent positions, cooldowns, drawdown halts and journals. Early previews cannot trade. Compare forward closed trades, P&L, drawdown and API-adjusted results over the same run; a quiet account is not a profitable strategy.
+
+Memory is scoped by engine, asset and execution context and ends strictly before the current batch starts. Durable candidate plans replay after restart without repeating a completed API decision. Both engines consume the same completed holdouts. Disabled or failed research is recorded as **not evaluated**, never as a profitable zero-return candidate. A disabled engine that missed training waits for an eligible training checkpoint/batch when enabled again. Updating settings retries a failed current training checkpoint using only its historical training prefix.
+
+### Runtime controls and costs
+
+Open **Research controls** on the dashboard. Supply `RESEARCH_CONTROL_TOKEN` from the server's private `.env`, select either engine independently, and apply. Changes persist in PostgreSQL and take effect without a process restart or balance reset. Disabling stops new research/API requests and entries, cancels pending entries, and continues managing open positions. An in-flight provider request may already incur a charge before cancellation. The token is retained only in page memory until reload; credentials are never returned by state endpoints or stored in browser storage. Use HTTPS or an SSH tunnel for remote administration.
+
+`GET /api/research/control` returns sanitized settings. `POST /api/research/control` accepts JSON with `Authorization: Bearer <operator token>` and supports `deterministic_enabled`, `llm_enabled`, `model`, `max_calls_per_day`, `input_usd_per_million`, `cached_usd_per_million`, `output_usd_per_million`, and a write-only `api_key`. A replacement key is stored mode 0600 in the `agent_secrets` Docker volume and takes precedence over the environment key. Keys and authorization values never enter database audits, source control, or dashboard responses.
+
+The default model is `gpt-6.1-terra`. Each checkpoint permits at most three requests and 1,500 output tokens per request. A durable rolling 24-hour cap defaults to **48 API requests across both assets**, adjustable from 1 to 200. Failed requests also consume the application cap; a restart does not reset it. There is no automatic fallback that relabels deterministic output as an LLM result. Credential, budget, API and malformed-tool failures leave a visible status and prevent that checkpoint from supplying a model.
+
+Actual input, cached-input and output token counts are recorded per request. Default cost estimates are $1 / $0.05 / $5 per million respective tokens; set these to your applicable provider prices. Costs are estimates, not invoices. Cached tokens are a subset of input tokens. Unknown charges after a transport failure or interruption remain unpriced, and after-API P&L is unavailable until reconciled. The LLM path is **not token-free**. The deterministic path is token-free but still uses compute and storage. Prior research costs remain attached to their original run when a durable plan is reused.
+
+Useful audit tables: `coordinator_trials` (engine/asset experiments and plans), `coordinator_windows` (shared consumed holdouts), `agent_calls` (token and cost records), `research_control` and `research_control_audit`, `benchmark_accounts` and `benchmark_journal`. `/api/state` exposes `benchmarks[]` with account state, per-market coordinator status and API usage. The ledger account selector and CSV export distinguish reference, deterministic and LLM activity.
 
 ### What the worker learns
 
@@ -53,17 +77,17 @@ predicted movement in bp = sum(x[j] * (weight[j] + abs(x[interaction]) * interac
 
 Each fit uses ridge regression without an intercept, with a diagonal penalty of 0.02 times the number of labels. A label is the subsequent midpoint return in bp, capped at ±90 bp. Labels must finish inside training, with at most 1.5 seconds of overshoot, a fresh ending book and no gap longer than 2.5 seconds. Labels can overlap. They are not independent trades. At least 60 labels per horizon are required for a fit.
 
-The search considers up to 420 configurations per contract, combining fourteen formula families, five horizons (30, 90, 180, 300 and 900 seconds), three extra entry buffers (0, 2 and 5 bp) and two stop scales (0.5 and 1.0). This is a bounded search over generated combinations of existing measurements. No new C code is generated or executed. The API and dashboard show the training leader for each horizon, activity and profit qualification separately, and invalid replay counts. A quiet window can still yield no qualifying candidate.
+The catalog contains 420 configurations per contract, combining fourteen formula families, five horizons (30, 90, 180, 300 and 900 seconds), three extra entry buffers (0, 2 and 5 bp) and two stop scales (0.5 and 1.0). Each coordinator selects at most 48 per checkpoint. This is a bounded search over generated combinations of existing measurements. No new C code is generated or executed. The API and dashboard show the training leader for each horizon, activity and profit qualification separately, and invalid replay counts. A quiet window can still yield no qualifying candidate.
 
 ### Selection and paper activation
 
 1. The first 14,400 samples train the model (about four hours). Intermediate fits at 900, 3,600 and 7,200 frames are previews. The final training fit freezes coefficients and contract specifications. Configurations with at least 12 completed trades and at least one completed trade in each quarter of the training period rank ahead of less active ones. Within a group, training profit minus maximum drawdown in dollars determines rank.
 2. Only the winner can reach the later tests. It needs at least 300 labels, the training activity requirement, and positive profit after the drawdown deduction. A 28,800-frame batch (about eight hours) spanning more than ten hours is rejected for poor coverage. Zero trading never qualifies as profitable evidence.
 3. The two subsequent blocks of 7,200 samples each are evaluated separately. In both, the winner must close at least four trades with activity in every quarter, remain below half the drawdown halt, and earn more than the better of zero and the baseline, plus 2 bp per trade on the maximum position value. The same requirements must pass with slippage increased by 1 bp per side and delay raised to at least 250 ms. Stress costs affect both the candidate's entry threshold and fills. The baseline comparison reuses its recorded decisions with stressed execution. No alternative winner is selected after seeing test results.
-4. A completed trial is saved before publication. A model is adopted only when its contract is flat with no order pending. A rejection returns that contract to the baseline when flat. Each trial consumes a distinct batch. The next starts with the next available sample. An approved model expires three hours after its last test observation. Expiry prevents further model entries; open trades retain their original stop, target and time limit.
+4. A completed trial is saved before publication. A model is adopted only when its contract is flat with no order pending. A rejection stops new entries in that benchmark contract when flat. Each trial consumes a distinct batch. The next starts with the next available sample. An approved model expires three hours after its last test observation. Expiry prevents further model entries; open trades retain their original stop, target and time limit.
 5. Restarting still starts a new paper account, but compatible unfinished research is reconstructed from persisted frames across runs. Frames must match research version, indicator schema, all execution/risk settings and contract terms. A model cannot be promoted or remain active against different contract terms. Completed test blocks are not reused as training data in subsequent batches for that context. Legacy version-3 frames are retained for offline inspection but are not automatically eligible for version-4 promotion. Old results remain in PostgreSQL for audit.
 
-Activity thresholds, two later test periods and execution stress reduce some failure modes, but they are not a statistical correction for searching 420 candidates. These are short paper experiments; longer forward validation is still needed before claiming an edge.
+Activity thresholds, two later test periods and execution stress reduce some failure modes, but they are not a statistical correction for searching a 420-candidate catalog. These are short paper experiments; longer forward validation is still needed before claiming an edge.
 
 The first version-4 offline evaluation used 21,165 legacy frames per asset, with
 longer features reconstructed from preceding sampled books. Its selected BTC
@@ -80,7 +104,7 @@ Each score uses an isolated paper account and the live engine's depth walk, orde
 
 An adopted model takes direction from the signed prediction. It requires a recent trade, fresh usable depth, spread at most 3 bp, nonzero test size, no imminent funding rollover, and absorption below 0.8 in that direction. The prediction magnitude must exceed costs plus the selected buffer. Cost includes adverse funding for the selected holding period. Range must cover costs and the target must exceed costs. The stop is the selected trailing range times the selected scale, bounded to 10–24 bp. Policies of 30–180 seconds use the minute range; 300- and 900-second policies use the five- and fifteen-minute ranges respectively. The target is twice that stop, capped at 45 bp. The risk budget uses this stop at entry. The original 30-second and 60-second observations continue to describe the baseline. Its recent-return pause applies to baseline decisions only.
 
-The API exposes `markets[].research` for current progress, `last_trial` for the latest applied decision, `adaptive` for the current strategy, and `position_model` for an open position. Coefficients, test outcomes and active exit limits are included. For model-driven decisions, the ledger estimate shows the absolute predicted move minus the full threshold. CSV includes the model timestamp, predicted move and threshold as separate columns. No external AI API or exchange credentials are used.
+The API exposes `markets[].research` for current progress, `last_trial` for the latest applied decision, `adaptive` for the current strategy, and `position_model` for an open position. Coefficients, test outcomes and active exit limits are included. For model-driven decisions, the ledger estimate shows the absolute predicted move minus the full threshold. CSV includes the model timestamp, predicted move and threshold as separate columns. The LLM coordinator uses OpenAI; no exchange credentials or exchange order endpoint are used.
 
 `markets[].decision` reports the active strategy, current signal direction, account action,
 baseline outcome pause, and per-contract counts of queued, cancelled, rejected and filled
@@ -98,10 +122,10 @@ docker-compose exec -T ledger psql -U meridian -d meridian -P pager=off < checks
 ```
 
 ```sql
-SELECT run, symbol, to_timestamp(through_ms / 1000.0) AS last_sample,
+SELECT run, engine, symbol, to_timestamp(through_ms / 1000.0) AS last_sample,
        result->>'reason' AS decision, result->>'candidates' AS candidates,
        result->'training' AS training, result->'validation' AS validation
-FROM research_trials ORDER BY through_ms DESC LIMIT 12;
+FROM coordinator_trials ORDER BY through_ms DESC LIMIT 12;
 ```
 
 ## Data and baseline decisions

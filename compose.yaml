@@ -35,6 +35,10 @@ services:
       RISK_PCT: ${RISK_PCT:-0.2}
       HALT_PCT: ${HALT_PCT:-3}
       ORDER_DELAY_MS: ${ORDER_DELAY_MS:-120}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      RESEARCH_CONTROL_TOKEN: ${RESEARCH_CONTROL_TOKEN:?Set RESEARCH_CONTROL_TOKEN in .env}
+    volumes:
+      - agent_secrets:/run/meridian
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     read_only: true
@@ -44,3 +48,4 @@ services:
     logging: *logs
 volumes:
   journal: {}
+  agent_secrets: {}

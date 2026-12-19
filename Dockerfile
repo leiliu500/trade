@@ -12,6 +12,8 @@ WORKDIR /desk
 COPY --from=compile /desk/meridian .
 COPY ui ui
 COPY ledger.sql .
+COPY research research
+RUN mkdir /run/meridian && chown 10027:10027 /run/meridian
 USER 10027:10027
 EXPOSE 3001
 HEALTHCHECK --interval=15s --timeout=4s --start-period=20s CMD curl -fsS http://127.0.0.1:3001/healthz || exit 1
