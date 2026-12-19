@@ -68,6 +68,21 @@ An adopted model takes direction from the signed prediction. It requires a recen
 
 The API exposes `markets[].research` for current progress, `last_trial` for the latest applied decision, `adaptive` for the current strategy, and `position_model` for an open position. Coefficients, test outcomes and active exit limits are included. For model-driven decisions, the ledger estimate shows the absolute predicted move minus the full threshold. CSV includes the model timestamp, predicted move and threshold as separate columns. No external AI API or exchange credentials are used.
 
+`markets[].decision` reports the active strategy, current signal direction, account action,
+baseline outcome pause, and per-contract counts of queued, cancelled, rejected and filled
+entries. These counters survive feed reconnects and reset with each new paper account.
+Exit fills can include partial reductions and are separate from completed round trips.
+The existing `markets[].trades` field counts incoming exchange trades, not this account's executions.
+Cancellation events name the gate that lost confirmation.
+
+To audit the latest run directly from committed database records, including model promotions,
+actual fills and blocking gates, run the read-only report below. Add `-v audit_run=4` to
+inspect a specific historical run. Gate counts are sampled observations, not time percentages.
+
+```sh
+docker-compose exec -T ledger psql -U meridian -d meridian -P pager=off < checks/trading-audit.sql
+```
+
 ```sql
 SELECT run, symbol, to_timestamp(through_ms / 1000.0) AS last_sample,
        result->>'reason' AS decision, result->>'candidates' AS candidates,

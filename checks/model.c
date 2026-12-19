@@ -61,6 +61,8 @@ static void trend(int side){
     eq(d.wallet,d.equity);
     eq(p->pos.net,d.wallet-200);
     assert(p->pos.paid>paid&&p->pos.funding*side<0);
+    assert(p->decisions.queued==1&&p->decisions.entry_fills==1&&p->decisions.exit_fills==2);
+    assert(!p->decisions.cancelled&&!p->decisions.rejected);
     eq(d.initial,0);
 }
 static void funding(void){
@@ -243,6 +245,19 @@ static void decisions(int side){
     evaluate(&d,T+60010);
     eq(r->net,net-20);
     assert(r->net<0&&!p->pos.order&&!strcmp(r->gate,"Move below trading costs"));
+    assert(p->decisions.queued==1&&p->decisions.cancelled==1&&!p->decisions.entry_fills);
+    bool cancellation=false;
+    for(uint64_t n=0;n<d.seq;n++) if(!strcmp(d.events[n%AUDIT].kind,"Cancelled")){
+        assert(!strcmp(d.events[n%AUDIT].note,"Move below trading costs"));
+        cancellation=true;
+    }
+    assert(cancellation);
+    Json *state=summary(&d,0);
+    Json *decision=field(json_object_array_get_idx(field(state,"markets"),0),"decision");
+    assert(!strcmp(word(decision,"strategy"),"baseline")&&!strcmp(word(decision,"action"),"wait"));
+    eq(scalar(decision,"entries_cancelled"),1);
+    eq(scalar(decision,"entry_fills"),0);
+    json_object_put(state);
     assert(p->s.checks[0].pending.at==T+60010);
     // Incomplete entry depth and lost connections count as missing outcomes.
     p->book.stamp=T+60200;

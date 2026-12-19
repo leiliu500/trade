@@ -87,6 +87,19 @@ Json *summary(const Desk *d,int64_t run) {
         json_object_object_add(m,"research",study_json(&p->progress));
         json_object_object_add(m,"last_trial",p->study.tested?study_json(&p->study):NULL);
         putb(m,"adaptive",using_model(p,d->now));
+        Json *decision=json_object_new_object();
+        putsj(decision,"strategy",using_model(p,d->now)?"validated_model":"baseline");
+        puti(decision,"side",s->direction);
+        putsj(decision,"action",x->order?(x->reduce?"exit_pending":"entry_pending"):
+            x->units?"hold":"wait");
+        putsj(decision,"reason",p->gate);
+        putb(decision,"baseline_paused",s->observed>=12&&s->mean_net<=0);
+        puti(decision,"entries_queued",p->decisions.queued);
+        puti(decision,"entries_cancelled",p->decisions.cancelled);
+        puti(decision,"entries_rejected",p->decisions.rejected);
+        puti(decision,"entry_fills",p->decisions.entry_fills);
+        puti(decision,"exit_fills",p->decisions.exit_fills);
+        json_object_object_add(m,"decision",decision);
         puti(m,"position_model",x->units?x->model_id:0);
         double stop,target;
         int hold;

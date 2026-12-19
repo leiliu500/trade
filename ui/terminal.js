@@ -59,6 +59,9 @@ function render(s){
       pair('60s range',fmt(m.range_bp)+' bp')+pair('Cost estimate',fmt(m.cost_bp)+' bp')+pair('Hourly funding',funding)+
       pair('Price tick',usd(m.tick))+pair('Size step',fmt(m.lot,4))+pair('Open interest',fmt(m.oi,2))+
       pair('60s observations',m.observed)+pair('Positive',m.positive)+pair('Recent net',m.observed?fmt(m.recent_net_bp)+' bp':'—')+
+      (m.decision?pair('Entry orders / cancelled',m.decision.entries_queued+' / '+m.decision.entries_cancelled)+
+      pair('Entry fills / rejected',m.decision.entry_fills+' / '+m.decision.entries_rejected)+
+      pair('Baseline outcome gate',m.decision.baseline_paused?'Paused: negative returns':'Not paused'):'')+
       '</div><div class="position">'+pos+'<br>Margin '+usd(m.initial)+' · Funding '+usd(m.funding,6)+'</div></article>';
   }).join('');
   $('limits').textContent='Taker fee '+s.fee_bp+' bp per side, '+s.slip_bp+' bp slippage plus adverse tick rounding and depth impact. Orders wait at least '+s.delay_ms+' ms. Each position is capped at '+usd(s.max_trade,0)+' with a '+pct(s.risk_pct)+' risk budget. Baseline stops at 24 bp, target at 45 bp, maximum hold 180 seconds. See Strategy research for active limits. Gaps can increase losses.';

@@ -15,6 +15,14 @@ void reset(Desk *d,Limits limits,Time start){
     for(int i=0;i<NPAIR;i++) d->pairs[i].gate="Awaiting market";
 }
 void report(Desk *d,int i,const char *kind,const char *note,double units,double px,double fee,double pnl) {
+    if(i>=0&&i<NPAIR){
+        Decisions *v=&d->pairs[i].decisions;
+        if(!strcmp(kind,"Long queued")||!strcmp(kind,"Short queued")) v->queued++;
+        else if(!strcmp(kind,"Cancelled")&&!d->pairs[i].pos.reduce) v->cancelled++;
+        else if(!strcmp(kind,"Rejected")) v->rejected++;
+        else if(!strcmp(kind,"Open long")||!strcmp(kind,"Open short")) v->entry_fills++;
+        else if(!strcmp(kind,"Close long")||!strcmp(kind,"Close short")) v->exit_fills++;
+    }
     Entry e={.id=++d->seq,.at=d->now,.pair=i,.units=units,.price=px,.fee=fee,.pnl=pnl};
     snprintf(e.kind,sizeof e.kind,"%s",kind);
     snprintf(e.note,sizeof e.note,"%s",note);
@@ -174,7 +182,12 @@ static void process(Desk *d,int i) {
     if(!x->reduce&&(!ready(d,i)||!margins_current(d)||d->halted||p->s.direction!=side||
             x->model_id!=p->s.current.model_id||
             d->now-x->sent>l->latency_ms+1500)){
-        report(d,i,"Cancelled","Entry expired or confirmation lost",0,0,0,0);
+        const char *why=!ready(d,i)?"Market data unavailable":
+            !margins_current(d)?"Collateral check":d->halted?"Risk halt":
+            x->model_id!=p->s.current.model_id?"Active model changed":
+            d->now-x->sent>l->latency_ms+1500?"Entry expired":
+            p->s.current.gate?p->s.current.gate:"Confirmation lost";
+        report(d,i,"Cancelled",why,0,0,0,0);
         d->events[(d->seq-1)%AUDIT].signal=p->s.current;
         x->order=0;
         x->cooldown=d->now+5000;

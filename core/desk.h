@@ -138,12 +138,16 @@ typedef struct {
     int roundtrips, wins;
 } Position;
 typedef struct {
+    uint64_t queued, cancelled, rejected, entry_fills, exit_fills;
+} Decisions;
+typedef struct {
     Depth book;
     Instrument contract;
     Reference ref;
     Position pos;
     Signal s;
     Study study, progress;
+    Decisions decisions;
     int64_t trade_id;
     uint64_t trade_count;
     const char *gate;
