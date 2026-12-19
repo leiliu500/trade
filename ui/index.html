@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Meridian · Perpetuals</title>
+  <link rel="stylesheet" href="/screen.css">
+  <script defer src="/terminal.js"></script>
+</head>
+<body>
+<header><div class="wrap top">
+  <a href="#" class="wordmark"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 26 9 6l7 13 7-13 7 20M4 23h24" stroke="currentColor" fill="none" stroke-width="3" stroke-linejoin="round"/></svg>Meridian</a>
+  <nav><a href="#markets">Markets</a><a href="#activity">Ledger</a><a href="#chain">Options</a></nav>
+  <span id="live" role="status">Connecting</span>
+</div></header>
+<main class="wrap">
+  <div class="headline"><div><small>KRAKEN &nbsp;/&nbsp; SIMULATED USD ACCOUNT</small><h1>Perpetuals <span class="flag">Paper</span></h1></div><div id="clock"></div></div>
+  <p id="error" role="alert" hidden></p>
+  <section id="portfolio" class="box">
+    <div class="row" id="metrics"></div>
+    <div class="charts"><div class="curve"><div class="line"><h2>Exit equity</h2><span id="period">Collecting history</span></div>
+      <canvas id="chart" role="img" aria-label="Simulated equity after estimated exit costs"></canvas>
+    </div><div class="balance"><div class="line"><h2>Cross margin</h2><span id="cap"></span></div>
+      <div id="margin"></div>
+    </div></div>
+  </section>
+  <section id="markets">
+    <div class="line section"><h2>Contract monitor</h2><span id="speed"></span></div>
+    <div class="cards" id="contracts"></div>
+    <details class="box"><summary>Signal rules and simulation assumptions</summary>
+      <p id="limits"></p>
+      <p>Trades require agreement between aggressive flow, five levels of depth, and price displacement over 15 seconds. The 60-second range must exceed 1.25 times estimated costs. A negative or flat recent mean after 12 completed observations pauses entries for that contract. Observations use one lot with a 60-second exit and are separate from portfolio P&amp;L.</p>
+      <p>Maintenance uses mark prices. A breach halts entries and triggers a simulated full unwind with a surcharge. Exit equity estimates closing costs using visible depth. A new process starts a separate account.</p>
+    </details>
+  </section>
+  <section class="box" id="activity">
+    <div class="line title"><h2>Activity ledger</h2><div class="controls">
+      <select id="filter" aria-label="Filter ledger"><option value="all">All events</option><option value="fills">Fills</option><option value="funding">Funding</option><option value="signals">Observations</option></select>
+      <button id="export">CSV ↓</button></div></div>
+    <div class="scroll"><table><thead><tr><th>UTC</th><th>Contract</th><th>Event</th><th>Signed size</th><th>Price</th><th>Fee</th><th>Outcome</th><th>Detail</th></tr></thead><tbody id="events"></tbody></table></div>
+    <p class="note">Latest 128 events · Full journal in PostgreSQL · Closed P&amp;L includes both trade fees. Funding settles separately.</p>
+  </section>
+  <section class="box" id="chain">
+    <div class="line title"><div><h2>Options analytics</h2><span id="chain-time"></span></div>
+      <div class="controls"><select id="asset" aria-label="Asset"><option>BTC</option><option>ETH</option></select>
+      <select id="expiry" aria-label="Expiry"></select>
+      <select id="type" aria-label="Contract type"><option value="">Calls + puts</option><option value="call">Calls</option><option value="put">Puts</option></select></div>
+    </div>
+    <div class="row" id="stats"></div>
+    <div class="scroll"><table><thead><tr><th>Strike</th><th>Type</th><th>Mark</th><th>IV</th><th>Delta</th><th>Gamma</th><th>Theta</th><th>Vega</th><th>Rho</th><th>OI</th><th>24h vol.</th></tr></thead><tbody id="rows"></tbody></table></div>
+    <p class="note">Reference marks and exchange Greeks only. Public data supplies no firm RFQ offers. Options cannot generate fills.</p>
+  </section>
+  <footer>Meridian &nbsp;/&nbsp; BTC &amp; ETH perpetual paper trading · Public market data · All times UTC</footer>
+</main>
+</body>
+</html>

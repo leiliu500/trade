@@ -1,55 +1,46 @@
-name: kraken-pulse
+name: meridian
 services:
-  postgres:
+  ledger:
     image: postgres:16-bookworm
     environment:
-      POSTGRES_DB: pulse
-      POSTGRES_USER: pulse
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-local-paper-only}
+      POSTGRES_DB: meridian
+      POSTGRES_USER: meridian
+      POSTGRES_PASSWORD: ${LEDGER_PASSWORD:?Set LEDGER_PASSWORD in .env}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - journal:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U pulse -d pulse"]
+      test: ["CMD","pg_isready","-U","meridian","-d","meridian"]
       interval: 3s
       timeout: 3s
       retries: 20
     restart: unless-stopped
-    logging:
+    logging: &logs
       driver: json-file
-      options: {max-size: "10m", max-file: "3"}
-  trader:
+      options: {max-size: "8m", max-file: "2"}
+  desk:
     build: .
-    environment:
-      DATABASE_URL: postgresql://pulse:${POSTGRES_PASSWORD:-local-paper-only}@postgres:5432/pulse?connect_timeout=5&tcp_user_timeout=5000&keepalives_idle=5&keepalives_interval=2&keepalives_count=2
-      FEED_MODE: ${FEED_MODE:-kraken}
-      INITIAL_CAPITAL: ${INITIAL_CAPITAL:-10000}
-      TAKER_FEE_BPS: ${TAKER_FEE_BPS:-80}
-      SLIPPAGE_BPS: ${SLIPPAGE_BPS:-2}
-      MAX_POSITION_USD: ${MAX_POSITION_USD:-1000}
-      RISK_PER_TRADE_PCT: ${RISK_PER_TRADE_PCT:-0.25}
-      MAX_DRAWDOWN_PCT: ${MAX_DRAWDOWN_PCT:-3}
-      MAX_SPREAD_BPS: ${MAX_SPREAD_BPS:-8}
-      EDGE_BUFFER_BPS: ${EDGE_BUFFER_BPS:-5}
-      STOP_BPS: ${STOP_BPS:-35}
-      TAKE_PROFIT_BPS: ${TAKE_PROFIT_BPS:-220}
-      MAX_HOLD_SECONDS: ${MAX_HOLD_SECONDS:-120}
-      COOLDOWN_SECONDS: ${COOLDOWN_SECONDS:-15}
-      WARMUP_SECONDS: ${WARMUP_SECONDS:-30}
-      STALE_MS: ${STALE_MS:-5000}
-      DECISION_MS: ${DECISION_MS:-100}
-      FILL_LATENCY_MS: ${FILL_LATENCY_MS:-100}
-    ports: ["${DASHBOARD_BIND:-0.0.0.0}:${DASHBOARD_PORT:-3001}:8080"]
     depends_on:
-      postgres: {condition: service_healthy}
-    read_only: true
-    tmpfs: ["/tmp:size=16m"]
-    security_opt: ["no-new-privileges:true"]
+      ledger: {condition: service_healthy}
+    ports: ["3001:3001"]
+    environment:
+      PGHOST: ledger
+      PGUSER: meridian
+      PGDATABASE: meridian
+      PGPASSWORD: ${LEDGER_PASSWORD}
+      PAPER_USD: ${PAPER_USD:-10000}
+      MAX_USD: ${MAX_USD:-1000}
+      MAX_LEVERAGE: ${MAX_LEVERAGE:-2}
+      FUTURES_FEE_BP: ${FUTURES_FEE_BP:-5}
+      SLIPPAGE_BP: ${SLIPPAGE_BP:-1}
+      RISK_PCT: ${RISK_PCT:-0.2}
+      HALT_PCT: ${HALT_PCT:-3}
+      ORDER_DELAY_MS: ${ORDER_DELAY_MS:-120}
     cap_drop: [ALL]
-    # Deliberately do not restart automatically: a risk halt/failure must not reset the paper account unnoticed.
-    restart: "no"
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
     mem_limit: 256m
-    logging:
-      driver: json-file
-      options: {max-size: "10m", max-file: "3"}
+    stop_grace_period: 25s
+    restart: "no"
+    logging: *logs
 volumes:
-  postgres_data:
+  journal: {}

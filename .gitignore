@@ -1,5 +1,9 @@
-build/
 .env
-*.log
-__pycache__/
-test-results/
+meridian
+offline
+verify
+verify-san
+*.ndjson
+*.o
+node_modules/
+*.png
