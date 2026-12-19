@@ -12,7 +12,9 @@
 #define BACKLOG 32
 #define BODY_LIMIT (4U*1024*1024)
 static struct {
-    pthread_t writer, reader;
+    pthread_t writer, reader, researcher;
+    Limits limits;
+    Study progress[NPAIR],outcome[NPAIR];
     pthread_mutex_t data, screen;
     _Atomic bool failed, stop_read, drain;
     _Atomic unsigned in,out;
@@ -88,6 +90,15 @@ static bool persist(Desk *d){
     if(ok&&sample) ok=command(
         "INSERT INTO observations SELECT $1,$2,($3::jsonb->>'equity')::float8,$3::jsonb-'events' "
         "ON CONFLICT(run,ms) DO UPDATE SET state=excluded.state,equity=excluded.equity",3,a);
+    for(int i=0;ok&&i<NPAIR;i++){
+        Frame frame;
+        if(!capture_frame(d,i,&frame)) continue;
+        Json *raw=frame_json(&frame);
+        const char *args[]={hub.run,symbols[i],stamp,
+            json_object_to_json_string_ext(raw,JSON_C_TO_STRING_PLAIN)};
+        ok=command("INSERT INTO research_frames VALUES($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING",4,args);
+        json_object_put(raw);
+    }
     if(ok&&d->seq>hub.saved){
         const char *args[]={hub.run,last,json_object_to_json_string_ext(events,JSON_C_TO_STRING_PLAIN)};
         ok=command("INSERT INTO journal SELECT $1,(v->>'seq')::bigint,(v->>'at')::bigint,v "
@@ -95,6 +106,7 @@ static bool persist(Desk *d){
     }
     // Keep the high-volume snapshots bounded. Journal and end-of-run balances are retained.
     if(ok&&hub.ticks++%3600==0) ok=command(
+        "DELETE FROM research_frames WHERE ms<extract(epoch FROM now()-interval '6 hours')*1000;"
         "DELETE FROM observations WHERE ms<extract(epoch FROM now()-interval '7 days')*1000",0,NULL);
     if(ok) ok=command("COMMIT",0,NULL);
     else command("ROLLBACK",0,NULL);
@@ -142,6 +154,96 @@ static void *save_loop(void *ignored){
         }else if(atomic_load(&hub.drain)&&tail==atomic_load(&hub.in)) break;
         else pause_ms(10);
     }
+    return NULL;
+}
+
+// The research thread reads only committed observations via its own
+// PostgreSQL connection. No training work runs on the WebSocket thread.
+typedef struct {
+    Frame frames[BATCH_ROWS];
+    int count;
+    Time cursor;
+    Instrument contract;
+    Study preview;
+} Batch;
+static bool record_trial(PGconn *db,int i,Study *s){
+    char stamp[32];
+    snprintf(stamp,sizeof stamp,"%lld",(long long)s->through);
+    Json *doc=study_json(s);
+    const char *args[]={hub.run,symbols[i],stamp,
+        json_object_to_json_string_ext(doc,JSON_C_TO_STRING_PLAIN)};
+    PGresult *r=PQexecParams(db,
+        "INSERT INTO research_trials VALUES ($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING",
+        4,NULL,args,NULL,NULL,0);
+    bool ok=PQresultStatus(r)==PGRES_COMMAND_OK;
+    PQclear(r);
+    json_object_put(doc);
+    return ok;
+}
+static bool research_step(PGconn *db,int i,Batch *batch){
+    int n=batch->count;
+    char stamp[32],limit[16];
+    snprintf(stamp,sizeof stamp,"%lld",(long long)batch->cursor);
+    // Stop exactly at checkpoints so no later quotes exist in the training input.
+    int next=n<300?300:n<TRAIN_ROWS?(n/900+1)*900:BATCH_ROWS;
+    snprintf(limit,sizeof limit,"%d",next-n);
+    const char *args[]={hub.run,symbols[i],stamp,limit};
+    PGresult *q=PQexecParams(db,
+        "SELECT frame FROM research_frames WHERE run=$1 AND symbol=$2 AND ms>$3 ORDER BY ms LIMIT $4",
+        4,NULL,args,NULL,NULL,0);
+    bool ok=PQresultStatus(q)==PGRES_TUPLES_OK;
+    for(int k=0;ok&&k<PQntuples(q);k++){
+        Json *j=json_tokener_parse(PQgetvalue(q,k,0));
+        Frame *row=&batch->frames[n];
+        ok=parse_frame(j,row)&&row->now>(n?batch->frames[n-1].now:batch->cursor);
+        json_object_put(j);
+        n++;
+    }
+    PQclear(q);
+    if(!ok) return false;
+    Study s=batch->preview;
+    if(n==next){
+        if(n<=TRAIN_ROWS){
+            pthread_mutex_lock(&hub.data);
+            batch->contract=hub.specs[i];
+            pthread_mutex_unlock(&hub.data);
+            if(!batch->contract.received) return false;
+            research(batch->frames,n,&batch->contract,hub.limits,&s);
+        }else validate_model(batch->frames,&batch->contract,hub.limits,&s);
+        s.updated=utc_ms();
+        if(!record_trial(db,i,&s)) return false;
+    }
+    s.rows=n;
+    if(n) s.through=batch->frames[n-1].now;
+    s.updated=utc_ms();
+    pthread_mutex_lock(&hub.data);
+    hub.progress[i]=s;
+    if(s.tested) hub.outcome[i]=s;
+    pthread_mutex_unlock(&hub.data);
+    batch->cursor=s.through? s.through:batch->cursor;
+    batch->count=n==BATCH_ROWS?0:n;
+    batch->preview=n==BATCH_ROWS?(Study){0}:s;
+    return true;
+}
+static void *research_loop(void *ignored){
+    (void)ignored;
+    Batch *batch=calloc(NPAIR,sizeof *batch);
+    PGconn *db=NULL;
+    if(!batch){fprintf(stderr,"Research allocation failed\n");return NULL;}
+    while(!atomic_load(&hub.stop_read)&&!data_failed()){
+        if(!db){
+            db=PQconnectdb("connect_timeout=4 tcp_user_timeout=5000 options='-c statement_timeout=5000'");
+        }
+        bool ok=PQstatus(db)==CONNECTION_OK;
+        for(int i=0;i<NPAIR&&ok;i++) ok=research_step(db,i,batch+i);
+        if(!ok){
+            fprintf(stderr,"Research paused, retrying after database or frame error\n");
+            PQfinish(db); db=NULL;
+        }
+        for(int k=0;k<150&&!atomic_load(&hub.stop_read);k++) pause_ms(100);
+    }
+    if(db) PQfinish(db);
+    free(batch);
     return NULL;
 }
 
@@ -196,6 +298,10 @@ static void *public_loop(void *ignored){
 void data_pump(Desk *d){
     if(pthread_mutex_trylock(&hub.data)) return;
     for(int i=0;i<NPAIR;i++){
+        if(hub.progress[i].updated>d->pairs[i].progress.updated)
+            d->pairs[i].progress=hub.progress[i];
+        if(hub.outcome[i].tested>d->pairs[i].study.tested)
+            publish_study(d,i,&hub.outcome[i]);
         Instrument *c=&d->pairs[i].contract;
         if(hub.specs[i].received>c->received){
             if(c->received&&(c->tick!=hub.specs[i].tick||c->lot!=hub.specs[i].lot)){
@@ -244,8 +350,10 @@ bool data_start(Desk *d){
     hub.http=MHD_start_daemon(MHD_USE_INTERNAL_POLLING_THREAD,3001,NULL,NULL,http,NULL,
         MHD_OPTION_CONNECTION_LIMIT,(unsigned)48,MHD_OPTION_CONNECTION_TIMEOUT,(unsigned)8,MHD_OPTION_END);
     if(!hub.http) return false;
+    hub.limits=d->cfg;
     if(pthread_create(&hub.writer,NULL,save_loop,NULL)) return false;
     if(pthread_create(&hub.reader,NULL,public_loop,NULL)) return false;
+    if(pthread_create(&hub.researcher,NULL,research_loop,NULL)) return false;
     report(d,-1,"Run started","Linear perpetual simulation",0,0,0,0);
     fprintf(stderr,"Meridian paper run %s, state %zu bytes, queue %zu bytes\n",hub.run,sizeof *d,sizeof hub.pending);
     return true;
@@ -256,6 +364,7 @@ void data_stop(Desk *d){
     if(!data_failed()) push_snapshot(d);
     atomic_store(&hub.drain,true);
     pthread_join(hub.writer,NULL);
+    pthread_join(hub.researcher,NULL);
     const char *a[]={hub.run,data_failed()?"failed":"ended"};
     if(!command("UPDATE runs SET ended=now(),status=$2 WHERE id=$1",2,a)) atomic_store(&hub.failed,true);
     PQfinish(hub.db);

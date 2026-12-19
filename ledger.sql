@@ -20,3 +20,19 @@ CREATE TABLE IF NOT EXISTS observations (
     PRIMARY KEY (run,ms)
 );
 CREATE INDEX IF NOT EXISTS observations_age ON observations(ms);
+
+CREATE TABLE IF NOT EXISTS research_frames (
+    run bigint NOT NULL REFERENCES runs,
+    symbol text NOT NULL,
+    ms bigint NOT NULL,
+    frame jsonb NOT NULL,
+    PRIMARY KEY (run,symbol,ms)
+);
+CREATE INDEX IF NOT EXISTS frame_age ON research_frames(ms);
+CREATE TABLE IF NOT EXISTS research_trials (
+    run bigint NOT NULL REFERENCES runs,
+    symbol text NOT NULL,
+    through_ms bigint NOT NULL,
+    result jsonb NOT NULL,
+    PRIMARY KEY (run,symbol,through_ms)
+);

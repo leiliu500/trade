@@ -15,10 +15,10 @@ void reset(Desk *d,Limits limits,Time start){
     for(int i=0;i<NPAIR;i++) d->pairs[i].gate="Awaiting market";
 }
 void report(Desk *d,int i,const char *kind,const char *note,double units,double px,double fee,double pnl) {
-    Entry *e=&d->events[d->seq%AUDIT];
-    *e=(Entry){.id=++d->seq,.at=d->now,.pair=i,.units=units,.price=px,.fee=fee,.pnl=pnl};
-    snprintf(e->kind,sizeof e->kind,"%s",kind);
-    snprintf(e->note,sizeof e->note,"%s",note);
+    Entry e={.id=++d->seq,.at=d->now,.pair=i,.units=units,.price=px,.fee=fee,.pnl=pnl};
+    snprintf(e.kind,sizeof e.kind,"%s",kind);
+    snprintf(e.note,sizeof e.note,"%s",note);
+    d->events[(e.id-1)%AUDIT]=e;
 }
 static void block(Desk *d,const char *reason) {
     if(!d->halted) report(d,-1,"Risk halt",reason,0,0,0,0);
@@ -121,7 +121,7 @@ static Band band(const Instrument *c,double notional) {
     while(n+1<c->count&&notional>=c->bands[n+1].usd) n++;
     return c->bands[n];
 }
-static void value(Desk *d) {
+void value_account(Desk *d) {
     d->balance=d->equity=d->wallet;
     d->exposure=d->initial=d->maintenance=0;
     bool current=true;
@@ -156,7 +156,10 @@ static void submit(Desk *d,int i,int side,bool reduce,const char *reason){
     x->order=side; x->reduce=reduce; x->sent=d->now;
     snprintf(x->reason,sizeof x->reason,"%s",reason);
     report(d,i,reduce?"Exit queued":side>0?"Long queued":"Short queued",reason,0,0,0,0);
-    if(!reduce) d->events[(d->seq-1)%AUDIT].signal=d->pairs[i].s.current;
+    if(!reduce){
+        x->model_id=d->pairs[i].s.current.model_id;
+        d->events[(d->seq-1)%AUDIT].signal=d->pairs[i].s.current;
+    }
 }
 static bool margins_current(Desk *d) {
     for(int i=0;i<NPAIR;i++) if(d->pairs[i].pos.units&&!ready(d,i)) return false;
@@ -169,6 +172,7 @@ static void process(Desk *d,int i) {
     if(!side) return;
     const Limits *l=&d->cfg;
     if(!x->reduce&&(!ready(d,i)||!margins_current(d)||d->halted||p->s.direction!=side||
+            x->model_id!=p->s.current.model_id||
             d->now-x->sent>l->latency_ms+1500)){
         report(d,i,"Cancelled","Entry expired or confirmation lost",0,0,0,0);
         d->events[(d->seq-1)%AUDIT].signal=p->s.current;
@@ -186,8 +190,9 @@ static void process(Desk *d,int i) {
     }
     double wanted=fabs(x->units);
     if(!x->reduce){
+        exit_limits(p,d->now,&x->stop_bp,&x->target_bp,&x->hold_s);
         double risk=d->equity*l->risk_pct/100;
-        double notional=fmin(l->max_trade,risk*10000/(24+p->s.hurdle));
+        double notional=fmin(l->max_trade,risk*10000/(x->stop_bp+p->s.hurdle));
         double margin=fmax(1/l->leverage,band(&p->contract,notional).initial);
         notional=fmin(notional,fmax(0,d->balance-d->initial)/(margin+p->s.hurdle/10000));
         double worst=side>0?p->book.ask[p->book.na-1].px:p->book.bid[0].px;
@@ -238,7 +243,41 @@ static void process(Desk *d,int i) {
         }
     }
     x->paid+=fee; d->fills++;
-    value(d);
+    value_account(d);
+}
+
+void manage_pair(Desk *d,int i){
+    Time now=d->now;
+    Pair *p=&d->pairs[i];
+    Position *x=&p->pos;
+    process(d,i);
+    if(x->units){
+        int sign=x->units>0?1:-1;
+        double price=sign>0?p->book.bid[0].px:p->book.ask[0].px;
+        double move=sign*10000*(price/x->basis-1);
+        if(book_valid(d,p)) x->peak_move=fmax(x->peak_move,move);
+        const char *why=NULL;
+        if(d->liquidating) why="Liquidation";
+        else if(d->halted) why="Risk halt";
+        else if(now-x->opened>=(x->hold_s?x->hold_s:180)*1000) why="Time limit";
+        // A fresh mark can precede the next hourly funding message by
+        // a few milliseconds. Freeze entries, but don't manufacture an exit.
+        else if(!book_valid(d,p)||now-p->ref.stamp>MAX_AGE||
+                now-p->contract.received>=SPEC_TTL) why="Market interruption";
+        else if(move<=-(x->stop_bp?x->stop_bp:24)) why="Stop";
+        else if(move>=(x->target_bp?x->target_bp:45)) why="Target";
+        else if(x->peak_move>=24&&move<=x->peak_move-12) why="Trailing stop";
+        else if(sign*p->s.direction<0) why="Opposing pressure";
+        if(why&&!x->order) submit(d,i,-sign,true,why);
+        p->gate=x->order?"Exit pending":sign>0?"Long active":"Short active";
+    }else if(d->halted) p->gate="Risk halt";
+    else if(x->order) p->gate="Entry pending";
+    else if(x->cooldown>now) p->gate="Cooldown";
+    else if(!margins_current(d)) p->gate="Collateral check";
+    else if(p->s.direction){
+        submit(d,i,p->s.direction,false,p->s.current.model_id?"Validated model above costs":"Flow confirmed above costs");
+        p->gate="Entry pending";
+    }
 }
 
 void update_signal(Desk *,int);
@@ -247,39 +286,10 @@ void evaluate(Desk *d,Time now) {
     if(now<d->now) return;
     d->now=now;
     for(int i=0;i<NPAIR;i++) accrue(d,i);
-    value(d);
+    value_account(d);
     for(int i=0;i<NPAIR;i++){
-        Pair *p=&d->pairs[i];
-        Position *x=&p->pos;
         update_signal(d,i);
-        process(d,i);
-        if(x->units){
-            int sign=x->units>0?1:-1;
-            double price=sign>0?p->book.bid[0].px:p->book.ask[0].px;
-            double move=sign*10000*(price/x->basis-1);
-            if(book_valid(d,p)) x->peak_move=fmax(x->peak_move,move);
-            const char *why=NULL;
-            if(d->liquidating) why="Liquidation";
-            else if(d->halted) why="Risk halt";
-            else if(now-x->opened>=180000) why="Time limit";
-            // A fresh mark can precede the next hourly funding message by
-            // a few milliseconds. Freeze entries, but don't manufacture an exit.
-            else if(!book_valid(d,p)||now-p->ref.stamp>MAX_AGE||
-                    now-p->contract.received>=SPEC_TTL) why="Market interruption";
-            else if(move<=-24) why="Stop";
-            else if(move>=45) why="Target";
-            else if(x->peak_move>=24&&move<=x->peak_move-12) why="Trailing stop";
-            else if(sign*p->s.direction<0) why="Opposing pressure";
-            if(why&&!x->order) submit(d,i,-sign,true,why);
-            p->gate=x->order?"Exit pending":sign>0?"Long active":"Short active";
-        }else if(d->halted) p->gate="Risk halt";
-        else if(x->order) p->gate="Entry pending";
-        else if(x->cooldown>now) p->gate="Cooldown";
-        else if(!margins_current(d)) p->gate="Collateral check";
-        else if(p->s.direction){
-            submit(d,i,p->s.direction,false,"Flow confirmed above costs");
-            p->gate="Entry pending";
-        }
+        manage_pair(d,i);
     }
     uint64_t elapsed=clock_ns()-begin;
     d->steps++; d->nanos+=elapsed;

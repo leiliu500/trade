@@ -110,7 +110,7 @@ void update_signal(Desk *d,int i) {
     Pair *p=&d->pairs[i];
     Signal *s=&p->s;
     Time now=d->now;
-    s->direction=0;
+    s->direction=s->baseline=0;
     if(!ready(d,i)){
         if(s->started) reset_signal(s);
         p->gate=!p->contract.received?"Awaiting specifications":
@@ -183,10 +183,14 @@ void update_signal(Desk *d,int i) {
         else if(s->observed>=12&&s->mean_net<=0) wait="Negative recent outcomes";
         else if(p->ref.end-now<5000) wait="Funding rollover";
     }
-    if(!wait) s->direction=dir;
+    if(!wait) s->direction=s->baseline=dir;
     p->gate=r->gate=wait?wait:dir>0?"Long setup":"Short setup";
     if(s->probe_side&&!s->probe.gate) s->probe.gate=r->gate;
     check_forecast(d,i,candidate);
+    if(using_model(p,now)){
+        apply_model(d,i);
+        wait=p->s.direction?NULL:r->gate;
+    }
     // Audit the first rejection and subsequent changes, without logging
     // thousands of repeated decisions on an unchanged book.
     if(candidate&&wait&&!d->halted&&!p->pos.units&&!p->pos.order&&now>=p->pos.cooldown&&

@@ -258,8 +258,117 @@ static void decisions(int side){
     assert(f->missed==1&&!f->pending.at);
 }
 
+
+// Known triangular price paths are for exercising decisions, never for
+// estimating the economics of the Kraken strategy.
+static Frame history[BATCH_ROWS];
+static void sample_history(int factor,int bias){
+    for(int j=0;j<BATCH_ROWS;j++){
+        int k=j%240;
+        Time t=T+1000*j+100;
+        int sign=k<120?1:-1;
+        double mid=100+.03*(k<120?k:240-k);
+        Frame *f=&history[j];
+        *f=(Frame){.now=t,.end=(t/HOUR+1)*HOUR,.mark=mid,.funding=.001,.rate=.00001,
+            .size=9,.cost=16,.range=40,.eligible=true,
+            .book={.nb=1,.na=1,.stamp=t-30,.synced=true,
+                    .bid={{mid-.01,1000}},.ask={{mid+.01,1000}}}};
+        f->x[factor]=bias*sign;
+    }
+}
+static void learning(void){
+    Desk d=fresh();
+    Instrument *c=&d.pairs[0].contract;
+    Study a,b;
+    sample_history(0,1);
+    Frame parsed;
+    Json *v=frame_json(history);
+    assert(parse_frame(v,&parsed));
+    eq(parsed.book.bid[0].px,history[0].book.bid[0].px);
+    eq(parsed.x[0],1);
+    putn(v,"range",-1);
+    assert(!parse_frame(v,&parsed));
+    json_object_put(v);
+    research(history,299,c,d.cfg,&a);
+    assert(!a.candidates&&!a.approved);
+    research(history,TRAIN_ROWS,c,d.cfg,&a);
+    assert(a.candidates==180&&!a.approved&&!a.tested&&a.train.trades>=12);
+    Study frozen=a;
+    validate_model(history,c,d.cfg,&a);
+    assert(a.approved&&a.validated&&a.test[0].trades>=4&&a.test[1].trades>=4);
+    assert(a.model.weight[0]>0&&a.model.weight[1]==0);
+    // Removing quote coverage or raising costs after training must be able
+    // to disqualify a previously promising candidate.
+    b=frozen;
+    history[BATCH_ROWS-1].now+=HOUR;
+    validate_model(history,c,d.cfg,&b);
+    assert(!b.approved&&!b.validated);
+    history[BATCH_ROWS-1].now-=HOUR;
+    Limits expensive=d.cfg;
+    expensive.fee_bp=100;
+    b=frozen;
+    validate_model(history,c,expensive,&b);
+    assert(b.validated&&!b.approved&&b.test[0].net<0);
+    // Alter only the final block. Neither the fit nor first block may change.
+    for(int j=TRAIN_ROWS+TEST_ROWS;j<BATCH_ROWS;j++) history[j].x[0]*=-1;
+    research(history,BATCH_ROWS,c,d.cfg,&b);
+    assert(b.validated&&!b.approved&&b.test[1].net<0);
+    eq(a.test[0].net,b.test[0].net);
+    eq(a.train.net,b.train.net);
+    assert(a.model.anchor==b.model.anchor&&a.model.hold_s==b.model.hold_s);
+    for(int j=0;j<2*FACTORS;j++) eq(a.model.weight[j],b.model.weight[j]);
+    // An independent second market can learn a different input and sign.
+    sample_history(7,-1);
+    research(history,BATCH_ROWS,c,d.cfg,&b);
+    assert(b.approved&&b.model.weight[7]<0&&b.model.weight[0]==0);
+    d.now=a.tested+100;
+    a.updated=b.updated=d.now;
+    Study invalid=a;
+    invalid.baseline[0].net=a.test[0].net;
+    assert(!publish_study(&d,0,&invalid));
+    invalid=a;
+    invalid.test[1].trades=3;
+    assert(!publish_study(&d,0,&invalid));
+    invalid=a;
+    invalid.model.weight[2]=NAN;
+    assert(!publish_study(&d,0,&invalid));
+    d.pairs[0].pos.order=1;
+    assert(!publish_study(&d,0,&a));
+    d.pairs[0].pos.order=0;
+    d.pairs[0].pos.units=1;
+    assert(!publish_study(&d,0,&a));
+    d.pairs[0].pos.units=0;
+    assert(publish_study(&d,0,&a)&&!publish_study(&d,0,&a));
+    assert(using_model(&d.pairs[0],d.now)&&!using_model(&d.pairs[1],d.now));
+    assert(publish_study(&d,1,&b));
+    assert(!using_model(&d.pairs[0],a.tested+3*HOUR));
+    // Exercise hot-loop inference and stop sizing on a fresh live-style book.
+    Time base=d.now+1000;
+    for(int j=0;j<=60;j++) update(&d,base+1000*j,100+j*.01,1);
+    Pair *p=&d.pairs[0];
+    assert(p->pos.order==1&&p->s.current.model_id==a.tested);
+    update(&d,base+60300,100.61,1);
+    assert(p->pos.units>0&&p->pos.hold_s==a.model.hold_s&&p->pos.stop_bp<=24);
+    assert(p->pos.target_bp<=45&&p->pos.model_id==a.tested);
+    double initial_stop=p->pos.stop_bp;
+    update(&d,base+61000,100.62,1);
+    eq(initial_stop,p->pos.stop_bp);
+    Study failed={.updated=d.now,.tested=d.now-1,.through=d.now-1,.reason="Failed unseen comparison"};
+    assert(!publish_study(&d,0,&failed));
+    assert(publish_study(&d,1,&failed));
+    assert(using_model(p,d.now)&&!using_model(p+1,d.now));
+    // No evidence, no promotion. Invalid order also fails closed.
+    for(int k=0;k<BATCH_ROWS;k++) history[k].eligible=false;
+    research(history,BATCH_ROWS,c,d.cfg,&a);
+    assert(!a.approved&&!a.candidates&&!a.validated);
+    history[2].now=history[1].now;
+    research(history,BATCH_ROWS,c,d.cfg,&a);
+    assert(!a.approved&&!a.tested);
+}
+
 int main(void) {
+    learning();
     liquidity();lead_lag(0,1);lead_lag(1,-1);decisions(1);decisions(-1);
     trend(1);trend(-1);funding();liquidation();market_errors();
-    puts("Verified long/short fills, margin, funding rollover, liquidation, stale data, six signals and decision audit");
+    puts("Verified long/short fills, margin, funding rollover, liquidation, stale data, signals, independent fits, unseen validation and promotion");
 }

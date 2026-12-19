@@ -13,6 +13,10 @@
 #define HOUR 3600000LL
 #define MAX_AGE 4000
 #define SPEC_TTL (3*HOUR)
+#define FACTORS 9
+#define TRAIN_ROWS 3600
+#define TEST_ROWS 1800
+#define BATCH_ROWS (TRAIN_ROWS+2*TEST_ROWS)
 typedef int64_t Time;
 typedef json_object Json;
 extern const char *const symbols[NPAIR];
@@ -33,6 +37,30 @@ typedef struct {
     uint64_t updates;
     bool synced;
 } Depth;
+typedef struct {
+    int anchor, hold_s;
+    double weight[2*FACTORS], buffer, stop_scale;
+} Model;
+typedef struct {
+    int trades, wins;
+    double net, drawdown;
+    bool valid;
+} Score;
+typedef struct {
+    Time through, split, tested, updated;
+    int rows, fitted, candidates, labels;
+    Model model;
+    Score train, test[2], baseline[2];
+    bool approved, validated;
+    const char *reason;
+} Study;
+typedef struct {
+    Time now, end;
+    Depth book;
+    double mark, funding, rate, size, cost, range, x[FACTORS];
+    int baseline;
+    bool eligible;
+} Frame;
 typedef struct {
     Time stamp,end;
     double mark, hourly_usd, hourly_rate, interest;
@@ -65,6 +93,8 @@ typedef struct {
     double depletion, impact, absorption, lag, recovery;
     double bid_ms, ask_ms, buy_bp, sell_bp, size;
     double gross, cost, net;
+    Time model_id;
+    double prediction, threshold;
     const char *gate;
 } Reading;
 typedef struct {
@@ -85,6 +115,7 @@ typedef struct {
     double flow, depth, range, impulse, response, hurdle, intensity;
     double high, low, latest, oldest, path;
     int direction;
+    int baseline;
     uint64_t setups;
     // Track the result of an independent, delayed 60-second quote observation.
     Time probe_at, probe_filled;
@@ -94,6 +125,9 @@ typedef struct {
 } Signal;
 typedef struct {
     double units, basis, entry_fee, peak_move, accrued, trade_net;
+    double stop_bp, target_bp;
+    int hold_s;
+    Time model_id;
     double net, paid, funding, liquidation_fee;
     Time opened, funded_to, cooldown, missing_ms;
     int order; // signed order direction
@@ -109,6 +143,7 @@ typedef struct {
     Reference ref;
     Position pos;
     Signal s;
+    Study study, progress;
     int64_t trade_id;
     uint64_t trade_count;
     const char *gate;
@@ -145,6 +180,18 @@ void flow_tick(Pair *,Time,double);
 void reset_signal(Signal *);
 void measure(Desk *,int,double,double,double);
 void evaluate(Desk *,Time);
+void manage_pair(Desk *,int);
+void value_account(Desk *);
+bool capture_frame(const Desk *,int,Frame *);
+Json *frame_json(const Frame *);
+bool parse_frame(Json *,Frame *);
+void research(const Frame *,int,const Instrument *,Limits,Study *);
+void validate_model(const Frame *,const Instrument *,Limits,Study *);
+Json *study_json(const Study *);
+bool using_model(const Pair *,Time);
+void apply_model(Desk *,int);
+void exit_limits(const Pair *,Time,double *,double *,int *);
+bool publish_study(Desk *,int,const Study *);
 bool ready(const Desk *,int);
 double exit_value(const Desk *,int);
 double execution(const Pair *,int,double,double,double *);

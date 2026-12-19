@@ -3,7 +3,7 @@ PKGS := json-c zlib libcurl libpq libmicrohttpd libwebsockets
 FLAGS := -D_GNU_SOURCE -std=c11 -pedantic -Wall -Wextra -Werror -Icore $(shell pkg-config --cflags $(PKGS))
 LIBS := $(shell pkg-config --libs $(PKGS)) -lm -pthread
 CFLAGS ?= -O3 -g
-MODEL := core/market.c core/portfolio.c core/signal.c core/micro.c core/render.c
+MODEL := core/market.c core/portfolio.c core/signal.c core/micro.c core/research.c core/render.c
 SERVICE := core/main.c core/socket.c core/service.c
 
 .PHONY: all check sanitize

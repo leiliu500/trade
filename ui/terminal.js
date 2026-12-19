@@ -61,7 +61,8 @@ function render(s){
       pair('60s observations',m.observed)+pair('Positive',m.positive)+pair('Recent net',m.observed?fmt(m.recent_net_bp)+' bp':'—')+
       '</div><div class="position">'+pos+'<br>Margin '+usd(m.initial)+' · Funding '+usd(m.funding,6)+'</div></article>';
   }).join('');
-  $('limits').textContent='Taker fee '+s.fee_bp+' bp per side, '+s.slip_bp+' bp slippage plus adverse tick rounding and depth impact. Orders wait at least '+s.delay_ms+' ms. Each position is capped at '+usd(s.max_trade,0)+' with a '+pct(s.risk_pct)+' risk budget. Stops at 24 bp, target at 45 bp, maximum hold 180 seconds. Gaps can increase losses.';
+  $('limits').textContent='Taker fee '+s.fee_bp+' bp per side, '+s.slip_bp+' bp slippage plus adverse tick rounding and depth impact. Orders wait at least '+s.delay_ms+' ms. Each position is capped at '+usd(s.max_trade,0)+' with a '+pct(s.risk_pct)+' risk budget. Baseline stops at 24 bp, target at 45 bp, maximum hold 180 seconds. See Strategy research for active limits. Gaps can increase losses.';
+  research(s);
   signals(s);
   ledger();
 }
@@ -71,7 +72,7 @@ function ledger(){
   $('events').innerHTML=shown.map(e=>{
     const value=e.return_bp??e.pnl;
     const outcome=e.return_bp!=null?fmt(value)+' bp':e.kind.startsWith('Close')||e.kind==='Funding'?usd(value,5):'—';
-    return '<tr><td>'+utc(e.at)+'</td><td>'+esc(e.symbol)+'</td><td>'+esc(e.kind)+'</td><td>'+(e.units?fmt(e.units,4):'—')+'</td><td>'+(e.price?usd(e.price):'—')+'</td><td>'+(e.fee?usd(e.fee,4):'—')+'</td><td class="'+tone(value)+'">'+outcome+'</td><td>'+bp(e.signal?.net_bp)+'</td><td>'+esc(e.note)+(e.return_bp!=null&&e.signal?' · '+esc(e.signal.gate):'')+'</td></tr>';
+    return '<tr><td>'+utc(e.at)+'</td><td>'+esc(e.symbol)+'</td><td>'+esc(e.kind)+'</td><td>'+(e.units?fmt(e.units,4):'—')+'</td><td>'+(e.price?usd(e.price):'—')+'</td><td>'+(e.fee?usd(e.fee,4):'—')+'</td><td class="'+tone(value)+'">'+outcome+'</td><td>'+bp(e.signal?.model_id?Math.abs(e.signal.model_move_bp)-e.signal.model_threshold_bp:e.signal?.net_bp)+'</td><td>'+esc(e.note)+(e.return_bp!=null&&e.signal?' · '+esc(e.signal.gate):'')+'</td></tr>';
   }).join('')||'<tr><td colspan="9">No matching events yet.</td></tr>';
 }
 const bp=n=>Number.isFinite(n)?fmt(n)+' bp':'—';
@@ -83,6 +84,28 @@ function meter(value,label,detail){
     '<rect width="200" height="4" y="2" rx="2" fill="#263447"/><rect width="'+size+'" height="4" x="'+x+'" y="2" rx="1" fill="'+(value<0?'#ff8990':'#5de1bf')+'"/>'+
     '<path d="M100 0V8" stroke="#8192aa"/></svg><span>'+detail+'</span></div>';
 }
+function research(s){
+  $('studies').innerHTML=s.markets.map(m=>{
+    const r=m.research,t=m.last_trial,active=m.adaptive;
+    const stale=s.now-(r.updated||s.start)>45000;
+    const label=active?'Validated model':'Baseline';
+    const result=score=>score?.valid?usd(score.net_usd)+' · '+score.trades+' trades':'—';
+    const trial=t?.validation?.map((v,j)=>pair('Test '+(j+1)+' · model / baseline',result(v.candidate)+' / '+result(v.baseline))).join('')||'';
+    const formula=r.interaction==='linear'?'Linear':r.interaction?'Interaction with '+esc(r.interaction.replace('_',' ')):'—';
+    const limits=bp(m.stop_bp)+' / '+bp(m.target_bp)+' / '+m.hold_s+'s';
+    const current=active&&m.signal?.model_id?pair('Model move / threshold',bp(m.signal.model_move_bp)+' / '+bp(m.signal.model_threshold_bp)):'';
+    return '<article class="box study"><div class="line"><h3>'+esc(m.asset)+'</h3><span class="tag '+(active?'profit':'')+'">'+label+'</span></div>'+
+      '<div class="line"><span class="'+(stale?'loss':'')+'">'+(stale?'Research delayed':esc(r.reason))+'</span><b>'+fmt(r.rows,0)+' / '+fmt(r.required,0)+'</b></div>'+
+      '<progress aria-label="'+esc(m.asset)+' research samples" value="'+r.rows+'" max="'+r.required+'"></progress>'+
+      pair('Active stop / target / hold',limits)+current+
+      pair('Candidate formulas tested',fmt(r.candidates,0))+
+      pair('Training samples / labels',fmt(r.fitted,0)+' / '+fmt(r.labels,0))+
+      pair('Training leader',formula)+pair('Training net',result(r.training))+
+      (r.hold_s?pair('Candidate hold / cost buffer',r.hold_s+'s / '+bp(r.buffer_bp)):'')+
+      pair('Last review',t?esc(t.reason)+' · '+utc(t.tested):'No completed trial')+trial+
+      (active?pair('Model expires',utc(t.expires)+' UTC'):'')+'</article>';
+  }).join('');
+}
 function signals(s){
   $('signals-time').textContent='Dashboard · '+utc(s.now)+' UTC';
   $('checks').innerHTML=s.markets.map(m=>[m.above_cost,m.below_cost].map((v,k)=>
@@ -93,10 +116,10 @@ function signals(s){
     s.markets.map(m=>fn(m.signal||{},m)).join('')+'</div>';
   const ms=t=>Number.isFinite(t)?fmt(t,0)+' ms':'—';
   const side=r=>r.side>0?'Long':r.side<0?'Short':'No direction';
-  $('matrix').innerHTML=row('Net opportunity','Projected move − costs',(r,m)=>{
+  $('matrix').innerHTML=row('Net opportunity','Baseline move − costs',(r,m)=>{
     const estimate=r.net_bp!=null?bp(r.gross_bp)+' − '+bp(r.cost_bp):!m.ready?'Feed unavailable':!r.side?'Waiting for flow':'Waiting for history';
     return '<div class="estimate"><b>'+esc(m.asset)+' <small>'+side(r)+'</small></b><strong class="'+tone(r.net_bp)+'">'+bp(r.net_bp)+'</strong>'+
-      '<span>'+estimate+'</span><span class="accent">'+esc(r.gate||m.gate)+'</span></div>';
+      '<span>'+estimate+'</span><span class="accent">'+esc(m.adaptive?'Baseline reference':r.gate||m.gate)+'</span></div>';
   })+row('Liquidity depletion','Ask loss − bid loss · top five levels',r=>{
     const v=r.depletion_per_s;
     return meter(v,v==null?'—':pct(v*100,1)+'/s',v>0?'Asks thinning':v<0?'Bids thinning':v===0?'Balanced':'Waiting for depth');
@@ -112,7 +135,7 @@ function signals(s){
 $('filter').onchange=ledger;
 $('export').onclick=()=>{
   const keys=['at','symbol','kind','units','price','fee','pnl','return_bp','note'];
-  const metrics=['at','side','gate','depletion_per_s','impact_bp','absorption','peer_gap_bp','recovery','bid_refill_ms','ask_refill_ms','gross_bp','cost_bp','net_bp'];
+  const metrics=['at','side','gate','depletion_per_s','impact_bp','absorption','peer_gap_bp','recovery','bid_refill_ms','ask_refill_ms','gross_bp','cost_bp','net_bp','model_id','model_move_bp','model_threshold_bp'];
   const columns=keys.concat(metrics.map(k=>'signal_'+k));
   const csv=[columns.join(','),...shown.map(row=>keys.map(key=>row[key]).concat(metrics.map(k=>row.signal?.[k])).map(value=>'"'+String(value??'').replaceAll('"','""')+'"').join(','))].join('\n');
   const a=document.createElement('a');

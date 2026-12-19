@@ -17,13 +17,17 @@ static Json *reading(const Reading *r){
     putn(v,"peer_gap_bp",r->lag); putn(v,"recovery",r->recovery);
     putn(v,"bid_refill_ms",r->bid_ms); putn(v,"ask_refill_ms",r->ask_ms);
     putn(v,"gross_bp",r->gross); putn(v,"cost_bp",r->cost); putn(v,"net_bp",r->net);
+    if(r->model_id){
+        puti(v,"model_id",r->model_id);putn(v,"model_move_bp",r->prediction);
+        putn(v,"model_threshold_bp",r->threshold);
+    }
     return v;
 }
 
 Json *summary(const Desk *d,int64_t run) {
     Json *j=json_object_new_object(),*instruments=json_object_new_array(),*events=json_object_new_array();
     putsj(j,"mode",run?"paper":"replay"); putsj(j,"product","linear_perpetual");
-    putsj(j,"strategy","perpetual-flow-2");
+    putsj(j,"strategy","adaptive-perpetuals-3");
     puti(j,"run",run); puti(j,"now",d->now); puti(j,"start",d->start);
     putb(j,"online",d->online&&d->connected); putb(j,"halted",d->halted);
     putb(j,"liquidating",d->liquidating); putb(j,"incomplete",d->incomplete);
@@ -80,6 +84,16 @@ Json *summary(const Desk *d,int64_t run) {
         puti(m,"observed",s->observed); puti(m,"positive",s->positive); puti(m,"probes",s->setups);
         putn(m,"recent_net_bp",s->observed?s->mean_net:NAN);
         json_object_object_add(m,"signal",reading(&s->current));
+        json_object_object_add(m,"research",study_json(&p->progress));
+        json_object_object_add(m,"last_trial",p->study.tested?study_json(&p->study):NULL);
+        putb(m,"adaptive",using_model(p,d->now));
+        puti(m,"position_model",x->units?x->model_id:0);
+        double stop,target;
+        int hold;
+        exit_limits(p,d->now,&stop,&target,&hold);
+        putn(m,"stop_bp",x->units?x->stop_bp:stop);
+        putn(m,"target_bp",x->units?x->target_bp:target);
+        puti(m,"hold_s",x->units?x->hold_s:hold);
         for(int k=0;k<2;k++){
             const Forecast *f=&s->checks[k];
             Json *check=json_object_new_object();

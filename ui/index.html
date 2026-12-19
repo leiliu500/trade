@@ -10,7 +10,7 @@
 <body>
 <header><div class="wrap top">
   <a href="#" class="wordmark"><svg width="30" height="30" viewBox="0 0 32 32" aria-hidden="true"><path d="M2 26 9 6l7 13 7-13 7 20M4 23h24" stroke="currentColor" fill="none" stroke-width="3" stroke-linejoin="round"/></svg>Meridian</a>
-  <nav><a href="#markets">Markets</a><a href="#signals">Signals</a><a href="#activity">Ledger</a></nav>
+  <nav><a href="#markets">Markets</a><a href="#research">Research</a><a href="#signals">Signals</a><a href="#activity">Ledger</a></nav>
   <span id="live" role="status">Connecting</span>
 </div></header>
 <main class="wrap">
@@ -29,14 +29,23 @@
     <div class="cards" id="contracts"></div>
     <details class="box"><summary>Signal rules and simulation assumptions</summary>
       <p id="limits"></p>
-      <p>Trades require agreement between aggressive flow, five levels of depth, and price displacement over 15 seconds. A signal needs a positive net opportunity and a 60-second range at least 1.25 times estimated costs. Absorption of 80% or higher blocks entries. Confirmation must persist during the order delay. A negative or flat recent mean after 12 completed observations pauses entries for that contract. Observations use one lot with a 60-second exit and are separate from portfolio P&amp;L.</p>
+      <p>Baseline trades require agreement between aggressive flow, five levels of depth, and price displacement over 15 seconds. A signal needs a positive net opportunity and a 60-second range at least 1.25 times estimated costs. Absorption of 80% or higher blocks entries. Confirmation must persist during the order delay. A negative or flat recent mean after 12 completed observations pauses entries for that contract. Observations use one lot with a 60-second exit and are separate from portfolio P&amp;L.</p>
       <p>Maintenance uses mark prices. A breach halts entries and triggers a simulated full unwind with a surcharge. Exit equity estimates closing costs using visible depth. A new process starts a separate account.</p>
+    </details>
+  </section>
+  <section id="research">
+    <div class="line section"><h2>Strategy research</h2><span>Independent BTC and ETH trials · Paper only</span></div>
+    <div id="studies" class="cards"></div>
+    <details class="box"><summary>How a candidate becomes active</summary>
+      <p>Each market collects about one book per second after warmup. Training previews start at 300 samples. The engine fixes one formula after 3,600 samples and tests it on the next two blocks of 1,800 samples each. Preview results never trigger orders.</p>
+      <p>The worker fits weighted signals and interactions over 30, 90 and 180 seconds. It compares entry thresholds and volatility-based exits using sampled depth, delays, fees, slippage and funding. Training requires at least 12 completed trades and a profit larger than the maximum drawdown in dollars.</p>
+      <p>In each test block the model needs four completed trades, enough profit to beat both zero and the baseline after a further 2 bp allowance per trade, and drawdown below half the account limit. A model can start only while flat with no pending order. A failed trial or three-hour expiry returns future entries to baseline. These short experiments cannot establish profitability.</p>
     </details>
   </section>
   <section class="box" id="signals">
     <div class="line title"><h2>Order flow signals</h2><span id="signals-time"></span></div>
     <div id="matrix"></div>
-    <p class="note">Green bars favor rising prices and pink bars favor falling prices. Net opportunity estimates a 30-second continuation after costs. Actual returns can differ. A dash means the required data is unavailable.</p>
+    <p class="note">Green bars favor rising prices and pink bars favor falling prices. Baseline net opportunity estimates a 30-second continuation after costs. Actual returns can differ. A dash means the required data is unavailable.</p>
     <div class="line title validation"><h2>30-second checks</h2><span>Separate from account P&amp;L</span></div>
     <div class="scroll"><table><thead><tr><th>Contract</th><th>Projected net</th><th>Checks</th><th>Mean estimate</th><th>Mean outcome</th><th>Profitable</th><th>Incomplete</th></tr></thead><tbody id="checks"></tbody></table></div>
     <p class="note">Checks sample qualifying flow in each group, including filtered setups. They use delayed quotes at the same size on entry and exit. Missing depth and data gaps count as incomplete.</p>
