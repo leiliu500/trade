@@ -87,6 +87,7 @@ static void reset_signal(Market *m) {
     m->response_sum=m->response_mass=m->quote_response=0;
     m->micro_fast_bps=m->micro_slow_bps=m->micro_signal=m->drift_slow_bps=m->drift_agreement=0;
     m->flow_clock=m->last_flow_event=m->response_clock=0;m->freshness=0;
+    opportunity_reset(&m->opportunity);
 }
 void engine_disconnect(Engine *e) {
     e->connected=e->exchange_online=false;
@@ -177,6 +178,12 @@ void engine_step(Engine *e,int64_t now) {
         }
         if(!m->was_fresh) {char msg[80];snprintf(msg,sizeof(msg),"%s receiving fresh quotes",m->symbol);engine_event(e,"feed_ready",msg);}
         m->was_fresh=true;
+        int candidate=opportunity_update(&m->opportunity,now,m->quote.bid,m->quote.ask,c->fee_bps,c->slippage_bps);
+        if(candidate) {
+            char msg[160];snprintf(msg,sizeof(msg),"%s %s research candidate; observed range %.1f bps / cost %.1f bps; no order",
+                m->symbol,opportunity_name(candidate),m->opportunity.range_120,m->opportunity.required_move);
+            engine_event(e,"research_candidate",msg);
+        }
         double mid=(m->quote.ask+m->quote.bid)/2;
         double ret=m->last_mid?10000*log(mid/m->last_mid):0;
         if(!m->samples) {m->fast=m->slow=mid;m->warmup_since=now;}

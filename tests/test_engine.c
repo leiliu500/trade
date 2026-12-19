@@ -127,9 +127,32 @@ static void test_trade_flow_freshness_gate(void) {
     engine_trade_at(&e,0,1,true,T+21500);engine_step(&e,T+21500);
     assert(e.markets[0].pending==1&&e.fill_seq==0);
 }
+static void test_opportunity_candidates(void) {
+    Opportunity o={0},noisy={0};
+    for(int n=0;n<=200;n++) {
+        double mid=100*exp(n*.0001);
+        opportunity_update(&o,T+n*1000,mid-.001,mid+.001,80,2);
+        double p=100+(n%2?.1:-.1);
+        opportunity_update(&noisy,T+n*1000,p-.001,p+.001,80,2);
+    }
+    assert(o.ready&&o.kind==1&&o.candidates==3&&o.cost_blocked==3);
+    assert(o.range_coverage<1&&o.required_move>164&&o.efficiency_30>.99);
+    assert(noisy.momentum_threshold>o.momentum_threshold&&noisy.candidates==0);
+    uint64_t count=o.candidates;int samples=o.count;
+    assert(!opportunity_update(&o,T+200500,103,103.01,80,2));assert(o.count==samples);
+    assert(!opportunity_update(&o,T+199000,103,103.01,80,2));assert(o.count==samples);
+    opportunity_update(&o,T+207000,103,103.01,80,2);assert(!o.ready&&o.candidates==count);
+    Opportunity recovery={0};
+    for(int n=0;n<=125;n++) {
+        double p=n<=100?100:n<=115?100-.05*(n-100):99.25+.02*(n-115);
+        opportunity_update(&recovery,T+n*1000,p-.001,p+.001,80,2);
+    }
+    assert(recovery.ready&&recovery.kind==2&&recovery.candidates>0&&recovery.cost_blocked>0);
+}
 int main(void) {
     test_delayed_fill();test_fee_accounting_and_partial_exit();test_stale_and_reconnect();test_risk_halt();
     test_validation_and_clock();test_cost_gate_and_warmup();test_bounded_logs();test_config();
     test_event_flow_cadence();test_response_and_freshness();test_trade_flow_freshness_gate();
+    test_opportunity_candidates();
     puts("PASS: delayed execution, costs, partial fills, stale feed, risk halt, validation, warmup, rings, event-flow cadence, quote response, freshness, configuration");
 }

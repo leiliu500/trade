@@ -17,7 +17,9 @@ const fs=require('node:fs');
   assert.equal(await page.locator('.market-card .signal').count(),12);
   const current=await (await page.request.get(base+'/api/state')).json();
   assert.equal(current.strategy_version,'pulse-multiwindow-v2');
-  for(const m of current.markets){assert(Number.isFinite(m.flow_alignment));assert(Number.isFinite(m.quote_response));assert(Number.isFinite(m.cost_coverage));}
+  assert.equal(current.opportunity_version,'volatility-opportunities-v1');
+  assert.equal(await page.locator('.research-block').count(),2);
+  for(const m of current.markets){assert(Number.isFinite(m.flow_alignment));assert(Number.isFinite(m.quote_response));assert(Number.isFinite(m.cost_coverage));assert(Number.isFinite(m.opportunity.momentum_threshold_bps));}
   await page.locator('[data-window="60"]').click();
   await page.locator('#chart').hover();
   await page.locator('#events-tab').click();

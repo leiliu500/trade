@@ -11,6 +11,7 @@ json_object *app_snapshot(const App *a,bool history) {
     const Engine *e=&a->engine; json_object *o=json_object_new_object();
     integer(o,"session",a->session); integer(o,"timestamp",e->now);str(o,"mode",a->mode);
     str(o,"strategy_version","pulse-multiwindow-v2");
+    str(o,"opportunity_version","volatility-opportunities-v1");
     boolean(o,"connected",e->connected);boolean(o,"exchange_online",e->exchange_online);
     boolean(o,"database_ok",a->db_ok);boolean(o,"halted",e->halted);boolean(o,"running",a->running);
     num(o,"initial_capital",e->config.capital);num(o,"cash",e->cash);num(o,"equity",e->equity);
@@ -41,6 +42,16 @@ json_object *app_snapshot(const App *a,bool history) {
         num(v,"micro_signal",m->micro_signal);num(v,"drift_slow_bps",m->drift_slow_bps);num(v,"drift_agreement",m->drift_agreement);
         num(v,"freshness",m->freshness);num(v,"cost_bps",m->cost_bps);num(v,"cost_coverage",m->coverage);
         if(m->last_flow_event)integer(v,"trade_age_ms",e->now-m->last_flow_event);else json_object_object_add(v,"trade_age_ms",NULL);
+        const Opportunity *p=&m->opportunity;
+        json_object *research=json_object_new_object();boolean(research,"ready",p->ready);
+        str(research,"candidate",opportunity_name(p->kind));integer(research,"candidates",p->candidates);integer(research,"cost_blocked",p->cost_blocked);
+        num(research,"momentum_30_bps",p->momentum_30);num(research,"efficiency_30",p->efficiency_30);
+        num(research,"range_120_bps",p->range_120);num(research,"required_move_bps",p->required_move);num(research,"range_coverage",p->range_coverage);
+        num(research,"breakout_60_bps",p->breakout_60);num(research,"recovery",p->recovery);
+        num(research,"volatility_30_bps",p->volatility_30);num(research,"momentum_threshold_bps",p->momentum_threshold);
+        num(research,"breakout_threshold_bps",p->breakout_threshold);num(research,"recovery_threshold_bps",p->recovery_threshold);
+        str(research,"status",!p->ready?"collecting 120s of quotes":p->range_coverage<1?"observed range below costs":"research only; requires validation");
+        json_object_object_add(v,"opportunity",research);
         num(v,"score",m->score);num(v,"edge_bps",m->edge_bps);num(v,"qty",m->qty);num(v,"entry",m->entry);
         num(v,"realized_pnl",m->realized);num(v,"unrealized_pnl",engine_liquidation(e,i)-m->qty*m->entry-m->entry_fees);
         integer(v,"samples",m->samples);integer(v,"pending",m->pending);json_object_array_add(markets,v);

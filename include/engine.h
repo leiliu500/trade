@@ -2,6 +2,7 @@
 #define ENGINE_H
 #include <stdbool.h>
 #include <stdint.h>
+#include "opportunity.h"
 #define ASSETS 2
 #define HISTORY 300
 #define LOG_CAP 128
@@ -24,6 +25,7 @@ typedef struct {
     double micro_fast_bps, micro_slow_bps, micro_signal, drift_slow_bps, drift_agreement;
     double freshness, cost_bps, coverage;
     int64_t flow_clock, last_flow_event, response_clock;
+    Opportunity opportunity;
     double qty, entry, entry_fees, high, realized, fees;
     int samples, pending; /* 1 buy, -1 sell; execution is on a later tick */
     int64_t pending_at, opened_at, cooldown_until, last_trade_id, warmup_since;

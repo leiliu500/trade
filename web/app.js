@@ -41,6 +41,12 @@ function render(s){
     <div class="gate"><span>${esc(m.gate)}</span><strong>${num(m.edge_bps,1)} bps net proxy</strong></div>
     <p class="inventory">${m.qty>0?`${num(m.qty,8)} ${esc(m.symbol.split('/')[0])} · ENTRY ${money(m.entry)} · UNREALIZED ${money(m.unrealized_pnl)}`:'FLAT · NO OPEN POSITION'}</p>
     <p class="inventory">TRADE AGE ${m.trade_age_ms==null?'—':num(m.trade_age_ms/1000,1)+'s'} · COST ${num(m.cost_bps,1)} bps · QUOTE QUALITY ${num((m.freshness??0)*100,0)}%</p>
+    ${m.opportunity?`<div class="research-block"><div class="research-title"><strong>Movement research</strong><span>${m.opportunity.candidates} candidates · no orders</span></div>
+      <div class="research-grid"><div><span>30s move / threshold</span><strong>${num(m.opportunity.momentum_30_bps,1)} / ${num(m.opportunity.momentum_threshold_bps,1)} bps</strong></div>
+      <div><span>120s range / cost</span><strong>${num(m.opportunity.range_120_bps,1)} / ${num(m.opportunity.required_move_bps,1)} bps</strong></div>
+      <div><span>Directional efficiency</span><strong>${num(m.opportunity.efficiency_30,2)}</strong></div><div><span>30s realized variation</span><strong>${num(m.opportunity.volatility_30_bps,1)} bps</strong></div></div>
+      <p>${esc(m.opportunity.status)} · ${m.opportunity.cost_blocked} candidates below range/cost check</p>
+      <p>Pattern: ${esc(m.opportunity.candidate)}. Thresholds adapt separately to ${esc(m.symbol.split('/')[0])} volatility. Past range does not predict future profit.</p></div>`:''}
   </article>`).join('');
   set('#fill-count',s.fills_count||0);set('#event-count',s.events?.length||0);
   const fills=[...(s.fills||[])].reverse();
@@ -52,7 +58,7 @@ function render(s){
 }
 function renderEvents(){
   const filter=$('#event-filter').value;
-  const matches={feed:/feed|connect|subscription|exchange/,signal:/signal|fill|order/,risk:/risk|storage/};
+  const matches={feed:/feed|connect|subscription|exchange/,signal:/signal|fill|order|candidate/,risk:/risk|storage/};
   const events=[...(state?.events||[])].reverse().filter(e=>!filter||matches[filter].test(e.kind));
   $('#events-list').innerHTML=events.map(e=>`<div class="event"><time>${time(e.timestamp)}</time><span class="event-kind">${esc(e.kind)}</span><p>${esc(e.message)}</p></div>`).join('');
   $('#events-empty').hidden=!!events.length;

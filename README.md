@@ -34,10 +34,10 @@ The latency-sensitive strategy has one owner thread and fixed-size state. `engin
 
 | Component | Implementation |
 |---|---|
-| Quotes, indicators, portfolio | Two fixed market structs; approximately 49.7 KiB total engine state on the tested x86-64 build |
+| Quotes, indicators, portfolio | Two fixed market structs; approximately 54 KiB total engine state including opportunity windows |
 | Recent fills / events | Two 128-entry circular buffers |
 | Equity chart history | 300 entries, sampled at approximately 1 Hz |
-| PostgreSQL handoff | 64 preallocated engine snapshots; approximately 3.10 MiB, touched before feed startup |
+| PostgreSQL handoff | 64 preallocated engine snapshots; approximately 3.37 MiB, touched before feed startup |
 | Queue synchronization | C11 single-producer/single-consumer acquire/release atomics; no producer wait |
 | Dashboard publication | In-memory copy with `pthread_mutex_trylock`; a busy reader cannot block the trading thread |
 | WebSocket assembly | Fixed 256 KiB receive buffer; oversized messages disconnect |
@@ -72,6 +72,8 @@ A [two-minute live-feed timing study](reports/market-timescales.md) supports the
 Kraken's reviewed [spot fee schedule](https://www.kraken.com/pro/fees) listed entry-tier taker fees of **0.80% per side** on December 19, 2026. The default `TAKER_FEE_BPS=80` reflects that. Set the actual fee for your account/pair; do not reduce fees simply to manufacture positive tests. At retail fees, most seconds-scale signals will correctly result in **no trade**. Costs and available liquidity may make this strategy unprofitable.
 
 ## Paper execution and risk
+
+The [database investigation](reports/database-findings-2026-12-19.md) explains why recorded BTC/ETH moves did not clear basic-tier trading costs. New **research-only** breakout/recovery indicators use each asset's own 30-second volatility, directional efficiency, 60-second breakout level and 120-second range. Their values and candidate counts appear in the dashboard; `research_candidate` events are persisted. They **do not submit orders**: their tested 30/120-second outcomes were negative after costs, so they were not promoted into the production entry policy. `strategy_version` stays `pulse-multiwindow-v2`, with `opportunity_version=volatility-opportunities-v1` identifying the research extension. Full formulas and the reproducible audit commands are in the investigation.
 
 - Long-only BTC/USD and ETH/USD, shared USD cash, no leverage, one position per asset.
 - A signal queues a simulated market order. It executes on a later decision after `FILL_LATENCY_MS`, and only against a quote timestamp newer than the signal. Entry conditions are rechecked at execution.
@@ -111,6 +113,8 @@ sudo apt-get install build-essential pkg-config libwebsockets-dev libjson-c-dev 
 make all test test-feed test-persistence bench
 make sanitize
 python3 tests/test_replay.py ./build/cryptod
+python3 tests/test_database_audit.py
+python3 tests/test_opportunity_scan.py ./build/opportunity_scan
 ```
 
 The core tests and benchmark need only a C11 compiler and libm. Full service/feed tests need the listed libraries. The Docker build runs the core/feed tests and benchmark. To run sanitizers in its build environment:
