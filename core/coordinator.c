@@ -59,6 +59,7 @@ void benchmark_step(Desk *d,const Desk *source,bool enabled){
         Signal *s=&p->s;const Signal *r=&src->s;
         s->started=r->started;s->last_trade=r->last_trade;s->current=r->current;
         s->current.model_id=0;s->current.prediction=s->current.threshold=0;
+        s->current.usable=s->current.above_cost=false;
         s->range=r->range;s->flow=r->flow;s->depth=r->depth;
         s->impulse=r->impulse;s->response=r->response;s->hurdle=r->hurdle;
         memcpy(s->slow_range,r->slow_range,sizeof s->slow_range);
@@ -71,7 +72,9 @@ void benchmark_step(Desk *d,const Desk *source,bool enabled){
         Pair *p=&d->pairs[i];
         p->gate=enabled?"Awaiting validated model":"Research disabled";
         p->s.current.gate=p->gate;
-        if(enabled&&using_model(p,d->now)&&ready(d,i)) apply_model(d,i);
+        int blocker=!enabled?OP_DISABLED:!using_model(p,d->now)?OP_NO_MODEL:!ready(d,i)?OP_MARKET:-1;
+        if(blocker<0){apply_model(d,i);blocker=p->s.current.blocker;}
+        observe_opportunity(d,i,blocker,p->s.current.usable,p->s.current.above_cost,p->s.direction!=0);
         // Disable cancels entries; existing positions retain normal risk exits.
         manage_pair(d,i);
     }

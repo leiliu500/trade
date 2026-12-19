@@ -127,12 +127,15 @@ static int decide(const Frame *f,const Model *m,Reading *r){
     double range=model_range(f,m);
     r->prediction=y;
     r->threshold=cost+m->buffer;
-    if(!f->eligible||!f->size) r->gate="Waiting for fresh flow";
-    else if(f->end-f->now<5000) r->gate="Funding rollover";
-    else if(side*f->x[6]>=.8) r->gate="Aggressive flow absorbed";
-    else if(m->hold_s>=300&&range<=0) r->gate="Building horizon history";
-    else if(range<cost||fmin(45,2*stop_for(m,range))<=cost) r->gate="Range below costs";
-    else if(!isfinite(y)||fabs(y)<=r->threshold) r->gate="Model below costs";
+    r->usable=f->eligible&&f->size>0;
+    r->above_cost=r->usable&&isfinite(y)&&fabs(y)>r->threshold;
+    r->blocker=-1;
+    if(!f->eligible||!f->size) {r->gate="Waiting for fresh flow";r->blocker=OP_FLOW;}
+    else if(f->end-f->now<5000) {r->gate="Funding rollover";r->blocker=OP_FUNDING;}
+    else if(side*f->x[6]>=.8) {r->gate="Aggressive flow absorbed";r->blocker=OP_ABSORPTION;}
+    else if(m->hold_s>=300&&range<=0) {r->gate="Building horizon history";r->blocker=OP_HORIZON;}
+    else if(range<cost||fmin(45,2*stop_for(m,range))<=cost) {r->gate="Range below costs";r->blocker=OP_RANGE;}
+    else if(!isfinite(y)||fabs(y)<=r->threshold) {r->gate="Model below costs";r->blocker=OP_PREDICTION;}
     else{
         r->gate=side>0?"Model long":"Model short";
         return side;
@@ -142,7 +145,8 @@ static int decide(const Frame *f,const Model *m,Reading *r){
 void apply_model(Desk *d,int i){
     Pair *p=d->pairs+i;
     Frame f;
-    p->s.direction=0;
+    p->s.direction=0;p->s.current.blocker=OP_HISTORY;
+    p->s.current.usable=p->s.current.above_cost=false;
     if(!capture_frame(d,i,&f)) return;
     Reading *r=&p->s.current;
     r->model_id=p->study.tested;
@@ -212,7 +216,8 @@ static Score simulate(const Frame *v,int n,const Instrument *c,Limits cfg,const 
         adjusted.cost+=extra_cost;
         const Frame *f=&adjusted;
         if(k&&f->now-v[k-1].now>2500){
-            if(p->pos.units){valid=false;break;}
+            if(p->pos.units){valid=false;score.invalid_reason=REPLAY_GAP;break;}
+            if(p->pos.order)report(&d,0,"Cancelled","Replay data gap",0,0,0,0);
             p->pos.order=0;
         }
         d.now=f->now;
@@ -232,21 +237,27 @@ static Score simulate(const Frame *v,int n,const Instrument *c,Limits cfg,const 
         if(m&&f->eligible&&(!strcmp(r->gate,"Range below costs")||!strcmp(r->gate,"Model below costs")))
             score.cost_blocked++;
         p->s.hurdle=m?r->threshold-m->buffer:f->cost+fmax(0,f->baseline*f->rate)*500;
+        bool signal=p->s.direction!=0;
+        int blocker=m?r->blocker:OP_FLOW;
         // Reserve a complete holding interval plus both order delays, even
         // if this particular trade would have hit its target sooner.
         if(!p->pos.units&&v[n-1].now-f->now<(m?m->hold_s:180)*1000+2*cfg.latency_ms+6000)
-            p->s.direction=0;
+            {p->s.direction=0;if(signal)blocker=OP_END_WINDOW;}
+        if(m)observe_opportunity(&d,0,blocker,r->usable,r->above_cost,signal);
         int closed=p->pos.roundtrips;
         manage_pair(&d,0);
         if(p->pos.roundtrips>closed)
             active|=1U<<(4*(f->now-v[0].now)/(v[n-1].now-v[0].now+1));
-        if(d.halted||d.incomplete){valid=false;break;}
+        if(d.halted||d.incomplete){valid=false;score.invalid_reason=d.incomplete?REPLAY_FUNDING:REPLAY_HALT;break;}
     }
     score.trades=p->pos.roundtrips;
     score.wins=p->pos.wins;
     score.net=d.equity-cfg.deposit;
     score.drawdown=d.worst_dd;
     score.valid=valid&&!p->pos.units&&isfinite(d.equity);
+    if(!score.invalid_reason&&p->pos.units)score.invalid_reason=REPLAY_OPEN;
+    if(!isfinite(d.equity))score.invalid_reason=REPLAY_NONFINITE;
+    score.funnel=p->opportunities;score.execution=p->decisions;
     score.queued=(int)p->decisions.queued;
     score.cancelled=(int)p->decisions.cancelled;
     for(int j=0;j<4;j++) score.active_blocks+=(active>>j)&1U;
@@ -263,6 +274,10 @@ void research(const Frame *v,int n,const Instrument *c,Limits cfg,Study *out){
     research_selected(v,n,c,cfg,NULL,out);
 }
 void research_selected(const Frame *v,int n,const Instrument *c,Limits cfg,const bool *selected,Study *out){
+    research_diagnosed(v,n,c,cfg,selected,out,NULL);
+}
+void research_diagnosed(const Frame *v,int n,const Instrument *c,Limits cfg,const bool *selected,Study *out,ResearchAudit *audit){
+    if(audit)memset(audit,0,sizeof *audit);
     *out=(Study){.rows=n,.reason="Collecting history",.contract=*c};
     if(n<=0||n>BATCH_ROWS) return;
     out->through=v[n-1].now;
@@ -286,15 +301,23 @@ void research_selected(const Frame *v,int n,const Instrument *c,Limits cfg,const
         if(!requested) continue;
         Model candidate={.anchor=anchor,.hold_s=horizons[h]};
         int labels=fit(v,train,&candidate);
-        if(labels<60) continue;
         for(int j=0;j<3;j++) for(int z=0;z<2;z++){
             int id=first+j*2+z;
             if(selected&&!selected[id]) continue;
+            CandidateAudit item={.id=id,.labels=labels,.evaluated=labels>=60};
+            if(labels<60){
+                search_observe(&out->search,&item);search_observe(&out->horizon_search[h],&item);
+                if(audit)audit->items[audit->count++]=item;
+                continue;
+            }
             candidate.buffer=buffers[j];
             candidate.stop_scale=z?1:.5;
             out->candidates++;
             out->horizon_candidates[h]++;
             Score score=simulate(v,train,c,cfg,&candidate,0);
+            item.score=score;
+            search_observe(&out->search,&item);search_observe(&out->horizon_search[h],&item);
+            if(audit)audit->items[audit->count++]=item;
             if(!score.valid){out->horizon_invalid[h]++;continue;}
             double objective=score.net-cfg.deposit*score.drawdown/100;
             bool activity=score.trades>=12&&score.active_blocks==4;
@@ -355,11 +378,31 @@ static Json *score_json(Score s){
     puti(o,"active_quarters",s.active_blocks);puti(o,"eligible_frames",s.eligible);
     puti(o,"cost_blocked_frames",s.cost_blocked);puti(o,"entries_queued",s.queued);
     puti(o,"entries_cancelled",s.cancelled);
+    static const char *const invalid[]={"none","gap_while_exposed","risk_halt","incomplete_funding","open_position_at_end","nonfinite_equity"};
+    putsj(o,"invalid_reason",invalid[s.invalid_reason>=0&&s.invalid_reason<=REPLAY_NONFINITE?s.invalid_reason:0]);
+    json_object_object_add(o,"funnel",funnel_json(&s.funnel,&s.execution,s.trades));
     return o;
+}
+Json *research_audit_json(const ResearchAudit *audit){
+    Json *a=json_object_new_array();
+    for(int k=0;k<audit->count;k++){
+        const CandidateAudit *c=&audit->items[k];
+        Json *o=json_object_new_object();int family=(c->id%84)/6;
+        puti(o,"candidate_id",c->id);puti(o,"hold_s",horizons[c->id/84]);
+        putsj(o,"interaction",family?names[family-1]:"linear");
+        static const int buffers[]={0,2,5};
+        puti(o,"buffer_bp",buffers[(c->id%6)/2]);putn(o,"stop_scale",c->id%2?1:.5);
+        puti(o,"labels",c->labels);putb(o,"evaluated",c->evaluated);
+        putsj(o,"status",!c->evaluated?"insufficient_labels":c->score.valid?"evaluated":"invalid_replay");
+        if(c->evaluated)json_object_object_add(o,"training",score_json(c->score));
+        json_object_array_add(a,o);
+    }
+    return a;
 }
 Json *study_json(const Study *s){
     Json *o=json_object_new_object();
-    puti(o,"version",4);
+    puti(o,"version",4);puti(o,"diagnostics_version",1);
+    json_object_object_add(o,"search",search_diagnostics_json(&s->search));
     puti(o,"updated",s->updated);puti(o,"through",s->through);
     puti(o,"split",s->split); puti(o,"tested",s->tested);
     puti(o,"rows",s->rows); puti(o,"required",BATCH_ROWS); puti(o,"training_rows",TRAIN_ROWS);
@@ -378,6 +421,7 @@ Json *study_json(const Study *s){
         puti(row,"hold_s",horizons[h]);puti(row,"candidates",s->horizon_candidates[h]);
         puti(row,"invalid_replays",s->horizon_invalid[h]);
         json_object_object_add(row,"training",score_json(s->horizon[h]));
+        json_object_object_add(row,"search",search_diagnostics_json(&s->horizon_search[h]));
         json_object_array_add(search,row);
     }
     json_object_object_add(o,"horizons",search);

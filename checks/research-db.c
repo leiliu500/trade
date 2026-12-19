@@ -35,6 +35,11 @@ static void restart(Batch *b){
 }
 int main(void){
     Desk d=fresh();
+    // No fitting labels means study_json omits training. Feedback and memory
+    // compaction must still be safe and preserve the aggregate diagnostics.
+    Json *empty_feedback=agent_feedback(&(Study){.reason="Collecting history"});
+    assert(!field(empty_feedback,"training")&&field(empty_feedback,"search"));
+    compact_training(empty_feedback);json_object_put(empty_feedback);
     hub.db=PQconnectdb("connect_timeout=5 options='-c statement_timeout=10000'");
     assert(PQstatus(hub.db)==CONNECTION_OK);
     char *schema=read_file("ledger.sql");assert(schema);
@@ -111,6 +116,17 @@ int main(void){
     PGresult *r=PQexec(hub.db,"SELECT count(*) FROM coordinator_trials WHERE run=102");
     assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"20"));
     PQclear(r);
+    r=PQexec(hub.db,"SELECT count(*) FROM coordinator_trials WHERE run=102 AND "
+        "jsonb_array_length(result->'candidate_audit')=(result->'search'->>'requested')::int "
+        "AND (result->'search'->>'evaluated')::int+(result->'search'->>'insufficient_labels')::int="
+        "(result->'search'->>'requested')::int");
+    assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"20"));PQclear(r);
+    for(int e=0;e<ENGINES;e++)for(int i=0;i<NPAIR;i++){
+        Json *detail=json_tokener_parse(hub.candidates[e][i]);
+        assert(!strcmp(word(detail,"engine"),engines[e])&&!strcmp(word(detail,"symbol"),symbols[i]));
+        assert(json_object_array_length(field(detail,"candidate_audit"))==SEARCH_BUDGET);
+        json_object_put(detail);free(hub.candidates[e][i]);hub.candidates[e][i]=NULL;
+    }
     r=PQexec(hub.db,"SELECT count(*) FROM agent_calls");
     assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"0"));PQclear(r);
     // An exhausted budget must fail before any network call, even with a key.

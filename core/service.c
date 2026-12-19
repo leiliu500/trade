@@ -39,6 +39,7 @@ static struct {
     Instrument specs[NPAIR];
     Time sampled;
     char *view;
+    char *candidates[ENGINES][NPAIR];
     char *assets[3];
     PGconn *db;
     struct MHD_Daemon *http;
@@ -362,6 +363,16 @@ static enum MHD_Result http(void *context,struct MHD_Connection *c,const char *p
     else if(!strcmp(path,"/screen.css")){mime="text/css";data=hub.assets[1];}
     else if(!strcmp(path,"/terminal.js")){mime="text/javascript";data=hub.assets[2];}
     else if(!strcmp(path,"/api/state")) data=hub.view;
+    else if(!strcmp(path,"/api/research/candidates")){
+        const char *engine=MHD_lookup_connection_value(c,MHD_GET_ARGUMENT_KIND,"engine");
+        const char *symbol=MHD_lookup_connection_value(c,MHD_GET_ARGUMENT_KIND,"symbol");
+        int e=-1,i=-1;
+        for(int k=0;engine&&k<ENGINES;k++)if(!strcmp(engine,engines[k]))e=k;
+        for(int k=0;symbol&&k<NPAIR;k++)if(!strcmp(symbol,symbols[k]))i=k;
+        if(e<0||i<0){status=400;data="{\"error\":\"Valid engine and symbol required\"}";}
+        else if(hub.candidates[e][i])data=hub.candidates[e][i];
+        else{status=202;data="{\"state\":\"waiting_for_training_checkpoint\",\"candidate_audit\":[]}";}
+    }
     else if(!strcmp(path,"/healthz")){
         if(!data_failed()&&hub.view) data="{\"storage\":\"ok\"}";
     }else {status=404;data="{}";}
@@ -413,4 +424,5 @@ void data_stop(Desk *d){
     curl_global_cleanup();
     for(int i=0;i<3;i++) free(hub.assets[i]);
     free(hub.view);
+    for(int e=0;e<ENGINES;e++)for(int i=0;i<NPAIR;i++)free(hub.candidates[e][i]);
 }

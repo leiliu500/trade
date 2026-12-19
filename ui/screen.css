@@ -128,3 +128,15 @@ footer{margin:32px 0 48px;text-align:center}
 .benchmark p{margin:12px 0 0;font-size:12px}
 .benchmark>div>b{overflow-wrap:anywhere}
 @media(max-width:650px){.settings-grid{grid-template-columns:1fr}.controls{flex-wrap:wrap}}
+.opportunity{padding:20px;min-width:0;font-size:12px}
+.opportunity h4{font-size:13px;margin:20px 0 8px}
+.opportunity p{color:var(--sub)}
+.funnel-stages{list-style:none;padding:0;margin:0;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+.funnel-stages li{display:flex;justify-content:space-between;padding:7px 10px;gap:10px}
+.funnel-stages li:nth-child(odd){background:#192333}
+.funnel-stages b,.funnel-blocks b{font-family:var(--mono)}
+.funnel-blocks>div{display:flex;justify-content:space-between;gap:10px;margin:8px 0;color:var(--sub)}
+.candidate-controls{margin:18px 0;flex-wrap:wrap}
+.opportunity .horizon-funnel th,.opportunity .horizon-funnel td{padding:7px 6px;font-size:11px}
+#candidate-details{min-width:0}
+@media(max-width:650px){.opportunity{padding:14px}}

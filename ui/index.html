@@ -68,6 +68,22 @@
       <p>Each test block requires four completed trades, activity in all four quarters, enough profit to beat both zero and the baseline after a further 2 bp allowance per trade, and drawdown below half the account limit. The candidate must also pass with an extra 1 bp slippage per side and a delay of at least 250 ms. A model can start only while flat with no pending order. A failed trial or three-hour expiry stops new benchmark entries until another model qualifies. Passing these experiments does not guarantee profitability.</p>
     </details>
   </section>
+  <section id="opportunities">
+    <div class="line section"><h2>Why trades are blocked</h2><span>Live execution and training diagnostics</span></div>
+    <div id="funnels" class="cards"></div>
+    <p class="note">Live counts are repeated event-time evaluations since this paper run started. Training counts sum evaluations across all tested candidates, including invalid replays; the same market frame can appear many times. Signals are checks, queued entries are orders, and completed trades are round trips. These are different units. Training fills and profits are hypothetical and are never added to live account P&amp;L.</p>
+    <details class="box" id="candidate-details">
+      <summary>Inspect every candidate in the latest training checkpoint</summary>
+      <div class="controls candidate-controls">
+        <select id="candidate-engine" aria-label="Candidate engine"><option value="deterministic">Deterministic</option><option value="llm">LLM agent</option></select>
+        <select id="candidate-symbol" aria-label="Candidate asset"><option value="PF_XBTUSD">BTC</option><option value="PF_ETHUSD">ETH</option></select>
+        <button id="candidate-refresh">Refresh results</button><button id="candidate-export" disabled>Candidate CSV ↓</button>
+      </div>
+      <p id="candidate-status" role="status">Open to load the latest persisted checkpoint.</p>
+      <div class="scroll"><table><thead><tr><th>ID</th><th>Formula</th><th>Hold</th><th>Labels</th><th>Status</th><th>Usable</th><th>Above costs</th><th>Signals</th><th>Queued</th><th>Fills</th><th>Closed</th><th>Cancelled / rejected</th><th>Training net</th><th>Primary blocker / invalid replay</th></tr></thead><tbody id="candidate-rows"></tbody></table></div>
+      <p>Fewer than 60 fitting labels means a candidate was not evaluated. A profitable training replay is not a promotion. Only the frozen winner can enter unseen-data validation.</p>
+    </details>
+  </section>
   <section class="box" id="signals">
     <div class="line title"><h2>Order flow signals</h2><span id="signals-time"></span></div>
     <div id="matrix"></div>

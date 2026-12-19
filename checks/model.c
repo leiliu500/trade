@@ -2,6 +2,7 @@
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #define T (490000*HOUR)
 static void eq(double a,double b){
@@ -486,6 +487,9 @@ static void coordinators(void){
     uint64_t cancelled=first.pairs[0].decisions.cancelled;
     benchmark_step(&first,&source,false);
     assert(!first.pairs[0].pos.order&&first.pairs[0].decisions.cancelled==cancelled+1);
+    assert(first.pairs[0].decisions.cancel_causes[OC_DISABLED]==1);
+    assert(first.pairs[0].opportunities.blocked[OP_DISABLED]>0);
+    assert(second.pairs[0].opportunities.blocked[OP_NO_MODEL]>0);
     for(int k=1;k<=6;k++){
         update(&source,source.now+1000,100+warm*.01+k*.01,1);
         benchmark_step(&first,&source,false);
@@ -504,7 +508,57 @@ static void coordinators(void){
     eq(second.wallet,second.cfg.deposit);assert(!second.fills);
 }
 
+static void reconcile_funnel(const Funnel *f){
+    uint64_t total=f->entry_ready;
+    for(int k=0;k<OP_COUNT;k++)total+=f->blocked[k];
+    assert(total==f->evaluated);
+    assert(f->evaluated>=f->usable&&f->usable>=f->above_cost&&f->above_cost>=f->signals);
+    assert(f->signals>=f->entry_ready);
+}
+static void opportunity_diagnostics(void){
+    Desk d=fresh();Study a,b;
+    ResearchAudit *audit=calloc(1,sizeof *audit);assert(audit);
+    bool selected[CANDIDATES]={0};selected[0]=selected[336]=true;
+    sample_history(0,1);
+    research_selected(history,900,&d.pairs[0].contract,d.cfg,selected,&a);
+    research_diagnosed(history,900,&d.pairs[0].contract,d.cfg,selected,&b,audit);
+    assert(!memcmp(&a.model,&b.model,sizeof a.model)&&a.candidate_id==b.candidate_id);
+    eq(a.train.net,b.train.net);assert(a.train.trades==b.train.trades);
+    assert(audit->count==2&&audit->items[0].evaluated&&!audit->items[1].evaluated);
+    assert(b.search.requested==2&&b.search.evaluated==1&&b.search.insufficient_labels==1);
+    assert(b.search.funnel.signals>0&&b.search.execution.entry_fills>0&&b.search.completed>0);
+    reconcile_funnel(&b.search.funnel);
+    assert(b.search.execution.entry_fills==audit->items[0].score.execution.entry_fills);
+    Json *rows=research_audit_json(audit);
+    assert(!strcmp(word(json_object_array_get_idx(rows,1),"status"),"insufficient_labels"));
+    json_object_put(rows);
+    selected[336]=false;
+    for(int k=0;k<900;k++)history[k].range=1;
+    research_diagnosed(history,900,&d.pairs[0].contract,d.cfg,selected,&b,audit);
+    assert(b.search.funnel.blocked[OP_RANGE]==900&&!b.search.execution.queued);
+    reconcile_funnel(&b.search.funnel);
+    sample_history(0,1);
+    for(int k=0;k<900;k++)memset(history[k].x,0,sizeof history[k].x);
+    research_diagnosed(history,900,&d.pairs[0].contract,d.cfg,selected,&b,audit);
+    assert(b.search.funnel.blocked[OP_PREDICTION]==900&&!b.search.funnel.above_cost);
+    sample_history(0,1);
+    for(int k=0;k<900;k++)history[k].size=0;
+    research_diagnosed(history,900,&d.pairs[0].contract,d.cfg,selected,&b,audit);
+    assert(b.search.funnel.blocked[OP_FLOW]==900&&!b.search.funnel.usable);
+    sample_history(0,1);
+    for(int k=5;k<900;k++){history[k].now+=3000;history[k].book.stamp+=3000;}
+    research_diagnosed(history,900,&d.pairs[0].contract,d.cfg,selected,&b,audit);
+    assert(b.search.invalid==1&&audit->items[0].score.invalid_reason==REPLAY_GAP);
+    assert(b.search.funnel.evaluated==5);reconcile_funnel(&b.search.funnel);
+    // Missing labels are not zero-return simulations and never count as valid.
+    for(int k=0;k<900;k++)history[k].eligible=false;
+    research_diagnosed(history,900,&d.pairs[0].contract,d.cfg,selected,&b,audit);
+    assert(b.search.insufficient_labels==1&&!b.search.evaluated&&!b.search.funnel.evaluated);
+    free(audit);
+}
+
 int main(void) {
+    opportunity_diagnostics();
     coordinators();
     trailing_features();horizon_decisions(300,1);horizon_decisions(900,-1);
     learning();

@@ -67,6 +67,7 @@ function render(s){
   $('limits').textContent='Taker fee '+s.fee_bp+' bp per side, '+s.slip_bp+' bp slippage plus adverse tick rounding and depth impact. Orders wait at least '+s.delay_ms+' ms. Each position is capped at '+usd(s.max_trade,0)+' with a '+pct(s.risk_pct)+' risk budget. Baseline stops at 24 bp, target at 45 bp, maximum hold 180 seconds. See Strategy research for active limits. Gaps can increase losses.';
   benchmarks(s);
   research(s);
+  opportunities(s);
   signals(s);
   ledger();
 }
@@ -150,7 +151,7 @@ function research(s){
     const horizons=(r.horizons||[]).map(v=>pair((v.hold_s<60?v.hold_s+'s':fmt(v.hold_s/60,1)+'m')+' training leader',
       v.candidates?result(v.training)+(v.invalid_replays?' · '+v.invalid_replays+' invalid':''):'Collecting labels')).join('');
     const formula=r.interaction==='linear'?'Linear':r.interaction?'Interaction with '+esc(r.interaction.replace('_',' ')):'—';
-    const limits=bp(m.stop_bp)+' / '+bp(m.target_bp)+' / '+m.hold_s+'s';
+    const limits=active||m.units?bp(m.stop_bp)+' / '+bp(m.target_bp)+' / '+m.hold_s+'s':'Awaiting qualification';
     const current=active&&m.signal?.model_id?pair('Model move / threshold',bp(m.signal.model_move_bp)+' / '+bp(m.signal.model_threshold_bp)):'';
     return '<article class="box study"><div class="line"><h3>'+esc(m.asset)+' · '+(m.engine==='llm'?'LLM agent':'Deterministic')+'</h3><span class="tag '+(active?'profit':'')+'">'+label+'</span></div>'+
       '<div class="line"><span class="'+(stale?'loss':'')+'">'+(stale?'Research delayed':esc(m.coordinator_status||r.reason))+'</span><b>'+fmt(r.rows,0)+' / '+fmt(r.required,0)+'</b></div>'+
@@ -167,6 +168,74 @@ function research(s){
       (active?pair('Model expires',utc(t.expires)+' UTC'):'')+'</article>';
   }).join('');
 }
+const blockerList=f=>(f?.blockers||[]).filter(v=>v.count>0).sort((a,b)=>b.count-a.count);
+function funnelRows(f){
+  if(!f)return '<p>Diagnostics unavailable for this checkpoint.</p>';
+  const rows=[['Evaluations',f.evaluations],['Usable model inputs',f.usable_inputs],['Predictions above costs',f.predictions_above_costs],
+    ['Entry signal checks',f.entry_signals],['Flat / eligible entry checks',f.entry_ready_checks],['Queued orders',f.entries_queued],
+    ['Entry fills',f.entry_fills],['Completed trades',f.completed_trades]];
+  return '<ol class="funnel-stages">'+rows.map(([label,n])=>'<li><span>'+label+'</span><b>'+fmt(n,0)+'</b></li>').join('')+'</ol>'+
+    '<div class="funnel-blocks">'+blockerList(f).map(v=>pair(esc(v.label),fmt(v.count,0))).join('')+'</div>'+
+    '<p class="muted">Cancelled '+fmt(f.entries_cancelled,0)+' · Rejected '+fmt(f.entries_rejected,0)+'</p>'+
+    '<div class="funnel-blocks">'+['cancellation_reasons','rejection_reasons'].flatMap(kind=>Object.entries(f[kind]||{}).filter(([,n])=>n>0).map(([key,n])=>pair((kind==='cancellation_reasons'?'Cancelled: ':'Rejected: ')+esc(key.replaceAll('_',' ')),fmt(n,0)))).join('')+'</div>';
+}
+function opportunities(s){
+  $('funnels').innerHTML=(s.benchmarks||[]).flatMap(b=>b.account.markets.map(m=>{
+    const r=m.research,q=r.search,live=m.opportunity_funnel;
+    const horizon=(r.horizons||[]).map(h=>{
+      const d=h.search||{};
+      return '<tr><td>'+h.hold_s+'s</td><td>'+fmt(d.requested,0)+'</td><td>'+fmt(d.insufficient_labels,0)+'</td><td>'+fmt(d.invalid_replays,0)+'</td><td>'+fmt(d.with_signals,0)+'</td><td>'+fmt(d.with_fills,0)+'</td><td>'+fmt(d.with_completed_trades,0)+'</td></tr>';
+    }).join('');
+    return '<article class="box opportunity"><div class="line"><h3>'+esc(m.asset)+' · '+(b.engine==='llm'?'LLM agent':'Deterministic')+'</h3><span class="tag">'+esc(live?.top_blocker_label||'Collecting')+'</span></div>'+
+      '<h4>Live paper execution</h4>'+funnelRows(live)+
+      '<h4>Latest training search · '+fmt(r.fitted,0)+' frames</h4>'+
+      '<p>Requested '+fmt(q?.requested,0)+' · Evaluated '+fmt(q?.evaluated,0)+' · Insufficient labels '+fmt(q?.insufficient_labels,0)+' · Invalid replays '+fmt(q?.invalid_replays,0)+'</p>'+
+      '<p>Candidates with fills '+fmt(q?.with_fills,0)+' · With completed trades '+fmt(q?.with_completed_trades,0)+' · Valid, positive net '+fmt(q?.profitable_replays,0)+'</p>'+
+      funnelRows(q?.funnel)+'<div class="scroll"><table class="horizon-funnel"><thead><tr><th>Hold</th><th>Asked</th><th>No labels</th><th>Invalid</th><th>Signal</th><th>Fill</th><th>Closed</th></tr></thead><tbody>'+horizon+'</tbody></table></div>'+
+      '<p class="muted">Horizon columns count candidates. Signal, fill and closed counts include invalid replays; profitability counts require a valid replay.</p></article>';
+  })).join('');
+  if($('candidate-details').open&&Date.now()-candidateFetched>15000)loadCandidates();
+}
+let candidateData=null,candidateFetched=0,candidatePending=false,candidateRequest=0;
+async function loadCandidates(){
+  if(candidatePending)return;
+  candidatePending=true;candidateFetched=Date.now();
+  const serial=++candidateRequest,engine=$('candidate-engine').value,symbol=$('candidate-symbol').value;
+  $('candidate-status').textContent='Loading candidate results…';
+  try{
+    const d=await get('/api/research/candidates?engine='+encodeURIComponent(engine)+'&symbol='+encodeURIComponent(symbol));
+    if(serial!==candidateRequest)return;
+    candidateData=d;$('candidate-export').disabled=!d.candidate_audit?.length;
+    $('candidate-status').textContent=d.state?'Waiting for a persisted training checkpoint.':
+      'Run '+d.run+' · '+d.engine+' · '+d.symbol+' · '+fmt(d.fitted,0)+' training frames · through '+utc(d.split||d.through)+' UTC'+
+      (d.evaluated?'': ' · Research incomplete; these results cannot supply a model');
+    $('candidate-rows').innerHTML=(d.candidate_audit||[]).map(c=>{
+      const t=c.training,f=t?.funnel;
+      const cell=v=>'<td>'+v+'</td>';
+      return '<tr>'+[c.candidate_id,esc(c.interaction)+' / '+c.buffer_bp+' bp / '+c.stop_scale+' stop',c.hold_s+'s',c.labels,
+        esc(c.status),fmt(f?.usable_inputs,0),fmt(f?.predictions_above_costs,0),fmt(f?.entry_signals,0),fmt(f?.entries_queued,0),
+        fmt(f?.entry_fills,0),fmt(f?.completed_trades,0),fmt(f?.entries_cancelled,0)+' / '+fmt(f?.entries_rejected,0),
+        usd(t?.net_usd,4),!c.evaluated?'Insufficient fitting labels':'<details class="candidate-blocks"><summary>'+esc(f?.top_blocker_label)+(t?.valid?'':' / '+esc(t?.invalid_reason))+'</summary>'+blockerList(f).map(v=>'<p>'+esc(v.label)+': '+fmt(v.count,0)+'</p>').join('')+'</details>'].map(cell).join('')+'</tr>';
+    }).join('')||'<tr><td colspan="14">No candidate results yet.</td></tr>';
+  }catch{
+    if(serial===candidateRequest){candidateData=null;$('candidate-export').disabled=true;$('candidate-rows').innerHTML='';$('candidate-status').textContent='Candidate results unavailable. Retry to load current results.';}
+  }finally{candidatePending=false;}
+}
+function changeCandidate(){
+  candidateRequest++;candidateData=null;candidateFetched=0;$('candidate-export').disabled=true;$('candidate-rows').innerHTML='';
+  if(!candidatePending)loadCandidates();
+}
+$('candidate-engine').onchange=changeCandidate;$('candidate-symbol').onchange=changeCandidate;
+$('candidate-refresh').onclick=()=>loadCandidates();
+$('candidate-details').ontoggle=()=>{if($('candidate-details').open)loadCandidates();};
+$('candidate-export').onclick=()=>{
+  if(!candidateData)return;
+  const d=candidateData,keys=['run','engine','symbol','candidate_id','hold_s','interaction','buffer_bp','stop_scale','labels','status','valid','net_usd','invalid_reason','evaluations','usable_inputs','predictions_above_costs','entry_signals','entries_queued','entry_fills','completed_trades','entries_cancelled','entries_rejected','top_blocker'];
+  const records=(d.candidate_audit||[]).map(c=>({...c,...c.training,...c.training?.funnel,run:d.run,engine:d.engine,symbol:d.symbol}));
+  const csv=[keys.join(','),...records.map(row=>keys.map(k=>'"'+String(row[k]??'').replaceAll('"','""')+'"').join(','))].join('\n');
+  const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));
+  link.download='meridian-candidates-'+d.engine+'-'+d.symbol+'-run-'+d.run+'.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),1000);
+};
 function signals(s){
   $('signals-time').textContent='Dashboard · '+utc(s.now)+' UTC';
   $('checks').innerHTML=s.markets.map(m=>[m.above_cost,m.below_cost].map((v,k)=>

@@ -18,8 +18,8 @@ void report(Desk *d,int i,const char *kind,const char *note,double units,double 
     if(i>=0&&i<NPAIR){
         Decisions *v=&d->pairs[i].decisions;
         if(!strcmp(kind,"Long queued")||!strcmp(kind,"Short queued")) v->queued++;
-        else if(!strcmp(kind,"Cancelled")&&!d->pairs[i].pos.reduce) v->cancelled++;
-        else if(!strcmp(kind,"Rejected")) v->rejected++;
+        else if(!strcmp(kind,"Cancelled")&&!d->pairs[i].pos.reduce){v->cancelled++;v->cancel_causes[order_cause(note)]++;}
+        else if(!strcmp(kind,"Rejected")){v->rejected++;v->reject_causes[order_cause(note)]++;}
         else if(!strcmp(kind,"Open long")||!strcmp(kind,"Open short")) v->entry_fills++;
         else if(!strcmp(kind,"Close long")||!strcmp(kind,"Close short")) v->exit_fills++;
     }
@@ -31,7 +31,10 @@ void report(Desk *d,int i,const char *kind,const char *note,double units,double 
 static void block(Desk *d,const char *reason) {
     if(!d->halted) report(d,-1,"Risk halt",reason,0,0,0,0);
     d->halted=true;
-    for(int i=0;i<NPAIR;i++) if(!d->pairs[i].pos.reduce) d->pairs[i].pos.order=0;
+    for(int i=0;i<NPAIR;i++) if(!d->pairs[i].pos.reduce){
+        if(d->pairs[i].pos.order)report(d,i,"Cancelled","Risk halt",0,0,0,0);
+        d->pairs[i].pos.order=0;
+    }
 }
 void disconnect_feed(Desk *d) {
     d->connected=d->online=false;
@@ -184,6 +187,7 @@ static void process(Desk *d,int i) {
             d->now-x->sent>l->latency_ms+1500)){
         const char *why=!ready(d,i)?"Market data unavailable":
             !margins_current(d)?"Collateral check":d->halted?"Risk halt":
+            p->s.current.gate&&!strcmp(p->s.current.gate,"Research disabled")?"Research disabled":
             x->model_id!=p->s.current.model_id?"Active model changed":
             d->now-x->sent>l->latency_ms+1500?"Entry expired":
             p->s.current.gate?p->s.current.gate:"Confirmation lost";

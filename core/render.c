@@ -101,6 +101,7 @@ Json *summary(const Desk *d,int64_t run) {
         puti(decision,"entry_fills",p->decisions.entry_fills);
         puti(decision,"exit_fills",p->decisions.exit_fills);
         json_object_object_add(m,"decision",decision);
+        json_object_object_add(m,"opportunity_funnel",funnel_json(&p->opportunities,&p->decisions,p->pos.roundtrips));
         puti(m,"position_model",x->units?x->model_id:0);
         double stop,target;
         int hold;

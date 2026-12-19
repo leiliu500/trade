@@ -6,6 +6,7 @@ typedef struct {
     Time cursor;
     Instrument contract;
     Study preview[ENGINES];
+    ResearchAudit audit[ENGINES];
     bool selected[ENGINES][CANDIDATES],successful[ENGINES];
     int64_t attempted_revision[ENGINES];
     char *context;
@@ -134,6 +135,20 @@ static Json *research_tools(void){
         "\"strict\":true,\"parameters\":{\"type\":\"object\",\"properties\":{},"
         "\"required\":[],\"additionalProperties\":false}}]");
 }
+static void compact_training(Json *doc){
+    Json *training=field(doc,"training");
+    if(json_object_is_type(training,json_type_object))json_object_object_del(training,"funnel");
+}
+static Json *agent_feedback(const Study *study){
+    Json *score=study_json(study);
+    // Detailed candidate audits stay local, including when no formula can fit.
+    json_object_object_del(score,"horizons");compact_training(score);
+    Json *funnel=field(field(score,"search"),"funnel");
+    if(json_object_is_type(funnel,json_type_object)){
+        json_object_object_del(funnel,"cancellation_reasons");json_object_object_del(funnel,"rejection_reasons");
+    }
+    return score;
+}
 static bool agent_research(PGconn *db,int i,Batch *batch,int n,Json *memory,Study *out){
     char *key=api_key();bool has_key=key&&*key;free(key);
     if(!has_key||atomic_load(&hub.credential_failed)){
@@ -182,11 +197,11 @@ static bool agent_research(PGconn *db,int i,Batch *batch,int n,Json *memory,Stud
         if(!valid){research_status(1,i,"Invalid research tool response");json_object_put(response);break;}
         if(finish){ok=true;json_object_put(response);break;}
         research_status(1,i,"Evaluating LLM experiments");
-        research_selected(batch->frames,n,&batch->contract,hub.limits,selected,out);
+        research_diagnosed(batch->frames,n,&batch->contract,hub.limits,selected,out,&batch->audit[1]);
         if(turn==2||count==SEARCH_BUDGET){ok=true;json_object_put(response);break;}
         snprintf(previous,sizeof previous,"%s",word(response,"id"));
         if(!*previous){research_status(1,i,"Missing API response ID");json_object_put(response);break;}
-        input=json_object_new_array();Json *result=json_object_new_object(),*score=study_json(out);
+        input=json_object_new_array();Json *result=json_object_new_object(),*score=agent_feedback(out);
         puti(score,"unique_candidates_requested",count);puti(score,"remaining_budget",SEARCH_BUDGET-count);
         putsj(result,"type","function_call_output");putsj(result,"call_id",word(call,"call_id"));
         putsj(result,"output",json_object_to_json_string_ext(score,JSON_C_TO_STRING_PLAIN));
@@ -208,6 +223,7 @@ static Json *memory_for(PGconn *db,int e,int i,const Batch *b){
         Json *m=json_object_new_object();const char *keys[]={"candidate_id","training","reason","tested","approved"};
         for(size_t j=0;j<sizeof keys/sizeof *keys;j++)
             if(field(v,keys[j])) json_object_object_add(m,keys[j],json_object_get(field(v,keys[j])));
+        compact_training(m);
         json_object_array_add(a,m);json_object_put(v);
     }
     PQclear(r);return a;
@@ -218,12 +234,20 @@ static bool record_trial(PGconn *db,int e,int i,const Batch *b,Study *s,bool eva
     snprintf(through,sizeof through,"%lld",(long long)s->through);
     snprintf(rev,sizeof rev,"%lld",(long long)b->attempted_revision[e]);
     Json *doc=study_json(s);putb(doc,"evaluated",evaluated);
+    putsj(doc,"engine",engines[e]);putsj(doc,"symbol",symbols[i]);puti(doc,"run",strtoll(hub.run,NULL,10));
+    puti(doc,"first_ms",b->frames[0].now);
+    json_object_object_add(doc,"candidate_audit",research_audit_json(&b->audit[e]));
     json_object_object_add(doc,"selected_ids",plan_json(b->selected[e]));
     const char *args[]={hub.run,engines[e],symbols[i],first,through,rev,b->context,
         json_object_to_json_string_ext(doc,JSON_C_TO_STRING_PLAIN)};
     PGresult *r=PQexecParams(db,"INSERT INTO coordinator_trials(run,engine,symbol,first_ms,through_ms,revision,context,result) "
         "VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb) ON CONFLICT DO NOTHING",8,NULL,args,NULL,NULL,0);
-    bool ok=PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);json_object_put(doc);return ok;
+    bool ok=PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);
+    if(ok){
+        char *detail=encode(doc);
+        pthread_mutex_lock(&hub.screen);free(hub.candidates[e][i]);hub.candidates[e][i]=detail;pthread_mutex_unlock(&hub.screen);
+    }
+    json_object_put(doc);return ok;
 }
 // Rebuild coefficients from a durable plan after a restart without buying the
 // same LLM decision again. No future data enters this replay.
@@ -287,22 +311,23 @@ static bool research_step(PGconn *db,int i,Batch *b){
             (!b->successful[e]&&b->attempted_revision[e]!=revision));
         if(attempt){
             b->attempted_revision[e]=revision;b->checkpoint[e]=checkpoint;b->successful[e]=false;
+            memset(&b->audit[e],0,sizeof b->audit[e]);
             Study s={0};int restored=restore_plan(db,e,i,b,checkpoint);if(restored<0)return false;
             if(restored){
                 research_status(e,i,"Replaying persisted experiment plan");
-                research_selected(b->frames,checkpoint,&b->contract,hub.limits,b->selected[e],&s);
+                research_diagnosed(b->frames,checkpoint,&b->contract,hub.limits,b->selected[e],&s,&b->audit[e]);
                 b->successful[e]=true;
             }else{
                 Json *memory=memory_for(db,e,i,b);if(!memory)return false;
                 if(!e){
                     research_status(e,i,"Evaluating deterministic experiments");
                     deterministic_plan(b->frames[0].now,i,memory,b->selected[e]);
-                    research_selected(b->frames,checkpoint,&b->contract,hub.limits,b->selected[e],&s);
+                    research_diagnosed(b->frames,checkpoint,&b->contract,hub.limits,b->selected[e],&s,&b->audit[e]);
                     b->successful[e]=true;
                 }else b->successful[e]=agent_research(db,i,b,checkpoint,memory,&s);
                 json_object_put(memory);
             }
-            if(!b->successful[e]) s=(Study){.reason="Research unavailable; no candidate frozen"};
+            if(!b->successful[e]){s.approved=false;s.reason="Research unavailable; no candidate frozen";}
             s.rows=checkpoint;s.through=b->frames[checkpoint-1].now;s.updated=utc_ms();
             b->preview[e]=s;
             if(!record_trial(db,e,i,b,&s,b->successful[e])){b->checkpoint[e]=0;return false;}

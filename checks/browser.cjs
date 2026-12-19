@@ -29,6 +29,48 @@ const {chromium}=require('playwright');
     }
     assert.equal((await page.request.post(url+'/api/research/control',{data:{llm_enabled:false}})).status(),401);
     assert.doesNotMatch(await page.innerText('#benchmarks'),/undefined|NaN|Infinity/);
+    assert.equal(await page.locator('#funnels article').count(),4);
+    assert.equal(await page.locator('#funnels .funnel-stages').count(),8);
+    assert.doesNotMatch(await page.innerText('#funnels'),/undefined|NaN|Infinity/);
+    const reconcile=f=>{
+      assert.equal(f.entry_ready_checks+f.blockers.reduce((n,b)=>n+b.count,0),f.evaluations);
+      assert(f.evaluations>=f.usable_inputs&&f.usable_inputs>=f.predictions_above_costs&&f.predictions_above_costs>=f.entry_signals);
+      assert.equal(Object.values(f.cancellation_reasons).reduce((a,b)=>a+b,0),f.entries_cancelled);
+      assert.equal(Object.values(f.rejection_reasons).reduce((a,b)=>a+b,0),f.entries_rejected);
+    };
+    for(const b of state.benchmarks)for(const m of b.account.markets){
+      reconcile(m.opportunity_funnel);
+      assert.equal(m.opportunity_funnel.entry_fills,m.decision.entry_fills);
+      reconcile(m.research.search.funnel);
+    }
+    assert.equal((await page.request.get(url+'/api/research/candidates?engine=invalid&symbol=PF_XBTUSD')).status(),400);
+    assert.equal((await page.request.get(url+'/api/research/candidates')).status(),400);
+    await page.locator('#candidate-details summary').first().click();
+    await page.waitForSelector('#candidate-rows tr');
+    for(const engine of ['deterministic','llm'])for(const symbol of ['PF_XBTUSD','PF_ETHUSD']){
+      const response=await page.request.get(url+'/api/research/candidates?engine='+engine+'&symbol='+symbol);
+      assert.equal(response.status(),200);
+      const detail=await response.json();assert.equal(detail.engine,engine);assert.equal(detail.symbol,symbol);
+      assert.equal(detail.candidate_audit.length,48);assert.equal(detail.search.requested,48);
+      assert.equal(detail.search.evaluated+detail.search.insufficient_labels,48);
+      assert.equal(detail.candidate_audit.filter(c=>c.evaluated).length,detail.search.evaluated);
+      assert.equal(detail.candidate_audit.reduce((n,c)=>n+(c.training?.funnel.entry_fills||0),0),detail.search.funnel.entry_fills);
+      for(const c of detail.candidate_audit){
+        if(c.evaluated)reconcile(c.training.funnel);
+        else assert.equal(c.status,'insufficient_labels');
+      }
+    }
+    await page.selectOption('#candidate-engine','llm');
+    await page.selectOption('#candidate-symbol','PF_ETHUSD');
+    await page.click('#candidate-refresh');
+    await page.waitForFunction(()=>document.getElementById('candidate-status').textContent.includes('llm · PF_ETHUSD'));
+    assert.equal(await page.locator('#candidate-rows>tr').count(),48);
+    assert.doesNotMatch(await page.innerText('#candidate-rows'),/undefined|NaN|Infinity/);
+    const candidateDownload=page.waitForEvent('download');await page.click('#candidate-export');
+    const candidateFile=await candidateDownload;
+    assert.match(candidateFile.suggestedFilename(),/candidates-llm-PF_ETHUSD/);
+    assert.match(await fs.readFile(await candidateFile.path(),'utf8'),/usable_inputs,predictions_above_costs,entry_signals,entries_queued,entry_fills/);
+
 
     assert.equal(await page.locator('#matrix .signal-row').count(),6);
     assert.equal(await page.locator('#matrix .reading').count(),10);
@@ -130,6 +172,6 @@ const {chromium}=require('playwright');
     assert.match(studies[1],/Failed unseen activity, profit or stress/);
     assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
     assert.deepEqual(errors,[]);
-    console.log('Verified dual benchmark dashboard, runtime controls, auth, redaction, ledger, CSV, phone layout and JavaScript');
+    console.log('Verified per-engine/asset funnels, 192 candidate rows, counter reconciliation, candidate CSV, dashboard controls and phone layout');
   }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

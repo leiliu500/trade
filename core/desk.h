@@ -45,12 +45,42 @@ typedef struct {
     int anchor, hold_s;
     double weight[2*FACTORS], buffer, stop_scale;
 } Model;
+enum OpportunityBlock {
+    OP_DISABLED,OP_NO_MODEL,OP_MARKET,OP_HISTORY,OP_FLOW,OP_FUNDING,
+    OP_ABSORPTION,OP_HORIZON,OP_RANGE,OP_PREDICTION,OP_END_WINDOW,
+    OP_POSITION,OP_PENDING,OP_COOLDOWN,OP_RISK,OP_COLLATERAL,OP_COUNT
+};
+enum OrderCause {
+    OC_MARKET,OC_COLLATERAL,OC_RISK,OC_MODEL,OC_EXPIRED,OC_DISABLED,
+    OC_RANGE,OC_PREDICTION,OC_FLOW,OC_ABSORPTION,OC_FUNDING,OC_HORIZON,
+    OC_CONFIRMATION,OC_LOTS,OC_MARGIN,OC_OTHER,OC_COUNT
+};
+typedef struct {
+    uint64_t queued,cancelled,rejected,entry_fills,exit_fills;
+    uint64_t cancel_causes[OC_COUNT],reject_causes[OC_COUNT];
+} Decisions;
+typedef struct {
+    uint64_t evaluated,usable,above_cost,signals,entry_ready,blocked[OP_COUNT];
+    Time first,through;
+} Funnel;
+enum ReplayInvalid { REPLAY_OK,REPLAY_GAP,REPLAY_HALT,REPLAY_FUNDING,REPLAY_OPEN,REPLAY_NONFINITE };
 typedef struct {
     int trades, wins;
     double net, drawdown;
     bool valid;
     int eligible, cost_blocked, queued, cancelled, active_blocks;
+    Funnel funnel;
+    Decisions execution;
+    int invalid_reason;
 } Score;
+typedef struct {
+    int requested,insufficient_labels,evaluated,invalid,with_signals,with_orders,with_fills,with_trades,profitable;
+    int completed;
+    Funnel funnel;
+    Decisions execution;
+} SearchDiagnostics;
+typedef struct {int id,labels;bool evaluated;Score score;} CandidateAudit;
+typedef struct {int count;CandidateAudit items[CANDIDATES];} ResearchAudit;
 typedef struct {
     Time through, split, tested, updated;
     int rows, fitted, candidates, labels;
@@ -62,6 +92,7 @@ typedef struct {
     Score stress[2], stress_baseline[2], horizon[HORIZONS];
     int horizon_candidates[HORIZONS];
     int horizon_invalid[HORIZONS];
+    SearchDiagnostics search,horizon_search[HORIZONS];
     bool approved, validated;
     const char *reason;
 } Study;
@@ -108,6 +139,8 @@ typedef struct {
     Time model_id;
     double prediction, threshold;
     const char *gate;
+    bool usable,above_cost;
+    int blocker;
 } Reading;
 typedef struct {
     Reading pending;
@@ -153,9 +186,6 @@ typedef struct {
     int roundtrips, wins;
 } Position;
 typedef struct {
-    uint64_t queued, cancelled, rejected, entry_fills, exit_fills;
-} Decisions;
-typedef struct {
     Depth book;
     Instrument contract;
     Reference ref;
@@ -163,6 +193,7 @@ typedef struct {
     Signal s;
     Study study, progress;
     Decisions decisions;
+    Funnel opportunities;
     int64_t trade_id;
     uint64_t trade_count;
     const char *gate;
@@ -207,6 +238,13 @@ bool parse_frame(Json *,Frame *);
 void restore_trailing_features(Frame *,int);
 void research(const Frame *,int,const Instrument *,Limits,Study *);
 void research_selected(const Frame *,int,const Instrument *,Limits,const bool *,Study *);
+void research_diagnosed(const Frame *,int,const Instrument *,Limits,const bool *,Study *,ResearchAudit *);
+Json *research_audit_json(const ResearchAudit *);
+Json *search_diagnostics_json(const SearchDiagnostics *);
+Json *funnel_json(const Funnel *,const Decisions *,int);
+void observe_opportunity(Desk *,int,int,bool,bool,bool);
+void search_observe(SearchDiagnostics *,const CandidateAudit *);
+int order_cause(const char *);
 void deterministic_plan(Time,int,Json *,bool *);
 bool extend_plan(Json *,bool *,int *);
 Json *training_brief(const Frame *,int);

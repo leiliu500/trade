@@ -63,6 +63,24 @@ Actual input, cached-input and output token counts are recorded per request. Def
 
 Useful audit tables: `coordinator_trials` (engine/asset experiments and plans), `coordinator_windows` (shared consumed holdouts), `agent_calls` (token and cost records), `research_control` and `research_control_audit`, `benchmark_accounts` and `benchmark_journal`. `/api/state` exposes `benchmarks[]` with account state, per-market coordinator status and API usage. The ledger account selector and CSV export distinguish reference, deterministic and LLM activity.
 
+### Diagnosing zero trades
+
+The dashboard's **Why trades are blocked** section shows a separate live and training funnel for each engine and asset. Stages are usable model inputs, predictions exceeding the full cost threshold, entry signals, flat/eligible entry checks, queued orders, fills and completed round trips. A model that has not passed promotion is explicitly counted as `no_validated_model`. Disabled research, missing market/input/horizon history, unavailable flow/size, funding rollover, absorption, insufficient range, weak prediction, replay exit reserve, existing positions/orders, cooldown, risk halt and collateral checks have separate counters.
+
+Each evaluation records its first blocking gate. Blockers plus entry-ready checks reconcile to total evaluations. These are repeated event-time checks, not independent trade opportunities or elapsed time. Signal checks are recorded before replay exit-reserve and account gates; order/fill counts come from the execution ledger. A queued order may fill on a later evaluation, so the displayed sequence mixes check counts and order counts. Cancellations and size/margin rejections include reason breakdowns. Clearing a pending entry on a replay gap or risk halt is now included in cancellation accounting; entry/exit behavior and selection/promotion requirements are unchanged.
+
+Training diagnostics cover **every requested candidate**, including fewer than 60 fitting labels (not evaluated) and invalid replays (gap while exposed, risk halt, incomplete funding, open position at the end, or nonfinite equity). Aggregate training counters include invalid replays and repeated use of the same frames across different candidates. Their fills and profits are hypothetical, never live account results. A positive training result is counted as profitable only when the replay is valid and has completed trades; it does not imply approval.
+
+`markets[].opportunity_funnel` contains live counters. `markets[].research.search` and `horizons[].search` contain aggregate training diagnostics; each candidate's full score and funnel are persisted in `coordinator_trials.result.candidate_audit`. Zero-count blocker/reason entries are omitted. The read-only endpoint `GET /api/research/candidates?engine=deterministic&symbol=PF_XBTUSD` returns the latest persisted checkpoint for that engine/asset; use `llm` and/or `PF_ETHUSD` for the others. It returns HTTP 202 while waiting for the first checkpoint and 400 for invalid selectors. The expandable dashboard table and CSV show each candidate's status, labels, cost passes, signal checks, orders, fills, completed trades and blocking gate. Detailed candidates are fetched on demand, outside the hot market loop and regular snapshot payload.
+
+Saved experiment plans are replayed to reconstruct diagnostics after deployment, without an additional LLM request for those decisions. Historical runs recorded before these counters existed have no reconstructed live funnel. Applying this code requires one application restart; retained research frames/plans survive, while the existing fresh-paper-account restart policy still applies.
+
+```sh
+docker-compose exec -T ledger psql -U meridian -d meridian -P pager=off < checks/opportunity-audit.sql
+```
+
+The report includes all requested candidates and reconciliation checks. Supply `-v audit_run=8` to inspect a particular run. Full validation history remains untouched: these diagnostics do not lower costs, weaken profitability gates, or force trades.
+
 ### What the worker learns
 
 A C thread with a separate PostgreSQL connection reads committed snapshots every 15 seconds. Starting after the 60-second warmup, a ready market contributes about one frame per second, even during periods with no trade. Each frame contains both ten-level books, timestamps, mark, funding, estimated cost, test size, baseline direction, eligibility, trailing price ranges and thirteen normalized inputs. Training and database operations stay outside the execution loop.
