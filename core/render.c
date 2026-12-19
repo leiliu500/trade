@@ -27,7 +27,7 @@ static Json *reading(const Reading *r){
 Json *summary(const Desk *d,int64_t run) {
     Json *j=json_object_new_object(),*instruments=json_object_new_array(),*events=json_object_new_array();
     putsj(j,"mode",run?"paper":"replay"); putsj(j,"product","linear_perpetual");
-    putsj(j,"strategy","adaptive-perpetuals-3");
+    putsj(j,"strategy","adaptive-perpetuals-4");
     puti(j,"run",run); puti(j,"now",d->now); puti(j,"start",d->start);
     putb(j,"online",d->online&&d->connected); putb(j,"halted",d->halted);
     putb(j,"liquidating",d->liquidating); putb(j,"incomplete",d->incomplete);
@@ -81,6 +81,7 @@ Json *summary(const Desk *d,int64_t run) {
         puti(m,"closed",x->roundtrips); puti(m,"wins",x->wins);
         putn(m,"flow",s->flow); putn(m,"depth",s->depth); putn(m,"range_bp",s->range);
         putn(m,"response",s->response); putn(m,"impulse_bp",s->impulse); putn(m,"cost_bp",s->hurdle);
+        putn(m,"range_5m_bp",s->slow_range[0]);putn(m,"range_15m_bp",s->slow_range[1]);
         puti(m,"observed",s->observed); puti(m,"positive",s->positive); puti(m,"probes",s->setups);
         putn(m,"recent_net_bp",s->observed?s->mean_net:NAN);
         json_object_object_add(m,"signal",reading(&s->current));

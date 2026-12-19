@@ -29,6 +29,7 @@ CREATE TABLE IF NOT EXISTS research_frames (
     PRIMARY KEY (run,symbol,ms)
 );
 CREATE INDEX IF NOT EXISTS frame_age ON research_frames(ms);
+CREATE INDEX IF NOT EXISTS frame_symbol_time ON research_frames(symbol,ms,run);
 CREATE TABLE IF NOT EXISTS research_trials (
     run bigint NOT NULL REFERENCES runs,
     symbol text NOT NULL,

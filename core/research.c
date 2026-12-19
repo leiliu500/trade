@@ -5,13 +5,35 @@
 #define TERMS (2*FACTORS)
 #define MODEL_TTL (3*HOUR)
 static const char *const names[FACTORS]={"flow","depth","impulse","efficiency","depletion",
-    "impact","absorption","peer_gap","recovery"};
+    "impact","absorption","peer_gap","recovery","momentum_5m","efficiency_5m",
+    "momentum_15m","efficiency_15m"};
+static const int horizons[HORIZONS]={30,90,180,300,900};
 static double bounded(double x){return isfinite(x)?fmin(1,fmax(-1,x)):0;}
 static bool beats(Score,Score,const Limits *);
+static bool trained(const Study *s,const Limits *cfg){
+    return s->model.hold_s&&s->labels>=300&&s->train.valid&&s->train.trades>=12&&
+        s->train.active_blocks==4&&s->train.net>cfg->deposit*s->train.drawdown/100;
+}
+static bool valid_horizon(int seconds){
+    for(int h=0;h<HORIZONS;h++) if(seconds==horizons[h]) return true;
+    return false;
+}
+static double model_range(const Frame *f,const Model *m){
+    return m->hold_s>=900?f->slow_range[1]:m->hold_s>=300?f->slow_range[0]:f->range;
+}
+static bool same_contract(const Instrument *a,const Instrument *b){
+    if(a->tick!=b->tick||a->lot!=b->lot||a->max_units!=b->max_units||
+       a->multiplier!=b->multiplier||a->count!=b->count) return false;
+    for(int k=0;k<a->count;k++) if(a->bands[k].usd!=b->bands[k].usd||
+        a->bands[k].initial!=b->bands[k].initial||
+        a->bands[k].maintenance!=b->bands[k].maintenance) return false;
+    return true;
+}
 
 bool using_model(const Pair *p,Time now){
     const Study *s=&p->study;
-    return s->approved&&s->tested>0&&now>s->tested&&now-s->tested<MODEL_TTL;
+    return s->approved&&s->tested>0&&now>s->tested&&now-s->tested<MODEL_TTL&&
+        same_contract(&s->contract,&p->contract);
 }
 // Apply a new version only between positions. The research worker never
 // writes into the live account, and can only supply bounded coefficients.
@@ -22,12 +44,14 @@ bool publish_study(Desk *d,int i,const Study *s){
     if(change&&(p->pos.units||p->pos.order)) return false;
     if(s->approved){
         const Model *m=&s->model;
-        if(!s->validated||!s->tested||s->tested!=s->through||s->split>=s->tested||
-           !s->train.valid||s->train.trades<12||s->labels<300||
+        if(!same_contract(&s->contract,&p->contract)||!s->validated||!s->tested||s->tested!=s->through||s->split>=s->tested||
+           !trained(s,&d->cfg)||
            !beats(s->test[0],s->baseline[0],&d->cfg)||!beats(s->test[1],s->baseline[1],&d->cfg)||
+           !beats(s->stress[0],s->stress_baseline[0],&d->cfg)||
+           !beats(s->stress[1],s->stress_baseline[1],&d->cfg)||
            d->now-s->tested>=MODEL_TTL||
            s->rows!=BATCH_ROWS||m->anchor< -1||m->anchor>=FACTORS||
-           (m->hold_s!=30&&m->hold_s!=90&&m->hold_s!=180)||
+           !valid_horizon(m->hold_s)||
            !(m->buffer>=0&&m->buffer<=5&&m->stop_scale>=.5&&m->stop_scale<=1)) return false;
         for(int j=0;j<TERMS;j++) if(!isfinite(m->weight[j])) return false;
     }
@@ -42,7 +66,8 @@ void exit_limits(const Pair *p,Time now,double *stop,double *target,int *hold){
     *stop=24; *target=45; *hold=180;
     if(!using_model(p,now)) return;
     const Model *m=&p->study.model;
-    *stop=stop_for(m,p->s.range);
+    double range=m->hold_s>=900?p->s.slow_range[1]:m->hold_s>=300?p->s.slow_range[0]:p->s.range;
+    *stop=stop_for(m,range);
     *target=fmin(45,2*(*stop));
     *hold=m->hold_s;
 }
@@ -57,11 +82,14 @@ bool capture_frame(const Desk *d,int i,Frame *f){
     *f=(Frame){.now=d->now,.end=p->ref.end,.book=p->book,.mark=p->ref.mark,
         .funding=p->ref.hourly_usd,.rate=p->ref.hourly_rate,.size=r->size,
         .cost=r->cost-fmax(0,r->side*p->ref.hourly_rate)*500,.range=s->range,
+        .slow_range={s->slow_range[0],s->slow_range[1]},
         .baseline=s->baseline,.eligible=isfinite(r->net)&&spread<=3&&
             s->last_trade&&d->now-s->last_trade<=1800&&d->now-p->book.stamp<=500,
         .x={bounded(s->flow),bounded(s->depth),bounded(s->impulse/fmax(1,s->range)),
             bounded(s->response),bounded(r->depletion),bounded(r->impact*mid/(10000*p->contract.tick)),
-            bounded(r->absorption),bounded(r->lag/3),bounded(r->recovery)}};
+            bounded(r->absorption),bounded(r->lag/3),bounded(r->recovery),
+            bounded(s->slow_impulse[0]/fmax(1,s->slow_range[0])),bounded(s->slow_response[0]),
+            bounded(s->slow_impulse[1]/fmax(1,s->slow_range[1])),bounded(s->slow_response[1])}};
     return true;
 }
 static double forecast(const Model *m,const double *x){
@@ -69,16 +97,41 @@ static double forecast(const Model *m,const double *x){
     for(int j=0;j<FACTORS;j++) y+=x[j]*(m->weight[j]+scale*m->weight[j+FACTORS]);
     return y;
 }
+// Offline compatibility for old nine-input frames. Only preceding sampled
+// books are used; this is a sampled approximation of the live trailing window.
+void restore_trailing_features(Frame *v,int k){
+    Frame *f=&v[k];
+    double mid=(f->book.bid[0].px+f->book.ask[0].px)*.5;
+    for(int h=0;h<2;h++){
+        Time target=f->now-(h?900000:300000);
+        double high=mid,low=mid,last=mid,path=0;
+        int first=k;
+        bool continuous=true;
+        while(first>0&&v[first].now>target){
+            if(v[first].now-v[first-1].now>2500) continuous=false;
+            first--;
+            double px=(v[first].book.bid[0].px+v[first].book.ask[0].px)*.5;
+            high=fmax(high,px);low=fmin(low,px);path+=fabs(last-px);last=px;
+        }
+        f->slow_range[h]=f->x[9+2*h]=f->x[10+2*h]=0;
+        if(!continuous||v[first].now>target||target-v[first].now>1500) continue;
+        f->slow_range[h]=10000*(high-low)/mid;
+        f->x[9+2*h]=bounded(10000*(mid-last)/mid/fmax(1,f->slow_range[h]));
+        f->x[10+2*h]=path>0?bounded((mid-last)/path):0;
+    }
+}
 static int decide(const Frame *f,const Model *m,Reading *r){
     double y=forecast(m,f->x);
     int side=y>0?1:-1;
     double cost=f->cost+fmax(0,side*f->rate)*10000*m->hold_s/3600;
+    double range=model_range(f,m);
     r->prediction=y;
     r->threshold=cost+m->buffer;
     if(!f->eligible||!f->size) r->gate="Waiting for fresh flow";
     else if(f->end-f->now<5000) r->gate="Funding rollover";
     else if(side*f->x[6]>=.8) r->gate="Aggressive flow absorbed";
-    else if(f->range<cost||fmin(45,2*stop_for(m,f->range))<=cost) r->gate="Range below costs";
+    else if(m->hold_s>=300&&range<=0) r->gate="Building horizon history";
+    else if(range<cost||fmin(45,2*stop_for(m,range))<=cost) r->gate="Range below costs";
     else if(!isfinite(y)||fabs(y)<=r->threshold) r->gate="Model below costs";
     else{
         r->gate=side>0?"Model long":"Model short";
@@ -106,7 +159,7 @@ static int fit(const Frame *v,int n,Model *m){
     double a[TERMS][TERMS+1]={0};
     int labels=0,end=0,gap=-1;
     for(int k=0;k<n;k++){
-        if(!v[k].eligible) continue;
+        if(!v[k].eligible||(m->hold_s>=300&&model_range(&v[k],m)<=0)) continue;
         Time target=v[k].now+m->hold_s*1000;
         while(end<n&&v[end].now<target){
             end++;
@@ -144,16 +197,20 @@ static int fit(const Frame *v,int n,Model *m){
 
 // Each simulation gets a separate empty account. Replay uses the production
 // order, fee, funding, margin and exit code. No position crosses a fold.
-static Score simulate(const Frame *v,int n,const Instrument *c,Limits cfg,const Model *m){
+static Score simulate(const Frame *v,int n,const Instrument *c,Limits cfg,const Model *m,double extra_cost){
     Desk d;
     reset(&d,cfg,v[0].now);
     d.connected=d.online=true;
     Pair *p=d.pairs;
     p->contract=*c;
-    if(m) p->study=(Study){.approved=true,.tested=v[0].now-1,.model=*m};
+    if(m) p->study=(Study){.approved=true,.tested=v[0].now-1,.model=*m,.contract=*c};
     bool valid=true;
+    Score score={0};
+    unsigned active=0;
     for(int k=0;k<n;k++){
-        const Frame *f=&v[k];
+        Frame adjusted=v[k];
+        adjusted.cost+=extra_cost;
+        const Frame *f=&adjusted;
         if(k&&f->now-v[k-1].now>2500){
             if(p->pos.units){valid=false;break;}
             p->pos.order=0;
@@ -164,29 +221,46 @@ static Score simulate(const Frame *v,int n,const Instrument *c,Limits cfg,const 
         reference(&d,0,(Reference){f->now,f->end,f->mark,f->funding,f->rate,0,false});
         value_account(&d);
         p->s.range=f->range;
+        memcpy(p->s.slow_range,f->slow_range,sizeof p->s.slow_range);
+        // Frozen research coefficients remain in force throughout a fold.
+        // Live model expiry must not switch a four-hour replay to baseline exits.
+        if(m) p->study.tested=f->now-1;
         Reading *r=&p->s.current;
-        *r=(Reading){.size=f->size,.model_id=m?p->study.tested:0};
+        *r=(Reading){.size=f->size,.model_id=m?v[0].now-1:0};
         p->s.direction=m?decide(f,m,r):f->baseline;
+        score.eligible+=f->eligible;
+        if(m&&f->eligible&&(!strcmp(r->gate,"Range below costs")||!strcmp(r->gate,"Model below costs")))
+            score.cost_blocked++;
         p->s.hurdle=m?r->threshold-m->buffer:f->cost+fmax(0,f->baseline*f->rate)*500;
         // Reserve a complete holding interval plus both order delays, even
         // if this particular trade would have hit its target sooner.
         if(!p->pos.units&&v[n-1].now-f->now<(m?m->hold_s:180)*1000+2*cfg.latency_ms+6000)
             p->s.direction=0;
+        int closed=p->pos.roundtrips;
         manage_pair(&d,0);
+        if(p->pos.roundtrips>closed)
+            active|=1U<<(4*(f->now-v[0].now)/(v[n-1].now-v[0].now+1));
         if(d.halted||d.incomplete){valid=false;break;}
     }
-    return (Score){p->pos.roundtrips,p->pos.wins,d.equity-cfg.deposit,d.worst_dd,
-                   valid&&!p->pos.units&&isfinite(d.equity)};
+    score.trades=p->pos.roundtrips;
+    score.wins=p->pos.wins;
+    score.net=d.equity-cfg.deposit;
+    score.drawdown=d.worst_dd;
+    score.valid=valid&&!p->pos.units&&isfinite(d.equity);
+    score.queued=(int)p->decisions.queued;
+    score.cancelled=(int)p->decisions.cancelled;
+    for(int j=0;j<4;j++) score.active_blocks+=(active>>j)&1U;
+    return score;
 }
 
 static bool beats(Score test,Score baseline,const Limits *cfg){
     // Require an extra two basis points of profit per maximum-size trade.
-    return test.valid&&baseline.valid&&test.trades>=4&&
+    return test.valid&&baseline.valid&&test.trades>=4&&test.active_blocks==4&&
         test.net>fmax(0,baseline.net)+test.trades*cfg->max_trade*.0002&&
         test.drawdown<cfg->halt_pct*.5;
 }
 void research(const Frame *v,int n,const Instrument *c,Limits cfg,Study *out){
-    *out=(Study){.rows=n,.reason="Collecting history"};
+    *out=(Study){.rows=n,.reason="Collecting history",.contract=*c};
     if(n<=0||n>BATCH_ROWS) return;
     out->through=v[n-1].now;
     for(int k=0;k<n;k++){
@@ -199,8 +273,10 @@ void research(const Frame *v,int n,const Instrument *c,Limits cfg,Study *out){
     out->fitted=train;
     out->split=v[train-1].now;
     double best=-INFINITY;
-    static const int horizons[]={30,90,180},buffers[]={0,2,5};
-    for(int h=0;h<3;h++) for(int anchor=-1;anchor<FACTORS;anchor++){
+    double horizon_best[HORIZONS];
+    for(int h=0;h<HORIZONS;h++) horizon_best[h]=-INFINITY;
+    static const int buffers[]={0,2,5};
+    for(int h=0;h<HORIZONS;h++) for(int anchor=-1;anchor<FACTORS;anchor++){
         Model candidate={.anchor=anchor,.hold_s=horizons[h]};
         int labels=fit(v,train,&candidate);
         if(labels<60) continue;
@@ -208,19 +284,28 @@ void research(const Frame *v,int n,const Instrument *c,Limits cfg,Study *out){
             candidate.buffer=buffers[j];
             candidate.stop_scale=z?1:.5;
             out->candidates++;
-            Score score=simulate(v,train,c,cfg,&candidate);
-            if(!score.valid) continue;
+            out->horizon_candidates[h]++;
+            Score score=simulate(v,train,c,cfg,&candidate,0);
+            if(!score.valid){out->horizon_invalid[h]++;continue;}
             double objective=score.net-cfg.deposit*score.drawdown/100;
-            if(!out->model.hold_s||((score.trades>=12)==(out->train.trades>=12)?
-                objective>best:score.trades>=12)){
+            bool activity=score.trades>=12&&score.active_blocks==4;
+            bool previous=out->train.trades>=12&&out->train.active_blocks==4;
+            bool horizon_activity=out->horizon[h].trades>=12&&out->horizon[h].active_blocks==4;
+            if(horizon_best[h]==-INFINITY||(activity==horizon_activity?objective>horizon_best[h]:activity)){
+                horizon_best[h]=objective;
+                out->horizon[h]=score;
+            }
+            if(!out->model.hold_s||(activity==previous?objective>best:activity)){
                 best=objective;
+                out->objective=objective;
                 out->model=candidate;
                 out->train=score;
                 out->labels=labels;
             }
         }
     }
-    out->reason=train<TRAIN_ROWS?"Training preview":"Awaiting unseen data";
+    out->reason=train<TRAIN_ROWS?"Training preview":trained(out,&cfg)?
+        "Awaiting unseen data":"Training activity or profit failed";
     if(n==BATCH_ROWS) validate_model(v,c,cfg,out);
 }
 void validate_model(const Frame *v,const Instrument *c,Limits cfg,Study *out){
@@ -231,8 +316,7 @@ void validate_model(const Frame *v,const Instrument *c,Limits cfg,Study *out){
     if(out->through-v[0].now>BATCH_ROWS*1250LL){
         out->reason="Insufficient feed coverage";return;
     }
-    if(!out->model.hold_s||out->labels<300||out->train.trades<12||
-       out->train.net<=cfg.deposit*out->train.drawdown/100){
+    if(!trained(out,&cfg)){
         out->reason="Insufficient training evidence";return;
     }
     // Only the single training winner can see these two disjoint blocks.
@@ -240,27 +324,52 @@ void validate_model(const Frame *v,const Instrument *c,Limits cfg,Study *out){
     bool pass=true;
     for(int j=0;j<2;j++){
         const Frame *test=v+TRAIN_ROWS+j*TEST_ROWS;
-        out->test[j]=simulate(test,TEST_ROWS,c,cfg,&out->model);
-        out->baseline[j]=simulate(test,TEST_ROWS,c,cfg,NULL);
+        out->test[j]=simulate(test,TEST_ROWS,c,cfg,&out->model,0);
+        out->baseline[j]=simulate(test,TEST_ROWS,c,cfg,NULL,0);
         pass=beats(out->test[j],out->baseline[j],&cfg)&&pass;
+        Limits stressed=cfg;
+        stressed.slip_bp+=1;
+        if(stressed.latency_ms<250) stressed.latency_ms=250;
+        out->stress[j]=simulate(test,TEST_ROWS,c,stressed,&out->model,2);
+        out->stress_baseline[j]=simulate(test,TEST_ROWS,c,stressed,NULL,2);
+        pass=beats(out->stress[j],out->stress_baseline[j],&cfg)&&pass;
     }
     out->approved=pass;
-    out->reason=pass?"Passed both unseen blocks":"Failed unseen comparison";
+    out->reason=pass?"Passed activity, profit and stress":"Failed unseen activity, profit or stress";
 }
 
 static Json *score_json(Score s){
     Json *o=json_object_new_object();
     puti(o,"trades",s.trades); puti(o,"wins",s.wins);
     putn(o,"net_usd",s.net); putn(o,"drawdown_pct",s.drawdown); putb(o,"valid",s.valid);
+    puti(o,"active_quarters",s.active_blocks);puti(o,"eligible_frames",s.eligible);
+    puti(o,"cost_blocked_frames",s.cost_blocked);puti(o,"entries_queued",s.queued);
+    puti(o,"entries_cancelled",s.cancelled);
     return o;
 }
 Json *study_json(const Study *s){
     Json *o=json_object_new_object();
+    puti(o,"version",4);
     puti(o,"updated",s->updated);puti(o,"through",s->through);
     puti(o,"split",s->split); puti(o,"tested",s->tested);
     puti(o,"rows",s->rows); puti(o,"required",BATCH_ROWS); puti(o,"training_rows",TRAIN_ROWS);
+    puti(o,"test_rows",TEST_ROWS);
     puti(o,"fitted",s->fitted); puti(o,"labels",s->labels); puti(o,"candidates",s->candidates);
     putb(o,"approved",s->approved);
+    putb(o,"training_activity_pass",s->train.valid&&s->train.trades>=12&&s->train.active_blocks==4);
+    putb(o,"training_profit_pass",s->train.valid&&s->objective>0);
+    putn(o,"training_objective_usd",s->objective);
+    puti(o,"minimum_training_trades",12);puti(o,"minimum_test_trades",4);
+    puti(o,"required_active_quarters",4);puti(o,"history_retention_days",7);
+    Json *search=json_object_new_array();
+    for(int h=0;h<HORIZONS;h++){
+        Json *row=json_object_new_object();
+        puti(row,"hold_s",horizons[h]);puti(row,"candidates",s->horizon_candidates[h]);
+        puti(row,"invalid_replays",s->horizon_invalid[h]);
+        json_object_object_add(row,"training",score_json(s->horizon[h]));
+        json_object_array_add(search,row);
+    }
+    json_object_object_add(o,"horizons",search);
     putsj(o,"reason",s->reason?s->reason:"Collecting history");
     if(s->approved) puti(o,"expires",s->tested+MODEL_TTL);
     if(!s->model.hold_s) return o;
@@ -281,6 +390,8 @@ Json *study_json(const Study *s){
             Json *v=json_object_new_object();
             json_object_object_add(v,"candidate",score_json(s->test[j]));
             json_object_object_add(v,"baseline",score_json(s->baseline[j]));
+            json_object_object_add(v,"stressed_candidate",score_json(s->stress[j]));
+            json_object_object_add(v,"stressed_baseline",score_json(s->stress_baseline[j]));
             json_object_array_add(blocks,v);
         }
     }
@@ -301,6 +412,7 @@ Json *frame_json(const Frame *f){
     puti(v,"ms",f->now); puti(v,"end",f->end); puti(v,"stamp",f->book.stamp);
     putn(v,"mark",f->mark); putn(v,"funding",f->funding); putn(v,"rate",f->rate);
     putn(v,"size",f->size); putn(v,"cost",f->cost); putn(v,"range",f->range);
+    putn(v,"range_5m",f->slow_range[0]);putn(v,"range_15m",f->slow_range[1]);
     puti(v,"baseline",f->baseline); putb(v,"eligible",f->eligible);
     for(int j=0;j<FACTORS;j++) json_object_array_add(x,json_object_new_double(f->x[j]));
     json_object_object_add(v,"x",x);
@@ -329,6 +441,8 @@ bool parse_frame(Json *v,Frame *f){
     *f=(Frame){.now=json_object_get_int64(field(v,"ms")),.end=json_object_get_int64(field(v,"end")),
         .mark=scalar(v,"mark"),.funding=scalar(v,"funding"),.rate=scalar(v,"rate"),
         .size=scalar(v,"size"),.cost=scalar(v,"cost"),.range=scalar(v,"range"),
+        .slow_range={field(v,"range_5m")?scalar(v,"range_5m"):0,
+                     field(v,"range_15m")?scalar(v,"range_15m"):0},
         .baseline=json_object_get_int(field(v,"baseline")),.eligible=json_object_get_boolean(field(v,"eligible"))};
     Depth *b=&f->book;
     b->stamp=json_object_get_int64(field(v,"stamp"));
@@ -336,8 +450,10 @@ bool parse_frame(Json *v,Frame *f){
     b->na=parse_levels(field(v,"ask"),b->ask,1);
     b->synced=true;
     Json *x=field(v,"x");
-    if(!json_object_is_type(x,json_type_array)||json_object_array_length(x)!=FACTORS) return false;
-    for(int j=0;j<FACTORS;j++){
+    if(!json_object_is_type(x,json_type_array)) return false;
+    int factors=(int)json_object_array_length(x);
+    if(factors!=FACTORS&&factors!=9) return false;
+    for(int j=0;j<factors;j++){
         f->x[j]=num_at(x,j);
         if(!(fabs(f->x[j])<=1)) return false;
     }
@@ -345,5 +461,6 @@ bool parse_frame(Json *v,Frame *f){
         f->now-b->stamp<=MAX_AGE&&f->end>f->now&&f->end-f->now<=HOUR&&
         f->mark>0&&f->mark<=1e8&&fabs(f->rate)<=.01&&fabs(f->funding)<=.02*f->mark&&
         isfinite(f->cost+f->size+f->range)&&f->cost>=0&&f->size>=0&&f->range>=0&&
+        isfinite(f->slow_range[0]+f->slow_range[1])&&f->slow_range[0]>=0&&f->slow_range[1]>=0&&
         f->baseline>=-1&&f->baseline<=1&&json_object_is_type(field(v,"eligible"),json_type_boolean);
 }

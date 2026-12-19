@@ -14,6 +14,8 @@ offline: $(MODEL) core/main.c core/desk.h
 	$(CC) $(FLAGS) $(CFLAGS) -DOFFLINE $(MODEL) core/main.c -o $@ $(LIBS)
 verify: $(MODEL) checks/model.c core/desk.h
 	$(CC) $(FLAGS) $(CFLAGS) $(MODEL) checks/model.c -o $@ $(LIBS)
+verify-db: $(MODEL) core/service.c checks/model.c checks/research-db.c core/desk.h
+	$(CC) $(FLAGS) $(CFLAGS) $(MODEL) checks/research-db.c -o $@ $(LIBS)
 check: verify
 	./verify
 sanitize:

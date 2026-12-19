@@ -112,7 +112,10 @@ void update_signal(Desk *d,int i) {
     Time now=d->now;
     s->direction=s->baseline=0;
     if(!ready(d,i)){
-        if(s->started) reset_signal(s);
+        // A brief funding/mark rollover pauses entries without discarding
+        // fifteen minutes of otherwise continuous price history.
+        if(s->started&&(!p->book.synced||now-p->book.stamp>MAX_AGE||
+           now-s->last_sample>MAX_AGE)) reset_signal(s);
         p->gate=!p->contract.received?"Awaiting specifications":
             !p->contract.enabled||p->ref.suspended?"Contract unavailable":
             !p->book.synced||now-p->book.stamp>MAX_AGE?"Awaiting fresh book":"Awaiting mark and rate";
@@ -158,11 +161,38 @@ void update_signal(Desk *d,int i) {
             }
         }
         s->intensity=total/12;
+        // Longer features are cached once per second, outside the per-message
+        // depth calculations. Incomplete windows remain unavailable.
+        for(int h=0;h<2;h++){
+            int seconds=h?900:300;
+            double last=0;
+            s->slow_high[h]=s->slow_path[h]=0;
+            s->slow_low[h]=INFINITY;
+            s->slow_count[h]=0;
+            for(int k=1;k<=seconds;k++){
+                Bucket *v=second(s,now-1000*k);
+                if(!v->mid) continue;
+                s->slow_count[h]++;
+                s->slow_high[h]=fmax(s->slow_high[h],v->mid);
+                s->slow_low[h]=fmin(s->slow_low[h],v->mid);
+                if(last) s->slow_path[h]+=fabs(last-v->mid);
+                last=v->mid;
+            }
+            s->slow_oldest[h]=last;
+        }
     }
     double path=s->path+fabs(mid-s->latest);
     s->range=10000*(fmax(s->high,mid)-fmin(s->low,mid))/mid;
     s->impulse=s->oldest?10000*(mid-s->oldest)/mid:0;
     s->response=s->oldest&&path>0?(mid-s->oldest)/path:0;
+    for(int h=0;h<2;h++){
+        s->slow_range[h]=s->slow_impulse[h]=s->slow_response[h]=0;
+        if(s->slow_count[h]!=(h?900:300)) continue;
+        double travel=s->slow_path[h]+fabs(mid-s->latest);
+        s->slow_range[h]=10000*(fmax(s->slow_high[h],mid)-fmin(s->slow_low[h],mid))/mid;
+        s->slow_impulse[h]=10000*(mid-s->slow_oldest[h])/mid;
+        s->slow_response[h]=travel>0?(mid-s->slow_oldest[h])/travel:0;
+    }
     measure(d,i,mid,volume,buying);
     Reading *r=&s->current;
     if(now-s->started<60000){p->gate=r->gate="Building 60s window";return;}

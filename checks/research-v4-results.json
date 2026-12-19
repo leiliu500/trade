@@ -1,0 +1,345 @@
+{
+  "strategy": "adaptive-perpetuals-4",
+  "source": "Retained run 4 sampled public-market frames; legacy trailing features reconstructed causally",
+  "input_sha256": "0e0761cddf4dbe76dc6675e9be1104ffb27b507645baeabdde6985cb09851d75",
+  "specifications_sha256": "1d00e2bc8db3fc19e93f021165359962fd71160b9af37d183f4207ae553aab10",
+  "periods": {
+    "PF_ETHUSD": {
+      "first_ms": 1797672931658,
+      "last_ms": 1797694529146,
+      "frames": 21165
+    },
+    "PF_XBTUSD": {
+      "first_ms": 1797672931658,
+      "last_ms": 1797694529146,
+      "frames": 21165
+    }
+  },
+  "assumptions": {
+    "deposit": 10000.0,
+    "max_trade": 1000.0,
+    "max_leverage": 2.0,
+    "fee_bp": 5.0,
+    "slip_bp": 1.0,
+    "delay_ms": 120,
+    "risk_pct": 0.2,
+    "halt_pct": 3.0
+  },
+  "limitation": "Training results only. Fewer than 28800 frames per asset; neither candidate meets activity requirements or is promoted. Sampled legacy features approximate live indicators.",
+  "markets": {
+    "BTC": {
+      "version": 4,
+      "updated": 0,
+      "through": 1797694529146,
+      "split": 1797687638953,
+      "tested": 0,
+      "rows": 21165,
+      "required": 28800,
+      "training_rows": 14400,
+      "test_rows": 7200,
+      "fitted": 14400,
+      "labels": 2428,
+      "candidates": 420,
+      "approved": false,
+      "training_activity_pass": false,
+      "training_profit_pass": true,
+      "training_objective_usd": 1.0631322474727938,
+      "minimum_training_trades": 12,
+      "minimum_test_trades": 4,
+      "required_active_quarters": 4,
+      "history_retention_days": 7,
+      "horizons": [
+        {
+          "hold_s": 30,
+          "candidates": 84,
+          "invalid_replays": 0,
+          "training": {
+            "trades": 0,
+            "wins": 0,
+            "net_usd": 0.0,
+            "drawdown_pct": 0.0,
+            "valid": true,
+            "active_quarters": 0,
+            "eligible_frames": 6016,
+            "cost_blocked_frames": 5657,
+            "entries_queued": 0,
+            "entries_cancelled": 0
+          }
+        },
+        {
+          "hold_s": 90,
+          "candidates": 84,
+          "invalid_replays": 0,
+          "training": {
+            "trades": 0,
+            "wins": 0,
+            "net_usd": 0.0,
+            "drawdown_pct": 0.0,
+            "valid": true,
+            "active_quarters": 0,
+            "eligible_frames": 6016,
+            "cost_blocked_frames": 5667,
+            "entries_queued": 0,
+            "entries_cancelled": 0
+          }
+        },
+        {
+          "hold_s": 180,
+          "candidates": 84,
+          "invalid_replays": 0,
+          "training": {
+            "trades": 0,
+            "wins": 0,
+            "net_usd": 0.0,
+            "drawdown_pct": 0.0,
+            "valid": true,
+            "active_quarters": 0,
+            "eligible_frames": 6016,
+            "cost_blocked_frames": 5694,
+            "entries_queued": 0,
+            "entries_cancelled": 0
+          }
+        },
+        {
+          "hold_s": 300,
+          "candidates": 84,
+          "invalid_replays": 0,
+          "training": {
+            "trades": 0,
+            "wins": 0,
+            "net_usd": 0.0,
+            "drawdown_pct": 0.0,
+            "valid": true,
+            "active_quarters": 0,
+            "eligible_frames": 6016,
+            "cost_blocked_frames": 5090,
+            "entries_queued": 0,
+            "entries_cancelled": 0
+          }
+        },
+        {
+          "hold_s": 900,
+          "candidates": 84,
+          "invalid_replays": 66,
+          "training": {
+            "trades": 1,
+            "wins": 1,
+            "net_usd": 2.5739051723503508,
+            "drawdown_pct": 0.01510772924877557,
+            "valid": true,
+            "active_quarters": 1,
+            "eligible_frames": 6016,
+            "cost_blocked_frames": 3835,
+            "entries_queued": 4,
+            "entries_cancelled": 3
+          }
+        }
+      ],
+      "reason": "Training activity or profit failed",
+      "hold_s": 900,
+      "buffer_bp": 5.0,
+      "stop_scale": 0.5,
+      "interaction": "depletion",
+      "weights": {
+        "flow": 1.1649151339560102,
+        "depth": 2.3319419276742903,
+        "impulse": -0.33011178926332474,
+        "efficiency": -0.34413276966181144,
+        "depletion": -0.7338878680489136,
+        "impact": -0.9532285452400163,
+        "absorption": 0.7669136868356637,
+        "peer_gap": -0.34075607569841093,
+        "recovery": -0.39193402899970503,
+        "momentum_5m": 0.21091832788823042,
+        "efficiency_5m": -1.3123262204307444,
+        "momentum_15m": -15.18510651691202,
+        "efficiency_15m": -1.9999309907226406
+      },
+      "interaction_weights": {
+        "flow": 0.5700447485365638,
+        "depth": 1.5834517740730663,
+        "impulse": -1.1544441583607765,
+        "efficiency": -1.0104390779988612,
+        "depletion": -1.1805730708231086,
+        "impact": -0.5305270154009192,
+        "absorption": 0.14465826467665185,
+        "peer_gap": -1.5309387798007703,
+        "recovery": 0.6933178714102357,
+        "momentum_5m": 0.4421915102478308,
+        "efficiency_5m": -0.39250723637572615,
+        "momentum_15m": -2.0193346323978223,
+        "efficiency_15m": -0.2709076016610067
+      },
+      "training": {
+        "trades": 1,
+        "wins": 1,
+        "net_usd": 2.5739051723503508,
+        "drawdown_pct": 0.01510772924877557,
+        "valid": true,
+        "active_quarters": 1,
+        "eligible_frames": 6016,
+        "cost_blocked_frames": 3835,
+        "entries_queued": 4,
+        "entries_cancelled": 3
+      },
+      "validation": []
+    },
+    "ETH": {
+      "version": 4,
+      "updated": 0,
+      "through": 1797694529146,
+      "split": 1797687638953,
+      "tested": 0,
+      "rows": 21165,
+      "required": 28800,
+      "training_rows": 14400,
+      "test_rows": 7200,
+      "fitted": 14400,
+      "labels": 3339,
+      "candidates": 420,
+      "approved": false,
+      "training_activity_pass": false,
+      "training_profit_pass": false,
+      "training_objective_usd": 0.0,
+      "minimum_training_trades": 12,
+      "minimum_test_trades": 4,
+      "required_active_quarters": 4,
+      "history_retention_days": 7,
+      "horizons": [
+        {
+          "hold_s": 30,
+          "candidates": 84,
+          "invalid_replays": 0,
+          "training": {
+            "trades": 0,
+            "wins": 0,
+            "net_usd": 0.0,
+            "drawdown_pct": 0.0,
+            "valid": true,
+            "active_quarters": 0,
+            "eligible_frames": 3375,
+            "cost_blocked_frames": 3186,
+            "entries_queued": 0,
+            "entries_cancelled": 0
+          }
+        },
+        {
+          "hold_s": 90,
+          "candidates": 84,
+          "invalid_replays": 0,
+          "training": {
+            "trades": 0,
+            "wins": 0,
+            "net_usd": 0.0,
+            "drawdown_pct": 0.0,
+            "valid": true,
+            "active_quarters": 0,
+            "eligible_frames": 3375,
+            "cost_blocked_frames": 3216,
+            "entries_queued": 0,
+            "entries_cancelled": 0
+          }
+        },
+        {
+          "hold_s": 180,
+          "candidates": 84,
+          "invalid_replays": 0,
+          "training": {
+            "trades": 0,
+            "wins": 0,
+            "net_usd": 0.0,
+            "drawdown_pct": 0.0,
+            "valid": true,
+            "active_quarters": 0,
+            "eligible_frames": 3375,
+            "cost_blocked_frames": 3210,
+            "entries_queued": 0,
+            "entries_cancelled": 0
+          }
+        },
+        {
+          "hold_s": 300,
+          "candidates": 84,
+          "invalid_replays": 0,
+          "training": {
+            "trades": 0,
+            "wins": 0,
+            "net_usd": 0.0,
+            "drawdown_pct": 0.0,
+            "valid": true,
+            "active_quarters": 0,
+            "eligible_frames": 3375,
+            "cost_blocked_frames": 2908,
+            "entries_queued": 0,
+            "entries_cancelled": 0
+          }
+        },
+        {
+          "hold_s": 900,
+          "candidates": 84,
+          "invalid_replays": 84,
+          "training": {
+            "trades": 0,
+            "wins": 0,
+            "net_usd": 0.0,
+            "drawdown_pct": 0.0,
+            "valid": false,
+            "active_quarters": 0,
+            "eligible_frames": 0,
+            "cost_blocked_frames": 0,
+            "entries_queued": 0,
+            "entries_cancelled": 0
+          }
+        }
+      ],
+      "reason": "Training activity or profit failed",
+      "hold_s": 30,
+      "buffer_bp": 0.0,
+      "stop_scale": 0.5,
+      "interaction": "linear",
+      "weights": {
+        "flow": -0.2115556448037696,
+        "depth": -0.49022763045635703,
+        "impulse": -0.2416178169998106,
+        "efficiency": 0.2627751276761283,
+        "depletion": -0.06740852218383488,
+        "impact": 0.908521613886661,
+        "absorption": 0.2816864517928443,
+        "peer_gap": -0.24420529083577355,
+        "recovery": -0.07988573219220083,
+        "momentum_5m": -0.47629394084769866,
+        "efficiency_5m": -0.4625587230950049,
+        "momentum_15m": -0.26925987349992214,
+        "efficiency_15m": -0.33133111494732537
+      },
+      "interaction_weights": {
+        "flow": 0.0,
+        "depth": 0.0,
+        "impulse": 0.0,
+        "efficiency": 0.0,
+        "depletion": 0.0,
+        "impact": 0.0,
+        "absorption": 0.0,
+        "peer_gap": 0.0,
+        "recovery": 0.0,
+        "momentum_5m": 0.0,
+        "efficiency_5m": 0.0,
+        "momentum_15m": 0.0,
+        "efficiency_15m": 0.0
+      },
+      "training": {
+        "trades": 0,
+        "wins": 0,
+        "net_usd": 0.0,
+        "drawdown_pct": 0.0,
+        "valid": true,
+        "active_quarters": 0,
+        "eligible_frames": 3375,
+        "cost_blocked_frames": 3186,
+        "entries_queued": 0,
+        "entries_cancelled": 0
+      },
+      "validation": []
+    }
+  }
+}

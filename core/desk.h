@@ -7,15 +7,16 @@
 #define NPAIR 2
 #define DEPTH 10
 #define BAND_MAX 20
-#define WINDOW 181
+#define WINDOW 901
 #define FAST_SLOTS 64
 #define AUDIT 128
 #define HOUR 3600000LL
 #define MAX_AGE 4000
 #define SPEC_TTL (3*HOUR)
-#define FACTORS 9
-#define TRAIN_ROWS 3600
-#define TEST_ROWS 1800
+#define FACTORS 13
+#define HORIZONS 5
+#define TRAIN_ROWS 14400
+#define TEST_ROWS 7200
 #define BATCH_ROWS (TRAIN_ROWS+2*TEST_ROWS)
 typedef int64_t Time;
 typedef json_object Json;
@@ -45,12 +46,18 @@ typedef struct {
     int trades, wins;
     double net, drawdown;
     bool valid;
+    int eligible, cost_blocked, queued, cancelled, active_blocks;
 } Score;
 typedef struct {
     Time through, split, tested, updated;
     int rows, fitted, candidates, labels;
+    double objective;
+    Instrument contract;
     Model model;
     Score train, test[2], baseline[2];
+    Score stress[2], stress_baseline[2], horizon[HORIZONS];
+    int horizon_candidates[HORIZONS];
+    int horizon_invalid[HORIZONS];
     bool approved, validated;
     const char *reason;
 } Study;
@@ -58,6 +65,7 @@ typedef struct {
     Time now, end;
     Depth book;
     double mark, funding, rate, size, cost, range, x[FACTORS];
+    double slow_range[2];
     int baseline;
     bool eligible;
 } Frame;
@@ -114,6 +122,9 @@ typedef struct {
     const char *rejection;
     double flow, depth, range, impulse, response, hurdle, intensity;
     double high, low, latest, oldest, path;
+    double slow_high[2], slow_low[2], slow_oldest[2], slow_path[2];
+    double slow_range[2], slow_impulse[2], slow_response[2];
+    int slow_count[2];
     int direction;
     int baseline;
     uint64_t setups;
@@ -189,6 +200,7 @@ void value_account(Desk *);
 bool capture_frame(const Desk *,int,Frame *);
 Json *frame_json(const Frame *);
 bool parse_frame(Json *,Frame *);
+void restore_trailing_features(Frame *,int);
 void research(const Frame *,int,const Instrument *,Limits,Study *);
 void validate_model(const Frame *,const Instrument *,Limits,Study *);
 Json *study_json(const Study *);

@@ -277,6 +277,49 @@ static void decisions(int side){
 // Known triangular price paths are for exercising decisions, never for
 // estimating the economics of the Kraken strategy.
 static Frame history[BATCH_ROWS];
+static void horizon_decisions(int hold,int side){
+    Desk d=fresh();
+    Pair *p=d.pairs;
+    int factor=hold==300?9:11;
+    p->study=(Study){.approved=true,.tested=T-1,.contract=p->contract,
+        .model={.anchor=-1,.hold_s=hold,.stop_scale=1}};
+    p->study.model.weight[factor]=40;
+    for(int k=0;k<=hold;k++){
+        update(&d,T+k*1000,100+side*k*.001,side);
+        if(k<hold) assert(!p->pos.order&&!p->pos.units);
+    }
+    assert(p->s.range<p->s.current.cost&&p->pos.order==side);
+    assert(p->s.current.model_id==T-1&&p->s.direction==side);
+    update(&d,T+hold*1000+300,100+side*(hold+.3)*.001,side);
+    assert(p->pos.units*side>0&&p->pos.hold_s==hold);
+    // A short reference rollover must pause entries without losing the window.
+    Time started=p->s.started,now=d.now;
+    p->ref.end=now;
+    evaluate(&d,now+1);
+    assert(!ready(&d,0)&&!p->s.direction&&p->s.started==started);
+    reference(&d,0,(Reference){now+2,now+HOUR,100+side*hold*.001,0,0,100,false});
+    evaluate(&d,now+2);
+    assert(p->s.started==started&&p->s.slow_range[hold==900]>p->s.range);
+}
+static void trailing_features(void){
+    for(int k=0;k<=901;k++){
+        double mid=100+k*.001;
+        history[k]=(Frame){.now=T+k*1000,
+            .book={.bid={{mid-.01,1}},.ask={{mid+.01,1}}}};
+    }
+    restore_trailing_features(history,899);
+    assert(history[899].slow_range[0]>0&&!history[899].slow_range[1]);
+    restore_trailing_features(history,900);
+    eq(history[900].x[9],1);eq(history[900].x[11],1);
+    eq(history[900].x[10],1);eq(history[900].x[12],1);
+    double previous=history[900].slow_range[1];
+    history[901].book.bid[0].px=200; // Future quotes cannot enter trailing features.
+    restore_trailing_features(history,900);
+    eq(previous,history[900].slow_range[1]);
+    for(int k=400;k<=900;k++) history[k].now+=2000; // Missing coverage disqualifies the longer window.
+    restore_trailing_features(history,900);
+    assert(!history[900].slow_range[1]);
+}
 static void sample_history(int factor,int bias){
     for(int j=0;j<BATCH_ROWS;j++){
         int k=j%240;
@@ -285,7 +328,7 @@ static void sample_history(int factor,int bias){
         double mid=100+.03*(k<120?k:240-k);
         Frame *f=&history[j];
         *f=(Frame){.now=t,.end=(t/HOUR+1)*HOUR,.mark=mid,.funding=.001,.rate=.00001,
-            .size=9,.cost=16,.range=40,.eligible=true,
+            .size=9,.cost=16,.range=40,.slow_range={40,40},.eligible=true,
             .book={.nb=1,.na=1,.stamp=t-30,.synced=true,
                     .bid={{mid-.01,1000}},.ask={{mid+.01,1000}}}};
         f->x[factor]=bias*sign;
@@ -307,18 +350,20 @@ static void learning(void){
     research(history,299,c,d.cfg,&a);
     assert(!a.candidates&&!a.approved);
     research(history,TRAIN_ROWS,c,d.cfg,&a);
-    assert(a.candidates==180&&!a.approved&&!a.tested&&a.train.trades>=12);
+    assert(a.candidates==420&&!a.approved&&!a.tested&&a.train.trades>=12);
+    assert(a.train.active_blocks==4&&a.horizon_candidates[4]==84);
     Study frozen=a;
     validate_model(history,c,d.cfg,&a);
     assert(a.approved&&a.validated&&a.test[0].trades>=4&&a.test[1].trades>=4);
+    assert(a.stress[0].trades>=4&&a.stress[1].trades>=4);
     assert(a.model.weight[0]>0&&a.model.weight[1]==0);
     // Removing quote coverage or raising costs after training must be able
     // to disqualify a previously promising candidate.
     b=frozen;
-    history[BATCH_ROWS-1].now+=HOUR;
+    history[BATCH_ROWS-1].now+=3*HOUR;
     validate_model(history,c,d.cfg,&b);
     assert(!b.approved&&!b.validated);
-    history[BATCH_ROWS-1].now-=HOUR;
+    history[BATCH_ROWS-1].now-=3*HOUR;
     Limits expensive=d.cfg;
     expensive.fee_bp=100;
     b=frozen;
@@ -345,6 +390,24 @@ static void learning(void){
     invalid.test[1].trades=3;
     assert(!publish_study(&d,0,&invalid));
     invalid=a;
+    invalid.stress[1].trades=3;
+    assert(!publish_study(&d,0,&invalid));
+    invalid=a;
+    invalid.train.net=0;
+    assert(!publish_study(&d,0,&invalid));
+    invalid=a;
+    invalid.train.trades=0;
+    assert(!publish_study(&d,0,&invalid));
+    invalid=a;
+    invalid.test[0].active_blocks=3;
+    assert(!publish_study(&d,0,&invalid));
+    invalid=a;
+    invalid.model.hold_s=301;
+    assert(!publish_study(&d,0,&invalid));
+    invalid=a;
+    invalid.contract.bands[0].maintenance+=.01;
+    assert(!publish_study(&d,0,&invalid));
+    invalid=a;
     invalid.model.weight[2]=NAN;
     assert(!publish_study(&d,0,&invalid));
     d.pairs[0].pos.order=1;
@@ -356,17 +419,22 @@ static void learning(void){
     assert(publish_study(&d,0,&a)&&!publish_study(&d,0,&a));
     assert(using_model(&d.pairs[0],d.now)&&!using_model(&d.pairs[1],d.now));
     assert(publish_study(&d,1,&b));
+    d.pairs[1].contract.max_units+=1;
+    assert(!using_model(&d.pairs[1],d.now));
+    d.pairs[1].contract.max_units-=1;
     assert(!using_model(&d.pairs[0],a.tested+3*HOUR));
     // Exercise hot-loop inference and stop sizing on a fresh live-style book.
     Time base=d.now+1000;
-    for(int j=0;j<=60;j++) update(&d,base+1000*j,100+j*.01,1);
+    for(int i=0;i<NPAIR;i++) d.pairs[i].contract.received=base;
+    int warm=a.model.hold_s>=300?a.model.hold_s:60;
+    for(int j=0;j<=warm;j++) update(&d,base+1000*j,100+j*.01,1);
     Pair *p=&d.pairs[0];
     assert(p->pos.order==1&&p->s.current.model_id==a.tested);
-    update(&d,base+60300,100.61,1);
+    update(&d,base+warm*1000+300,100+warm*.01+.01,1);
     assert(p->pos.units>0&&p->pos.hold_s==a.model.hold_s&&p->pos.stop_bp<=24);
     assert(p->pos.target_bp<=45&&p->pos.model_id==a.tested);
     double initial_stop=p->pos.stop_bp;
-    update(&d,base+61000,100.62,1);
+    update(&d,base+warm*1000+1000,100+warm*.01+.02,1);
     eq(initial_stop,p->pos.stop_bp);
     Study failed={.updated=d.now,.tested=d.now-1,.through=d.now-1,.reason="Failed unseen comparison"};
     assert(!publish_study(&d,0,&failed));
@@ -382,8 +450,10 @@ static void learning(void){
 }
 
 int main(void) {
+    trailing_features();horizon_decisions(300,1);horizon_decisions(900,-1);
     learning();
     liquidity();lead_lag(0,1);lead_lag(1,-1);decisions(1);decisions(-1);
     trend(1);trend(-1);funding();liquidation();market_errors();
     puts("Verified long/short fills, margin, funding rollover, liquidation, stale data, signals, independent fits, unseen validation and promotion");
+    return 0;
 }

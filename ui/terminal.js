@@ -93,7 +93,10 @@ function research(s){
     const stale=s.now-(r.updated||s.start)>45000;
     const label=active?'Validated model':'Baseline';
     const result=score=>score?.valid?usd(score.net_usd)+' · '+score.trades+' trades':'—';
-    const trial=t?.validation?.map((v,j)=>pair('Test '+(j+1)+' · model / baseline',result(v.candidate)+' / '+result(v.baseline))).join('')||'';
+    const trial=t?.validation?.map((v,j)=>pair('Test '+(j+1)+' · model / baseline',result(v.candidate)+' / '+result(v.baseline))+
+      (v.stressed_candidate?pair('Test '+(j+1)+' · stressed model',result(v.stressed_candidate)):'')).join('')||'';
+    const horizons=(r.horizons||[]).map(v=>pair((v.hold_s<60?v.hold_s+'s':fmt(v.hold_s/60,1)+'m')+' training leader',
+      v.candidates?result(v.training)+(v.invalid_replays?' · '+v.invalid_replays+' invalid':''):'Collecting labels')).join('');
     const formula=r.interaction==='linear'?'Linear':r.interaction?'Interaction with '+esc(r.interaction.replace('_',' ')):'—';
     const limits=bp(m.stop_bp)+' / '+bp(m.target_bp)+' / '+m.hold_s+'s';
     const current=active&&m.signal?.model_id?pair('Model move / threshold',bp(m.signal.model_move_bp)+' / '+bp(m.signal.model_threshold_bp)):'';
@@ -104,6 +107,9 @@ function research(s){
       pair('Candidate formulas tested',fmt(r.candidates,0))+
       pair('Training samples / labels',fmt(r.fitted,0)+' / '+fmt(r.labels,0))+
       pair('Training leader',formula)+pair('Training net',result(r.training))+
+      (r.version>=4?pair('Training activity / profit',
+        (r.training_activity_pass?'Pass':'Not met')+' / '+(r.training_profit_pass?'Pass':'Not met'))+
+        pair('Activity requirement','12 training trades · 4 per test')+horizons:'')+
       (r.hold_s?pair('Candidate hold / cost buffer',r.hold_s+'s / '+bp(r.buffer_bp)):'')+
       pair('Last review',t?esc(t.reason)+' · '+utc(t.tested):'No completed trial')+trial+
       (active?pair('Model expires',utc(t.expires)+' UTC'):'')+'</article>';

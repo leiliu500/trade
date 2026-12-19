@@ -74,6 +74,24 @@ static bool begin_run(void){
     PQclear(r);
     return ok;
 }
+// Only frames with identical execution assumptions and contract terms may
+// share a research batch. Timestamps and account balances are not parameters.
+static Json *research_context(const Instrument *c,const Limits *l){
+    Json *v=json_object_new_object(),*bands=json_object_new_array();
+    puti(v,"version",4);puti(v,"factors",FACTORS);
+    putn(v,"tick",c->tick);putn(v,"lot",c->lot);putn(v,"max_units",c->max_units);
+    putn(v,"multiplier",c->multiplier);
+    putn(v,"deposit",l->deposit);putn(v,"max_trade",l->max_trade);putn(v,"leverage",l->leverage);
+    putn(v,"fee_bp",l->fee_bp);putn(v,"slip_bp",l->slip_bp);putn(v,"risk_pct",l->risk_pct);
+    putn(v,"halt_pct",l->halt_pct);puti(v,"latency_ms",l->latency_ms);
+    for(int k=0;k<c->count;k++){
+        Json *b=json_object_new_object();
+        putn(b,"usd",c->bands[k].usd);putn(b,"initial",c->bands[k].initial);
+        putn(b,"maintenance",c->bands[k].maintenance);json_object_array_add(bands,b);
+    }
+    json_object_object_add(v,"bands",bands);
+    return v;
+}
 static bool persist(Desk *d){
     if(d->seq-hub.saved>AUDIT){fprintf(stderr,"Journal overflow\n");return false;}
     Json *o=summary(d,hub.id);
@@ -94,6 +112,7 @@ static bool persist(Desk *d){
         Frame frame;
         if(!capture_frame(d,i,&frame)) continue;
         Json *raw=frame_json(&frame);
+        json_object_object_add(raw,"context",research_context(&d->pairs[i].contract,&d->cfg));
         const char *args[]={hub.run,symbols[i],stamp,
             json_object_to_json_string_ext(raw,JSON_C_TO_STRING_PLAIN)};
         ok=command("INSERT INTO research_frames VALUES($1,$2,$3,$4::jsonb) ON CONFLICT DO NOTHING",4,args);
@@ -106,7 +125,7 @@ static bool persist(Desk *d){
     }
     // Keep the high-volume snapshots bounded. Journal and end-of-run balances are retained.
     if(ok&&hub.ticks++%3600==0) ok=command(
-        "DELETE FROM research_frames WHERE ms<extract(epoch FROM now()-interval '6 hours')*1000;"
+        "DELETE FROM research_frames WHERE ms<extract(epoch FROM now()-interval '7 days')*1000;"
         "DELETE FROM observations WHERE ms<extract(epoch FROM now()-interval '7 days')*1000",0,NULL);
     if(ok) ok=command("COMMIT",0,NULL);
     else command("ROLLBACK",0,NULL);
@@ -165,11 +184,13 @@ typedef struct {
     Time cursor;
     Instrument contract;
     Study preview;
+    char *context;
 } Batch;
-static bool record_trial(PGconn *db,int i,Study *s){
+static bool record_trial(PGconn *db,int i,Study *s,const char *context){
     char stamp[32];
     snprintf(stamp,sizeof stamp,"%lld",(long long)s->through);
     Json *doc=study_json(s);
+    json_object_object_add(doc,"context",json_tokener_parse(context));
     const char *args[]={hub.run,symbols[i],stamp,
         json_object_to_json_string_ext(doc,JSON_C_TO_STRING_PLAIN)};
     PGresult *r=PQexecParams(db,
@@ -181,15 +202,44 @@ static bool record_trial(PGconn *db,int i,Study *s){
     return ok;
 }
 static bool research_step(PGconn *db,int i,Batch *batch){
+    Instrument contract;
+    pthread_mutex_lock(&hub.data);
+    contract=hub.specs[i];
+    pthread_mutex_unlock(&hub.data);
+    if(!contract.received) return true;
+    Json *ctx=research_context(&contract,&hub.limits);
+    char *context=encode(ctx);
+    json_object_put(ctx);
+    if(!context) return false;
+    if(!batch->context||strcmp(batch->context,context)){
+        // A restart reconstructs the unfinished batch. Completed holdouts are
+        // consumed once and cannot become a later training set in this version.
+        const char *args[]={symbols[i],context};
+        PGresult *r=PQexecParams(db,
+            "SELECT GREATEST(COALESCE(max(through_ms),0),"
+            "(extract(epoch FROM now()-interval '7 days')*1000)::bigint) "
+            "FROM research_trials WHERE symbol=$1 AND result->'context'=$2::jsonb "
+            "AND (result->>'tested')::bigint>0",2,NULL,args,NULL,NULL,0);
+        bool ok=PQresultStatus(r)==PGRES_TUPLES_OK&&PQntuples(r)==1;
+        if(ok){
+            batch->cursor=strtoll(PQgetvalue(r,0,0),NULL,10);
+            batch->count=0;batch->preview=(Study){0};batch->contract=contract;
+            free(batch->context);batch->context=context;context=NULL;
+        }
+        PQclear(r);
+        if(!ok){free(context);return false;}
+    }
+    free(context);
     int n=batch->count;
     char stamp[32],limit[16];
     snprintf(stamp,sizeof stamp,"%lld",(long long)batch->cursor);
     // Stop exactly at checkpoints so no later quotes exist in the training input.
-    int next=n<300?300:n<TRAIN_ROWS?(n/900+1)*900:BATCH_ROWS;
+    int next=n<900?900:n<3600?3600:n<7200?7200:n<TRAIN_ROWS?TRAIN_ROWS:BATCH_ROWS;
     snprintf(limit,sizeof limit,"%d",next-n);
-    const char *args[]={hub.run,symbols[i],stamp,limit};
+    const char *args[]={symbols[i],stamp,limit,batch->context};
     PGresult *q=PQexecParams(db,
-        "SELECT frame FROM research_frames WHERE run=$1 AND symbol=$2 AND ms>$3 ORDER BY ms LIMIT $4",
+        "SELECT DISTINCT ON(ms) frame FROM research_frames WHERE symbol=$1 AND ms>$2 "
+        "AND frame->'context'=$4::jsonb ORDER BY ms,run DESC LIMIT $3",
         4,NULL,args,NULL,NULL,0);
     bool ok=PQresultStatus(q)==PGRES_TUPLES_OK;
     for(int k=0;ok&&k<PQntuples(q);k++){
@@ -204,14 +254,10 @@ static bool research_step(PGconn *db,int i,Batch *batch){
     Study s=batch->preview;
     if(n==next){
         if(n<=TRAIN_ROWS){
-            pthread_mutex_lock(&hub.data);
-            batch->contract=hub.specs[i];
-            pthread_mutex_unlock(&hub.data);
-            if(!batch->contract.received) return false;
             research(batch->frames,n,&batch->contract,hub.limits,&s);
         }else validate_model(batch->frames,&batch->contract,hub.limits,&s);
         s.updated=utc_ms();
-        if(!record_trial(db,i,&s)) return false;
+        if(!record_trial(db,i,&s,batch->context)) return false;
     }
     s.rows=n;
     if(n) s.through=batch->frames[n-1].now;
@@ -243,6 +289,7 @@ static void *research_loop(void *ignored){
         for(int k=0;k<150&&!atomic_load(&hub.stop_read);k++) pause_ms(100);
     }
     if(db) PQfinish(db);
+    for(int i=0;i<NPAIR;i++) free(batch[i].context);
     free(batch);
     return NULL;
 }

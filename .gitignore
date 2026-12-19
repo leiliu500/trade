@@ -3,6 +3,7 @@ meridian
 offline
 verify
 verify-san
+verify-db
 *.ndjson
 *.o
 node_modules/
