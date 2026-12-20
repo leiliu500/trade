@@ -57,6 +57,13 @@ def connect():
     return conn
 
 
+def public_supervisor_state(state):
+    result=dict(state)
+    result['latency']={key: {name: value for name,value in stats.items() if not name.startswith('_')}
+                       for key,stats in state.get('latency',{}).items()}
+    return result
+
+
 def read_snapshot(conn):
     with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute('SELECT symbol,source,initial_balance FROM identity WHERE id=1')
@@ -87,7 +94,8 @@ def read_snapshot(conn):
         supervisor = cur.fetchone()
         cur.execute('SELECT id,created_at,status,summary,policy_version,evaluation FROM supervisor_reviews ORDER BY id DESC LIMIT 6')
         reviews = cur.fetchall()
-        cur.execute('''SELECT v.id,v.parent_id,v.status,v.summary,v.payload,a.status AS application_status,a.applied_at
+        cur.execute('''SELECT v.id,v.parent_id,v.status,v.summary,v.payload,a.status AS application_status,a.applied_at,
+                       CASE WHEN a.status='applied' THEN greatest(0,extract(epoch FROM (a.applied_at-v.created_at))*1000)::double precision END AS application_latency_ms
                        FROM policy_control c JOIN policy_versions v ON v.id=c.version
                        LEFT JOIN policy_applications a ON a.version=v.id WHERE c.id=1''')
         policy = cur.fetchone()
@@ -95,7 +103,7 @@ def read_snapshot(conn):
         memories = cur.fetchone()['count']
     return dict(identity=identity, account=account, runtime=runtime['payload'] if runtime else {},
                 fills=fills, stats=stats, history=history, decisions=decisions,
-                supervisor=dict(state=supervisor['payload'] if supervisor else {}, updated_at=supervisor['updated_at'] if supervisor else None,
+                supervisor=dict(state=public_supervisor_state(supervisor['payload']) if supervisor else {}, updated_at=supervisor['updated_at'] if supervisor else None,
                                 reviews=reviews, requested_policy=policy, memories=memories),
                 agent_performance=agent_performance(performance_groups, exit_groups, account, fills[0] if fills else None))
 

@@ -59,7 +59,7 @@ function render(data){
   badge('risk-status',a.halted?'HALTED':!finite(r.daily_loss)?'AWAITING TELEMETRY':daily!==null&&daily>=r.daily_loss*100?'DAILY LIMIT':'WITHIN LIMITS',a.halted?'bad':!finite(r.daily_loss)?'muted':daily!==null&&daily>=r.daily_loss*100?'warn':'good');
   badge('tick-count',`${n(r.ticks,0)} TICKS`);
   text('trade-summary',`${n(a.entries,0)} entries · ${n(a.exits,0)} exits`);
-  renderChart();renderFills();renderDecisions();renderPerformance();renderSupervisor();
+  renderChart();renderFills();renderDecisions();renderPerformance();renderSupervisor();renderAgentLatency();
 }
 
 function refreshStatus(){
@@ -99,6 +99,58 @@ function refreshStatus(){
     text('exec-memory-detail',finite(r.durable_ms)?`Last commit ${n(r.durable_ms,3)} ms`:'Awaiting commit timing');
     const fill=snapshot.fills?.[0];
     text('exec-latest',fill?`${utc(fill.time_ms)} UTC · ${fill.kind==='open'?'Entry':'Exit'} · ${agentLabel(fill.decision_agent)}${fill.kind==='close'?' (exit rules)':''} · ${human(fill.reason)}`:'No fills recorded');
+  }
+}
+
+function timingValue(ms){
+  if(!finite(ms))return '—';
+  return ms>=1000?`${n(ms/1000,2)} s`:latency(ms*1e6);
+}
+function latencyMetric(key,label,stats,description,empty='Awaiting first sample'){
+  const metric=document.createElement('div');metric.className='latency-metric';metric.dataset.metric=key;
+  const title=document.createElement('h5');title.textContent=label;
+  const value=document.createElement('strong');value.className='latency-value';value.textContent=stats?.count?timingValue(stats.last_ms):'—';
+  const summary=document.createElement('span');summary.className='latency-summary';
+  summary.textContent=stats?.count?`Avg ${timingValue(stats.mean_ms)} · p95 ${timingValue(stats.p95_ms)}`:empty;
+  const detail=document.createElement('small');detail.textContent=stats?.count?`${n(stats.count,0)} samples · window ${n(stats.window_count,0)} · last ${utc(stats.observed_ms)} UTC`:description;
+  if(stats?.observed_ms)detail.title=new Date(stats.observed_ms).toISOString();
+  metric.title=description;metric.append(title,value,summary,detail);return metric;
+}
+function renderAgentLatency(){
+  const r=snapshot.runtime||{},timings=r.agent_latency||{},s=snapshot.supervisor||{},review=s.state?.latency||{};
+  const container=$('agent-latency');container.replaceChildren();
+  const agents=[
+    {key:'deterministic',name:'Deterministic Agent',data:timings.deterministic||{},scope:'Entry rules + shared risk/exit controller',
+      decision:'Local rules and risk evaluation; excludes simulated fill work.',execution:'Local sizing and paper fills for deterministic entries and all exits.',trading:'Quote receipt through database commit for deterministic entries and all exits.'},
+    {key:'ai',name:'Trading AI Agent',data:timings.ai||{},scope:'Model decisions + AI-owned entries',
+      decision:'API request through validated advice, including failed attempts.',execution:'Local sizing and paper fills for AI-owned entries, performed by the shared engine.',trading:'Execution quote receipt through committed AI-owned entry; AI input age is reported separately.'},
+    {key:'reviewer',name:'Reviewer AI Agent',data:review,scope:'Performance audit + policy review',
+      decision:'API request through validated review, including failed attempts.',execution:'Full audit/evaluation cycle through its durable commit; excludes latency telemetry write.'}
+  ];
+  for(const agent of agents){
+    const card=document.createElement('article');card.className=`latency-card ${agent.key}`;card.dataset.agent=agent.key;
+    const heading=document.createElement('h4');heading.textContent=agent.name;
+    const scope=document.createElement('p');scope.className='latency-scope';scope.textContent=agent.scope;
+    card.append(heading,scope,latencyMetric('decision','Decision latency',agent.data.decision,agent.decision,agent.key==='deterministic'?'Awaiting engine tick':agent.key==='ai'&&r.ai===false?'AI disabled':'Awaiting timed AI request'),
+      latencyMetric('execution','Execution latency',agent.data.execution,agent.execution,agent.key==='reviewer'?'Awaiting audit cycle':'No timed fills yet'));
+    if(agent.key==='reviewer'){
+      const metric=latencyMetric('trading','Trading latency',null,'This agent reviews performance and policies.','N/A · reviewer does not trade');
+      metric.querySelector('.latency-value').textContent='N/A';card.append(metric);
+      const extra=document.createElement('p');extra.className='latency-extra';
+      extra.textContent=finite(s.requested_policy?.application_latency_ms)?`Policy v${s.requested_policy.id} request → applied: ${timingValue(s.requested_policy.application_latency_ms)} (includes waiting until flat)`:'Policy application timing awaits an applied request.';
+      card.append(extra);
+    }else{
+      card.append(latencyMetric('trading','Trading latency',agent.data.trading,agent.trading,'No timed fills yet'));
+      const extra=document.createElement('p');extra.className='latency-extra';
+      const p=agent.data.persistence;
+      extra.textContent=p?.count?`Fill commit: ${timingValue(p.last_ms)} last · ${timingValue(p.p95_ms)} p95`:'Fill commit: awaiting a timed fill';card.append(extra);
+      if(agent.key==='ai')card.append(latencyMetric('signal_to_fill','AI signal → durable entry',agent.data.signal_to_fill,'AI input quote receipt through committed entry; includes queue, inference, and advice waiting.','No timed AI-owned entry yet'));
+    }
+    const footer=document.createElement('p');footer.className='latency-footer';
+    footer.textContent=agent.key==='reviewer'?`Stored timing history · ${n(review.decision?.failures||0,0)} failed review requests`:
+      agent.key==='ai'?`AI worker since ${utc(timings.ai?.worker_started_ms)} UTC · ${n(r.ai_failures||0,0)} failed requests`:
+      `Engine since ${utc(timings.started_ms)} UTC`;
+    card.append(footer);container.append(card);
   }
 }
 

@@ -32,6 +32,7 @@ static void *worker(void *arg) {
         char learned[2048];snprintf(learned,sizeof(learned),"%s",w->skill_memory[0]?w->skill_memory:"{}");
         w->pending=false;w->requests++;pthread_mutex_unlock(&w->mutex);
         last=monotonic_ns();
+        uint64_t decision_start=last;
         char features[512];snprintf(features,sizeof(features),"{\"pressure\":%.8g,\"pulse\":%.8g,\"recoil\":%.8g}",f.pressure,f.pulse,f.recoil);
         char snapshot[4096];snprintf(snapshot,sizeof(snapshot),
             "Read-only tool results: {\"symbol\":\"%s\",\"time_ms\":%llu,\"mid\":%.10g,\"features\":%s,\"skill_memory\":%s,\"spread_bps\":%.8g,\"hourly_funding\":%.8g,\"paper_equity\":%.10g,\"realized_net\":%.10g,\"entries\":%llu,\"roundtrip_fee_slippage_bps\":%.8g,\"stop_bps\":%.8g,\"take_bps\":%.8g,\"max_hold_ms\":%d,\"minimum_confidence\":%.8g}. Return only JSON with side and confidence. Costs also include spread and tick rounding.",
@@ -61,7 +62,9 @@ static void *worker(void *arg) {
             curl_slist_free_all(headers);memset(auth,0,sizeof(auth));
         }
         json_object_put(root);
+        uint64_t completed_ns=monotonic_ns();advice.input_ns=tick.received_ns;
         pthread_mutex_lock(&w->mutex);
+        latency_record(&w->decision_latency,completed_ns-decision_start,realtime_ms());
         if(ok)w->advice=advice;else {w->failures++;w->advice.valid=false;}
         pthread_mutex_unlock(&w->mutex);
         if(!ok)fprintf(stderr,"AI advice unavailable; deterministic agent remains independent. %s\n",err);
@@ -69,7 +72,7 @@ static void *worker(void *arg) {
     free(b.data);curl_easy_cleanup(curl);return NULL;
 }
 int ai_start(AIWorker *w,const Config *c,char *error,size_t cap) {
-    memset(w,0,sizeof(*w));w->config=*c;if(!c->ai)return 0;
+    memset(w,0,sizeof(*w));w->config=*c;w->started_ms=realtime_ms();if(!c->ai)return 0;
     const char *key=getenv(c->ai_key_env);
     if(!key||!key[0]||strlen(key)>4000||strpbrk(key,"\r\n")) {snprintf(error,cap,"AI enabled: set valid %s in environment",c->ai_key_env);return -1;}
     char skill[8192],knowledge[4096];

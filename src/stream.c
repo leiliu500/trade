@@ -33,6 +33,7 @@ static uint64_t timestamp_ms(const char *s) {
     return sec>0?(uint64_t)sec*1000+(unsigned)millis:0;
 }
 int stream_parse(const char *body,const char *symbol,const Tick *reference,Tick *tick) {
+    uint64_t received_ns=monotonic_ns();
     json_object *o=json_parse_strict(body),*data=NULL,*stamp=NULL,*success=NULL;int result=0;
     if(!o)return -1;
     if(json_object_object_get_ex(o,"success",&success)&&json_object_is_type(success,json_type_boolean)&&!json_object_get_boolean(success)) {result=-1;goto done;}
@@ -41,7 +42,7 @@ int stream_parse(const char *body,const char *symbol,const Tick *reference,Tick 
        !json_object_object_get_ex(o,"data",&data)||!json_object_is_type(data,json_type_array)||json_object_array_length(data)!=1) {result=-1;goto done;}
     json_object *v=json_object_array_get_idx(data,0);
     if(!str_field(v,"symbol",symbol))goto done;
-    *tick=*reference;tick->received_ms=realtime_ms();
+    *tick=*reference;tick->received_ms=realtime_ms();tick->received_ns=received_ns;
     if(!json_number(v,"bid",&tick->bid)||!json_number(v,"ask",&tick->ask)||
        !json_number(v,"bid_qty",&tick->bid_size)||!json_number(v,"ask_qty",&tick->ask_size)||
        !json_object_object_get_ex(v,"timestamp",&stamp)||!json_object_is_type(stamp,json_type_string)||

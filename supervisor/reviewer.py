@@ -16,6 +16,7 @@ from psycopg2.extras import Json, RealDictCursor
 
 from .metrics import evaluate_trial, load_evidence, summarize
 from .policy import REVIEW_SCHEMA, validate, validate_review
+from .latency import record as record_latency
 
 REVIEW_INTERVAL_MS = 300000
 CHANGE_INTERVAL_MS = 900000
@@ -137,11 +138,13 @@ def monitor(cur, state, trades, runtime, now_ms):
 
 
 def run_cycle(conn, reviewer=request_review):
+    cycle_started=time.perf_counter_ns()
     now_ms = int(time.time()*1000)
     with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
         cur.execute('SELECT payload FROM supervisor_state WHERE id=1')
         row = cur.fetchone()
         state = row['payload'] if row else dict(active=None, last_review_ms=0, last_change_ms=0)
+        timings=state.setdefault('latency', {})
         evidence, runtime, trades = load_evidence(cur)
         state.update(model=MODEL, mode='paper', audit=evidence['audit'], recent=evidence['recent'],
                      observed_ms=now_ms, active_policy_version=runtime.get('policy_version', 0),
@@ -174,9 +177,12 @@ def run_cycle(conn, reviewer=request_review):
                 write_state(cur, state)
                 # Commit heartbeat before the bounded API call; retain the session advisory lock.
                 conn.commit()
+                request_started=time.perf_counter_ns();request_elapsed=None;request_failed=True
                 try:
                     review, usage = reviewer(evidence, current, memories)
                     validate_review(review, current)
+                    request_elapsed=(time.perf_counter_ns()-request_started)/1e6
+                    request_failed=False
                     # Recheck the source immediately before publishing, after network latency.
                     latest, latest_runtime, _ = load_evidence(cur)
                     if not latest['audit']['ok'] or latest['account_halted'] or int(time.time()*1000)-latest['market_time_ms']>15000 or latest_runtime.get('policy_version') != runtime.get('policy_version'):
@@ -194,12 +200,19 @@ def run_cycle(conn, reviewer=request_review):
                                      active=dict(version=version, review_id=review_id, parent_version=runtime.get('policy_version', 0),
                                                  parent_policy=current, baseline=evidence['recent'], created_ms=now_ms), trial=summarize([]))
                 except Exception as error:
+                    if request_elapsed is None:request_elapsed=(time.perf_counter_ns()-request_started)/1e6
                     # Error type only: HTTP/DB exception strings can contain credentials or response bodies.
                     conn.rollback()
                     state.update(status='review_failed', last_error=type(error).__name__, summary='Review unavailable or invalid; current policy retained')
                     cur.execute('INSERT INTO supervisor_reviews(status,summary,metrics) VALUES(%s,%s,%s)',
                                 ('review_failed', state['summary']+' ('+type(error).__name__+')', Json(evidence)))
+                finally:
+                    record_latency(timings.setdefault('decision', {}),request_elapsed if request_elapsed is not None else (time.perf_counter_ns()-request_started)/1e6,failed=request_failed)
         write_state(cur, state)
+    record_latency(timings.setdefault('execution', {}),(time.perf_counter_ns()-cycle_started)/1e6)
+    # The cycle measurement includes its durable commit, but excludes this telemetry write.
+    with conn, conn.cursor(cursor_factory=RealDictCursor) as cur:
+        write_state(cur,state)
     return state
 
 

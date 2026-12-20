@@ -5,6 +5,7 @@ from unittest.mock import patch
 from supervisor.metrics import accounting_audit, evaluate_trial, paired_trades, summarize
 from supervisor.policy import validate, validate_review
 from supervisor.reviewer import request_review
+from supervisor.latency import record
 
 
 def baseline_policy():
@@ -14,6 +15,23 @@ def baseline_policy():
                             ai_confidence_min=.55, memory_weight=1, ai_profile='balanced'),
                 knowledge=dict(pulse_threshold=.25, recoil_threshold=.65, fast_ms=2000, slow_ms=15000,
                                vol_ms=10000, pulse_momentum_weight=.65, pulse_pressure_weight=.35, explore_size=.25), lesson='')
+
+
+class LatencyTests(unittest.TestCase):
+    def test_rolling_window_and_failure_count(self):
+        stats={}
+        for value in range(1,201):record(stats,value,failed=value==200)
+        self.assertEqual(stats['count'],200)
+        self.assertEqual(stats['window_count'],128)
+        self.assertEqual(stats['last_ms'],200)
+        self.assertEqual(stats['mean_ms'],136.5)
+        self.assertEqual(stats['p50_ms'],136)
+        self.assertEqual(stats['p95_ms'],194)
+        self.assertEqual(stats['failures'],1)
+        self.assertTrue(stats['last_failed'])
+        self.assertGreater(stats['observed_ms'],0)
+        with self.assertRaises(ValueError):record(stats,float('nan'))
+        with self.assertRaises(ValueError):record(stats,-1)
 
 
 class PolicyTests(unittest.TestCase):

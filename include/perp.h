@@ -36,6 +36,7 @@ typedef struct {
 typedef struct { double qty_step, tick_size, contract_size; } Instrument;
 typedef struct {
     uint64_t time_ms, received_ms;
+    uint64_t received_ns; /* Local monotonic receipt; never an exchange clock. */
     double bid, ask, bid_size, ask_size, mark, funding_hourly;
     bool suspended, post_only;
 } Tick;
@@ -46,6 +47,7 @@ typedef struct {
     int side;
     double confidence;
     uint64_t observed_ms, expires_ms;
+    uint64_t input_ns;
     bool valid;
 } Advice;
 typedef struct { uint64_t trades, wins; double net; } SkillMemory;
@@ -64,6 +66,7 @@ typedef struct {
     Agent entry_agent, decision_agent;
     AIInfluence ai_influence;
     uint64_t time_ms, decision_ns;
+    uint64_t execution_ns, ai_input_ns;
     int64_t policy_version;
     double price, qty, fee, net, equity, score;
     char reason[64];
@@ -72,6 +75,15 @@ typedef struct { char *data; size_t used, cap; } Buffer;
 typedef struct { CURL *curl; Buffer body; uint64_t request_ns; } Market;
 typedef struct { sqlite3 *db; PGconn *pg; int lock_fd; } Memory;
 typedef struct Stream Stream;
+#define LATENCY_WINDOW 128
+typedef struct {
+    uint64_t samples[LATENCY_WINDOW], count, last_ns, observed_ms;
+    unsigned used, next;
+} LatencyStats;
+typedef struct {
+    uint64_t started_ms;
+    LatencyStats decision, execution[3], persistence[3], trading[3], ai_signal_trading;
+} EngineLatency;
 typedef struct {
     pthread_t thread;
     pthread_mutex_t mutex;
@@ -82,6 +94,8 @@ typedef struct {
     Features features;
     double equity, realized;
     uint64_t entries, requests, failures;
+    uint64_t started_ms;
+    LatencyStats decision_latency;
     Advice advice;
     char context[16384];
     char skill_memory[2048];
@@ -127,7 +141,10 @@ int memory_report(const char *path);
 int pg_memory_open(Memory *m,const char *url,const char *source,const Config *c,Engine *e,char *err,size_t cap);
 int pg_memory_save(Memory *m,const Engine *e,const Tick *t,const Event *v);
 int pg_memory_report(const char *url);
-int pg_telemetry_save(Memory *m,const Engine *e,const Config *c,const Knowledge *k,const Tick *t,const Event *v,AIWorker *ai,uint64_t durable_ns);
+int pg_telemetry_save(Memory *m,const Engine *e,const Config *c,const Knowledge *k,const Tick *t,const Event *v,AIWorker *ai,uint64_t durable_ns,const EngineLatency *latencies);
+void latency_record(LatencyStats *stats,uint64_t duration_ns,uint64_t observed_ms);
+json_object *latency_json(const LatencyStats *stats);
+void latency_fill(EngineLatency *stats,const Event *v,const Tick *t,uint64_t committed_ns,uint64_t durable_ns,uint64_t observed_ms);
 json_object *policy_payload(const Config *c,const Knowledge *k);
 int policy_validate(const char *body,const Config *base,const Knowledge *base_k,Config *out,Knowledge *out_k,char *error,size_t cap);
 int policy_schema(PGconn *pg);

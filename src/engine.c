@@ -49,6 +49,7 @@ static double execution_price(const Tick *t,const Config *c,const Instrument *i,
     return side>0?ceil(px/i->tick_size)*i->tick_size:floor(px/i->tick_size)*i->tick_size;
 }
 static Event close_position(Engine *e,const Config *c,const Instrument *i,const Tick *t,const char *reason) {
+    uint64_t execution_start=monotonic_ns();
     Event v=idle(reason,t->time_ms); v.kind=2; v.side=-e->side; v.skill=e->entry_skill;
     v.entry_agent=agent_for_skill(e->entry_skill);v.decision_agent=AGENT_DETERMINISTIC;
     v.price=execution_price(t,c,i,v.side); v.qty=e->qty;
@@ -58,7 +59,7 @@ static Event close_position(Engine *e,const Config *c,const Instrument *i,const 
     e->balance+=gross-v.fee; e->fees+=v.fee; e->realized+=v.net;
     SkillMemory *m=&e->skills[e->entry_skill]; m->trades++; m->wins+=v.net>0; m->net+=v.net;
     e->side=0; e->qty=0; e->entry_price=0; e->entry_fee=0; e->trade_funding=0;
-    e->exits++; e->closed_ms=t->time_ms; v.equity=e->balance; return v;
+    e->exits++; e->closed_ms=t->time_ms; v.equity=e->balance;v.execution_ns=monotonic_ns()-execution_start;return v;
 }
 Event engine_step(Engine *e, const Config *c, const Knowledge *k,
                   const Instrument *i,const Tick *t,const Advice *a) {
@@ -120,6 +121,7 @@ Event engine_step(Engine *e, const Config *c, const Knowledge *k,
         else influence=AI_ALIGNED;
     }
     if(!side) return idle(c->ai&&!c->deterministic?"ai_waiting_or_hold":"no_signal",t->time_ms);
+    uint64_t execution_start=monotonic_ns();
     SkillMemory *m=&e->skills[skill];
     double learned=m->trades?clamp((double)(m->wins+1)/(double)(m->trades+2)*2,.5,1.25):1;
     learned=1+c->memory_weight*(learned-1);
@@ -136,5 +138,7 @@ Event engine_step(Engine *e, const Config *c, const Knowledge *k,
     v=idle(skill==EXPLORE?"bounded_exploration":"agent_entry",t->time_ms);
     v.kind=1;v.side=side;v.skill=skill;v.price=price;v.qty=qty;v.fee=fee;v.score=score;
     v.entry_agent=v.decision_agent=agent_for_skill(skill);v.ai_influence=influence;
-    v.equity=engine_equity(e,t->mark);return v;
+    v.equity=engine_equity(e,t->mark);v.execution_ns=monotonic_ns()-execution_start;
+    if(v.decision_agent==AGENT_AI&&a)v.ai_input_ns=a->input_ns;
+    return v;
 }

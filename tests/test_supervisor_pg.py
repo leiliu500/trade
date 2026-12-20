@@ -70,9 +70,13 @@ class LifecycleTests(unittest.TestCase):
 
     def test_trial_restart_evaluation_and_rollback(self):
         state=self.cycle();version=state['active']['version']
+        self.assertEqual(state['latency']['decision']['count'],1)
+        self.assertEqual(state['latency']['execution']['count'],1)
+        self.assertGreaterEqual(state['latency']['execution']['last_ms'],state['latency']['decision']['last_ms'])
         self.assertEqual(state['status'],'awaiting_application')
         self.assertEqual(self.cycle()['status'],'awaiting_application')
         self.assertEqual(self.calls,1)
+        self.assertEqual(self.cycle()['latency']['decision']['count'],1)
         self.ack(version)
         self.assertEqual(self.cycle()['status'],'evaluating')
         self.add_trades(20,version,-.15)
@@ -121,6 +125,8 @@ class LifecycleTests(unittest.TestCase):
             return review,usage
         state=run_cycle(self.conn,bad)
         self.assertEqual(state['status'],'review_failed')
+        self.assertEqual(state['latency']['decision']['failures'],1)
+        self.assertEqual(state['latency']['execution']['count'],1)
         with self.conn,self.conn.cursor() as cur:
             cur.execute('SELECT count(*) FROM policy_versions WHERE id>0')
             self.assertEqual(cur.fetchone()[0],0)

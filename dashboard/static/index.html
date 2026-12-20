@@ -43,6 +43,16 @@
       </div>
       <div class="execution-latest"><span>Latest fill</span><strong id="exec-latest">No fills recorded</strong></div>
     </section>
+    <section id="latency" class="panel latency-panel" aria-label="Latency by agent">
+      <div class="panel-head"><div><h3>Latency by agent</h3><p>Measured decision, execution, and trading times</p></div><span class="badge muted">LOCAL PAPER</span></div>
+      <div id="agent-latency" class="latency-cards"><p class="empty">Waiting for timing samples.</p></div>
+      <details class="latency-definitions"><summary>What these timings measure</summary>
+        <p><strong>Decision:</strong> deterministic rules and shared risk checks, excluding paper fills; for either AI, request start through validated response, including API/network time and failed attempts.</p>
+        <p><strong>Execution:</strong> local sizing and simulated fill work for the trading agents; the reviewer's full audit/review cycle through its database commit. <strong>Trading:</strong> local quote receipt through committed fill, including queueing, decision, execution, and database time. This is not exchange order latency.</p>
+        <p>Fill timings follow the agent that made the decision: all current exits belong to the deterministic agent, even for AI-owned positions. AI signal-to-fill additionally includes input queueing, inference, and waiting for an eligible entry. The reviewer does not trade.</p>
+        <p>Average and p95 use the latest 128 samples. Engine counters reset on engine restart; AI decision counters also reset when its policy reloads. Reviewer counters persist. Missing history is shown as awaiting a sample, never as zero.</p>
+      </details>
+    </section>
     <section class="metrics" aria-label="Account metrics">
       <article class="metric"><div class="metric-label">Account equity <span>↗</span></div><h2 id="equity">—</h2><div class="metric-foot"><span id="return">—</span><span>since start</span></div></article>
       <article class="metric"><div class="metric-label">Realized P&L <span>∑</span></div><h2 id="realized">—</h2><div class="metric-foot"><span id="fees">—</span><span>total fees</span></div></article>

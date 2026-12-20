@@ -207,8 +207,32 @@ static void test_adaptive_policy(void) {
     step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&a);CHECK(v.kind==1);CHECK(v.entry_agent==AGENT_AI);CHECK(v.side==-1);
     c.ai_confidence_min=.95;engine_init(&e,&c);step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&a);CHECK(v.entry_agent==AGENT_DETERMINISTIC);
 }
+static void test_latency(void) {
+    LatencyStats stats={0};CHECK(latency_json(&stats)==NULL);
+    for(unsigned n=1;n<=200;n++)latency_record(&stats,(uint64_t)n*NS_MS,1000+n);
+    json_object *o=latency_json(&stats);double value;
+    CHECK(json_number(o,"last_ms",&value));NEAR(value,200,1e-10);
+    CHECK(json_number(o,"mean_ms",&value));NEAR(value,136.5,1e-10);
+    CHECK(json_number(o,"p50_ms",&value));NEAR(value,136,1e-10);
+    CHECK(json_number(o,"p95_ms",&value));NEAR(value,194,1e-10);
+    CHECK(stats.count==200&&stats.used==128);json_object_put(o);
+    EngineLatency timings={0};Tick t={.received_ns=300*NS_MS};
+    Event v={.kind=1,.decision_agent=AGENT_AI,.entry_agent=AGENT_AI,.execution_ns=2*NS_MS,.ai_input_ns=100*NS_MS};
+    latency_fill(&timings,&v,&t,310*NS_MS,5*NS_MS,2000);
+    CHECK(timings.execution[AGENT_AI].count==1);CHECK(timings.persistence[AGENT_AI].last_ns==5*NS_MS);
+    CHECK(timings.trading[AGENT_AI].last_ns==10*NS_MS);CHECK(timings.ai_signal_trading.last_ns==210*NS_MS);
+    v.kind=2;v.decision_agent=AGENT_DETERMINISTIC;
+    latency_fill(&timings,&v,&t,320*NS_MS,6*NS_MS,3000);
+    CHECK(timings.execution[AGENT_DETERMINISTIC].count==1);CHECK(timings.execution[AGENT_AI].count==1);CHECK(timings.ai_signal_trading.count==1);
+    v.kind=0;latency_fill(&timings,&v,&t,330*NS_MS,6*NS_MS,4000);CHECK(timings.execution[AGENT_DETERMINISTIC].count==1);
+    v.kind=1;t.received_ns=0;latency_fill(&timings,&v,&t,330*NS_MS,6*NS_MS,4000);CHECK(timings.trading[AGENT_DETERMINISTIC].count==1);
+    setup();c.ai=true;c.deterministic=false;Engine e;engine_init(&e,&c);
+    Advice advice={.side=1,.confidence=.9,.observed_ms=1800000000000,.expires_ms=1800000030000,.input_ns=123,.valid=true};
+    step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&advice);CHECK(v.kind==1);CHECK(v.ai_input_ns==123);
+    v=step(&e,tick(3,50000),NULL);CHECK(v.kind==2);CHECK(v.ai_input_ns==0);
+}
 int main(void) {
     CHECK(curl_global_init(CURL_GLOBAL_DEFAULT)==0);
-    test_entries();test_accounting();test_bad_ticks();test_exits();test_ai();test_json_and_config();test_stream();test_memory();test_attribution();test_attribution_migration();test_costs_and_budget();test_adaptive_policy();
+    test_entries();test_accounting();test_bad_ticks();test_exits();test_ai();test_json_and_config();test_stream();test_memory();test_attribution();test_attribution_migration();test_costs_and_budget();test_adaptive_policy();test_latency();
     curl_global_cleanup();printf("PASS %u assertions: entries, toggles, costs, exits, risk, AI validation, data parsing, restart, atomic rollback\n",assertions);return 0;
 }

@@ -30,6 +30,12 @@ const base = process.env.DASHBOARD_URL || 'http://127.0.0.1:3001';
     assert.ok((await page.locator('#review-audit').textContent()).startsWith('Passed'));
     assert.ok((await page.locator('#review-settings').textContent()).includes('Pulse / recoil thresholds'));
     assert.ok(api.fills.every(f=>Number.isInteger(f.policy_version)));
+    assert.equal(await page.locator('.latency-card').count(),3);
+    assert.ok(api.runtime.agent_latency.deterministic.decision.count>0);
+    assert.ok(api.supervisor.state.latency.execution.count>0);
+    assert.ok((await page.locator('.latency-card.reviewer [data-metric="trading"]').textContent()).includes('N/A · reviewer does not trade'));
+    assert.ok((await page.locator('.latency-card.deterministic [data-metric="decision"] .latency-summary').textContent()).includes('p95'));
+    assert.ok(!JSON.stringify(api.supervisor.state.latency).includes('_samples_ms'));
     await page.locator('.review-history summary').click();
     assert.ok(await page.locator('#review-history .review-item').count()>0);
     await page.locator('#agent-filter').selectOption('ai');
@@ -109,7 +115,28 @@ const base = process.env.DASHBOARD_URL || 'http://127.0.0.1:3001';
     assert.equal(cells[2],'AI Agent');
     assert.ok(cells[3].includes('Deterministic Agent'));
     await attribution.close();
+
+    // Distinct agent/stage values, units, and absent history must not become shared or zero timings.
+    const timingPage=await context.newPage();
+    const metric=(last)=>({last_ms:last,mean_ms:last/2,p95_ms:last*2,count:10,window_count:10,observed_ms:Date.now()});
+    const timed={...api,runtime:{...api.runtime,agent_latency:{started_ms:Date.now(),
+      deterministic:{decision:metric(.004),execution:metric(.002),persistence:metric(3),trading:metric(5)},
+      ai:{decision:metric(1500),execution:metric(.003),persistence:metric(4),trading:metric(6),signal_to_fill:metric(20000),worker_started_ms:Date.now()}}},
+      supervisor:{...api.supervisor,state:{...api.supervisor.state,latency:{execution:metric(25),decision:metric(2000)}}}};
+    await timingPage.route('**/api/snapshot',route=>route.fulfill({json:timed}));
+    await timingPage.route('**/api/events',route=>route.fulfill({status:200,contentType:'text/event-stream',body:`retry: 60000\n\nevent: snapshot\ndata: ${JSON.stringify(timed)}\n\n`}));
+    await timingPage.goto(base);
+    await timingPage.waitForFunction(()=>document.querySelectorAll('.latency-card').length===3);
+    assert.equal(await timingPage.locator('.latency-card.deterministic [data-metric="decision"] .latency-value').textContent(),'4.00 µs');
+    assert.equal(await timingPage.locator('.latency-card.ai [data-metric="decision"] .latency-value').textContent(),'1.50 s');
+    assert.equal(await timingPage.locator('.latency-card.ai [data-metric="trading"] .latency-value').textContent(),'6.00 ms');
+    assert.equal(await timingPage.locator('.latency-card.ai [data-metric="signal_to_fill"] .latency-value').textContent(),'20.00 s');
+    assert.equal(await timingPage.locator('.latency-card.reviewer [data-metric="decision"] .latency-value').textContent(),'2.00 s');
+    await timingPage.evaluate(()=>{snapshot.runtime.agent_latency.ai.execution=null;snapshot.supervisor.state.latency.decision=null;renderAgentLatency();});
+    assert.equal(await timingPage.locator('.latency-card.ai [data-metric="execution"] .latency-value').textContent(),'—');
+    assert.ok((await timingPage.locator('.latency-card.reviewer [data-metric="decision"] .latency-summary').textContent()).includes('Awaiting'));
+    await timingPage.close();
     assert.deepEqual(errors,[]);
-    console.log('PASS browser: attribution, performance reconciliation, execution monitoring, live updates, filters, chart controls, CSV, mobile layout, offline and empty states.');
+    console.log('PASS browser: per-agent latency and units, missing samples, attribution, performance reconciliation, execution monitoring, live updates, filters, chart controls, CSV, mobile layout, offline and empty states.');
   } finally {await browser.close();}
 })().catch(error=>{console.error(error);process.exit(1);});

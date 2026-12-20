@@ -6,10 +6,17 @@ import unittest
 import urllib.error
 import urllib.request
 
-from server import SnapshotStore, agent_performance, encode, make_server
+from server import SnapshotStore, agent_performance, encode, make_server, public_supervisor_state
 
 
 class AttributionTest(unittest.TestCase):
+    def test_latency_exposes_summaries_without_raw_rolling_samples(self):
+        state={'status':'evaluating','latency':{'execution':{'last_ms':2,'count':2,'_samples_ms':[1,2]}}}
+        result=public_supervisor_state(state)
+        self.assertEqual(result['latency']['execution'],{'last_ms':2,'count':2})
+        self.assertEqual(state['latency']['execution']['_samples_ms'],[1,2])
+        self.assertEqual(public_supervisor_state({})['latency'],{})
+
     def test_ai_trade_with_deterministic_exit_is_not_double_counted(self):
         grouped = [dict(entry_agent='deterministic', entries=3, closed=2, wins=1, losses=1, breakeven=0, net_pnl=6., fees=.8, gross_profit=10., gross_loss=4.),
                    dict(entry_agent='ai', entries=1, closed=1, wins=0, losses=1, breakeven=0, net_pnl=-3., fees=.2, gross_profit=0., gross_loss=3.)]

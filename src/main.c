@@ -91,6 +91,7 @@ int main(int argc,char **argv) {
     if(curl_global_init(CURL_GLOBAL_DEFAULT))return 1;
     signal(SIGINT,on_signal);signal(SIGTERM,on_signal);setvbuf(stdout,NULL,_IOLBF,0);
     Engine e;engine_init(&e,&c);Market market={0};Memory memory={.lock_fd=-1};AIWorker ai={0};
+    EngineLatency latencies={.started_ms=realtime_ms()};
     Instrument instrument={.qty_step=.0001,.tick_size=1,.contract_size=1};FILE *input=NULL,*record=NULL;Stream *stream=NULL;
     const char *source=paper?"kraken-unified-ws-paper":input_path?"recorded-replay":"synthetic-replay";
     int status=1;uint64_t request_ns=0,decision_ns=0,durable_ns=0;bool opened=false;
@@ -164,12 +165,14 @@ int main(int argc,char **argv) {
         Config decision_config=c;
         if(!supervised_ready)decision_config.deterministic=decision_config.ai=false;
         uint64_t start=monotonic_ns();Event v=engine_step(&e,&decision_config,&k,&instrument,&t,&advice);decision_ns=monotonic_ns()-start;v.decision_ns=decision_ns;v.policy_version=policy_version;
-        if(!supervised_ready&&!e.side&&!v.kind&&!strcmp(v.reason,"no_signal"))snprintf(v.reason,sizeof(v.reason),"supervisor_unavailable");
+        latency_record(&latencies.decision,decision_ns>=v.execution_ns?decision_ns-v.execution_ns:0,realtime_ms());
+        if(!supervised_ready&&!e.side&&!v.kind&&!strcmp(v.reason,"agents_disabled"))snprintf(v.reason,sizeof(v.reason),"supervisor_unavailable");
         start=monotonic_ns();
         if(memory_save(&memory,&e,&t,&v)) {fprintf(stderr,"durable commit failed; stopped, uncommitted state will not be reused\n");status=1;break;}
-        durable_ns=monotonic_ns()-start;
+        uint64_t committed_ns=monotonic_ns();durable_ns=committed_ns-start;
+        latency_fill(&latencies,&v,&t,committed_ns,durable_ns,realtime_ms());
         if(memory.pg&&(v.kind||monotonic_ns()-last_telemetry_ns>=UINT64_C(1000000000))) {
-            if(pg_telemetry_save(&memory,&e,&c,&k,&t,&v,&ai,durable_ns))
+            if(pg_telemetry_save(&memory,&e,&c,&k,&t,&v,&ai,durable_ns,&latencies))
                 fprintf(stderr,"dashboard telemetry unavailable; account state remains committed\n");
             last_telemetry_ns=monotonic_ns();
         }

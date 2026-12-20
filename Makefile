@@ -3,7 +3,7 @@ CPPFLAGS += -Iinclude $(shell pkg-config --cflags libcurl json-c sqlite3 libpq l
 CFLAGS ?= -O3 -g
 CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
 LDLIBS += $(shell pkg-config --libs libcurl json-c sqlite3 libpq libwebsockets) -lm -lpthread
-CORE = src/config.c src/engine.c src/market.c src/ai.c src/memory.c src/postgres.c src/stream.c src/policy.c
+CORE = src/config.c src/engine.c src/market.c src/ai.c src/memory.c src/postgres.c src/stream.c src/policy.c src/latency.c
 
 .PHONY: all test sanitize replay bench paper clean
 all: build/perp

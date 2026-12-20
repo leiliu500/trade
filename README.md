@@ -20,6 +20,34 @@ decision, blocked decisions, paper entry/exit counts, the latest fill and its
 decision maker, and database/commit status. These are observed engine and
 database values, not inferred exchange order acknowledgements.
 
+The **Latency by agent** panel covers the Deterministic Agent, Trading AI Agent,
+and Reviewer AI Agent. Each metric shows its last sample, rolling mean and p95,
+sample count, and last measurement time. Rolling summaries use the latest 128
+samples, measured with monotonic clocks:
+
+- **Decision:** local rules/shared risk evaluation excluding paper fill work;
+  for the two AIs, request start through response validation, including network
+  time and failed attempts. The deterministic controller also checks AI entries.
+- **Execution:** local sizing and simulated fill calculation/account mutation,
+  excluding persistence. For the reviewer, the full audit/review cycle through
+  its database commit, excluding the separate timing telemetry write.
+- **Trading:** receipt of the complete local WebSocket quote at parsing start
+  through the committed paper fill. Includes parsing, local queueing, decision,
+  execution, and persistence; excludes transit before local receipt. AI entries
+  additionally show **AI signal → durable entry**, including its original input
+  quote's queueing, inference, and subsequent waiting for an eligible entry.
+- **Fill commit:** database persistence time for fills decided by that agent.
+  Policy request-to-application time is shown for the reviewer, including waiting
+  until flat; the reviewer's trading latency is **N/A** because it does not trade.
+
+Fill timings belong to the decision maker: deterministic entries and all current
+exits appear under Deterministic; AI-supplied entries appear under Trading AI.
+Aligned/disagreeing AI advice does not transfer ownership. No historical timing
+is fabricated: absent samples show a waiting state. Engine timing counters reset
+on restart; AI decision counters also reset on policy reload. Reviewer counters
+persist. These are instrumented wall-clock durations, not exchange order or pure
+CPU timings, and should be compared within the same stage and agent.
+
 Every fill now records its **entry agent**, **decision agent**, and **AI
 influence**. The dashboard displays the entry owner and exit decision maker
 separately, including in CSV exports. Pulse, recoil, and exploration belong to

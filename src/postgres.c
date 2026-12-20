@@ -87,7 +87,7 @@ int pg_memory_report(const char *url) {
     PQfinish(p);return rc;
 }
 
-int pg_telemetry_save(Memory *m,const Engine *e,const Config *c,const Knowledge *k,const Tick *t,const Event *v,AIWorker *ai,uint64_t durable_ns) {
+int pg_telemetry_save(Memory *m,const Engine *e,const Config *c,const Knowledge *k,const Tick *t,const Event *v,AIWorker *ai,uint64_t durable_ns,const EngineLatency *latencies) {
     if(!m->pg)return 0;
     json_object *o=json_object_new_object();
 #define NUM(key,value) json_object_object_add(o,key,json_object_new_double(value))
@@ -116,7 +116,21 @@ int pg_telemetry_save(Memory *m,const Engine *e,const Config *c,const Knowledge 
     INT("policy_version",v->policy_version);
     json_object_object_add(o,"effective_policy",policy_payload(c,k));
     json_object_object_add(o,"ai_model",json_object_new_string(c->ai_model));
+    json_object *timings=json_object_new_object(),*ai_timings=NULL;
+    json_object_object_add(timings,"started_ms",json_object_new_int64((int64_t)latencies->started_ms));
+    for(int agent=AGENT_DETERMINISTIC;agent<=AGENT_AI;agent++) {
+        json_object *row=json_object_new_object();
+        json_object_object_add(row,"decision",agent==AGENT_DETERMINISTIC?latency_json(&latencies->decision):NULL);
+        json_object_object_add(row,"execution",latency_json(&latencies->execution[agent]));
+        json_object_object_add(row,"persistence",latency_json(&latencies->persistence[agent]));
+        json_object_object_add(row,"trading",latency_json(&latencies->trading[agent]));
+        json_object_object_add(timings,agent_name(agent),row);if(agent==AGENT_AI)ai_timings=row;
+    }
+    json_object_object_add(ai_timings,"signal_to_fill",latency_json(&latencies->ai_signal_trading));
+    json_object_object_add(o,"agent_latency",timings);
     if(ai->started&&!pthread_mutex_trylock(&ai->mutex)) {
+        json_object_object_add(ai_timings,"decision",latency_json(&ai->decision_latency));
+        json_object_object_add(ai_timings,"worker_started_ms",json_object_new_int64((int64_t)ai->started_ms));
         INT("ai_requests",ai->requests);INT("ai_failures",ai->failures);
         BOOL("ai_advice_valid",ai->advice.valid);INT("ai_side",ai->advice.side);
         NUM("ai_confidence",ai->advice.confidence);INT("ai_expires_ms",ai->advice.expires_ms);
