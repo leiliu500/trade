@@ -1,0 +1,189 @@
+#include "perp.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <math.h>
+#include <unistd.h>
+
+static unsigned assertions;
+#define CHECK(x) do { assertions++; if(!(x)) {fprintf(stderr,"FAIL %s:%d: %s\n",__FILE__,__LINE__,#x);exit(1);} } while(0)
+#define NEAR(a,b,tol) CHECK(fabs((a)-(b))<(tol))
+static Config c;
+static Knowledge k;
+static Instrument instrument={.qty_step=.0001,.tick_size=1,.contract_size=1};
+static Tick tick(uint64_t n,double mid) {
+    uint64_t ms=UINT64_C(1800000000000)+n*1000;
+    return (Tick){.time_ms=ms,.received_ms=ms,.bid=mid-.5,.ask=mid+.5,.bid_size=1,.ask_size=1,.mark=mid,.funding_hourly=.00001};
+}
+static void setup(void) {config_defaults(&c);knowledge_defaults(&k);c.warmup=2;c.explore_ms=1000;c.cooldown_ms=1000;c.max_hold_ms=2000;}
+static Event step(Engine *e,Tick t,Advice *a) {return engine_step(e,&c,&k,&instrument,&t,a);}
+static Engine opened(void) {
+    Engine e;engine_init(&e,&c);Tick t=tick(0,50000);CHECK(step(&e,t,NULL).kind==0);
+    t=tick(1,50000);CHECK(step(&e,t,NULL).kind==1);CHECK(e.side==1);return e;
+}
+static void test_entries(void) {
+    setup();Engine e;engine_init(&e,&c);bool long_seen=false,short_seen=false;
+    for(unsigned n=0;n<30;n++) {Event v=step(&e,tick(n,50000),NULL);if(v.kind==1) {long_seen|=v.side==1;short_seen|=v.side==-1;CHECK(v.skill==EXPLORE);CHECK(v.qty>0);CHECK(v.qty*v.price<=c.order_usd);}}
+    CHECK(e.entries>0);CHECK(e.exits>0);CHECK(long_seen&&short_seen);
+    c.deterministic=false;c.ai=false;engine_init(&e,&c);
+    for(unsigned n=0;n<30;n++)CHECK(step(&e,tick(n,50000+100*n),NULL).kind==0);
+    CHECK(e.entries==0);
+    setup();c.explore=false;c.pulse=false;c.recoil=false;engine_init(&e,&c);
+    for(unsigned n=0;n<30;n++)CHECK(step(&e,tick(n,50000),NULL).kind==0);
+    CHECK(e.entries==0);
+}
+static void test_accounting(void) {
+    setup();Engine e=opened();double entry=e.entry_price,qty=e.qty,fee=e.entry_fee;
+    CHECK(entry>50000.5);NEAR(c.initial_balance-e.balance,fee,1e-9);
+    c.deterministic=false;c.ai=false;
+    Tick t=tick(3,50100);Event v=step(&e,t,NULL);CHECK(v.kind==2);CHECK(e.side==0);CHECK(v.side==-1);
+    double funding=qty*50000*.00001*2000/3600000;
+    NEAR(v.net,qty*(v.price-entry)-fee-v.fee-funding,1e-9);
+    NEAR(e.balance,c.initial_balance+v.net,1e-9);NEAR(e.realized,v.net,1e-9);NEAR(e.funding,funding,1e-12);
+    CHECK(e.skills[EXPLORE].trades==1);CHECK(e.skills[EXPLORE].wins==1);
+    setup();engine_init(&e,&c);for(unsigned n=0;n<=4;n++)step(&e,tick(n,50000),NULL);
+    CHECK(e.side==-1);double start=e.balance;
+    t=tick(5,49900);step(&e,t,NULL);CHECK(e.balance>start); /* Positive funding pays shorts. */
+    Event close=step(&e,tick(6,49900),NULL);CHECK(close.kind==2);CHECK(close.side==1);
+    NEAR(e.balance,c.initial_balance+e.realized,1e-8);
+}
+static void test_bad_ticks(void) {
+    setup();Engine e;engine_init(&e,&c);Tick t=tick(0,50000);
+    t.bid=NAN;CHECK(!tick_valid(&t,&c,0));CHECK(step(&e,t,NULL).kind==0);CHECK(e.ticks==0);
+    t=tick(0,50000);t.ask=t.bid-1;CHECK(!tick_valid(&t,&c,0));
+    t=tick(0,50000);t.received_ms+=10000;CHECK(!tick_valid(&t,&c,0));
+    t=tick(0,50000);t.time_ms+=10000;CHECK(!tick_valid(&t,&c,0));
+    t=tick(0,50000);t.ask_size=0;CHECK(!tick_valid(&t,&c,0));
+    t=tick(0,50000);t.funding_hourly=INFINITY;CHECK(!tick_valid(&t,&c,0));
+    t=tick(0,50000);step(&e,t,NULL);CHECK(step(&e,t,NULL).kind==0);CHECK(e.ticks==1);
+    t=tick(1,50000);t.suspended=true;CHECK(step(&e,t,NULL).kind==0);CHECK(e.entries==0);
+    t=tick(2,50000);t.post_only=true;CHECK(step(&e,t,NULL).kind==0);
+    t=tick(3,50000);t.ask+=100;CHECK(!strcmp(step(&e,t,NULL).reason,"spread_limit"));
+    t=tick(4,50000);t.ask_size=.0000001;CHECK(!strcmp(step(&e,t,NULL).reason,"size_or_margin_limit"));
+}
+static void test_exits(void) {
+    setup();Engine e=opened();Tick t=tick(2,49000);Event v=step(&e,t,NULL);CHECK(v.kind==2);CHECK(!strcmp(v.reason,"stop_loss"));CHECK(v.net<0);
+    setup();e=opened();t=tick(2,51000);v=step(&e,t,NULL);CHECK(v.kind==2);CHECK(!strcmp(v.reason,"take_profit"));CHECK(v.net>0);
+    setup();e=opened();t=tick(2,50000);t.ask=60000;c.deterministic=false;
+    t.time_ms+=1000;t.received_ms=t.time_ms;v=step(&e,t,NULL);CHECK(v.kind==2); /* Wide spread cannot veto closing. */
+    setup();e=opened();e.peak=e.balance*2;v=step(&e,tick(2,50000),NULL);CHECK(v.kind==2);CHECK(e.halted);CHECK(!strcmp(v.reason,"risk_limit"));
+    CHECK(step(&e,tick(10,50000),NULL).kind==0);
+    setup();e=opened();e.day_start_equity=e.balance*2;v=step(&e,tick(2,50000),NULL);CHECK(v.kind==2);CHECK(!strcmp(v.reason,"risk_limit"));
+    CHECK(step(&e,tick(10,50000),NULL).kind==0);
+    Tick tomorrow=tick(86400,50000);step(&e,tomorrow,NULL);CHECK(e.entries==2);
+}
+static void test_ai(void) {
+    setup();Advice a;
+    CHECK(advice_parse("{\"side\":\"long\",\"confidence\":0.8}",1800000000000,30000,&a));
+    CHECK(a.side==1&&a.valid);NEAR(a.confidence,.8,1e-12);
+    CHECK(!advice_parse("{\"side\":\"buy\",\"confidence\":0.8}",0,30000,&a));
+    CHECK(!advice_parse("{\"side\":\"long\",\"confidence\":1.8}",0,30000,&a));
+    CHECK(!advice_parse("{\"side\":\"long\",\"confidence\":\"0.8\"}",0,30000,&a));
+    CHECK(!advice_parse("{\"side\":\"long\",\"confidence\":NaN}",0,30000,&a));
+    CHECK(!advice_parse("{\"side\":\"long\",\"confidence\":0.8,\"size\":10000}",0,30000,&a));
+    CHECK(!advice_parse("{\"side\":\"long\",\"confidence\":0.8}garbage",0,30000,&a));
+    Engine e;c.deterministic=false;c.ai=true;engine_init(&e,&c);
+    CHECK(step(&e,tick(0,50000),NULL).kind==0);CHECK(step(&e,tick(1,50000),NULL).kind==0);
+    CHECK(advice_parse("{\"side\":\"short\",\"confidence\":0.8}",1800000000000,30000,&a));
+    Event v=step(&e,tick(2,50000),&a);CHECK(v.kind==1);CHECK(v.side==-1);CHECK(v.skill==AI_SKILL);
+    engine_init(&e,&c);step(&e,tick(0,50000),NULL);a.expires_ms=1;CHECK(step(&e,tick(2,50000),&a).kind==0);
+    a.expires_ms=1800000100000;a.observed_ms=1800000050000;CHECK(step(&e,tick(3,50000),&a).kind==0);
+    setup();c.ai=true;engine_init(&e,&c);step(&e,tick(0,50000),NULL);CHECK(step(&e,tick(1,50000),NULL).kind==1); /* AI outage does not veto deterministic. */
+    AIWorker worker;char err[128];strcpy(c.ai_key_env,"PERPLAB_TEST_MISSING_KEY");unsetenv(c.ai_key_env);CHECK(ai_start(&worker,&c,err,sizeof(err))<0);
+}
+static void test_json_and_config(void) {
+    setup();char err[256];CHECK(config_load(&c,"config/paper.json",err,sizeof(err))==0);CHECK(knowledge_load(&k,"knowledge/policy.json",err,sizeof(err))==0);
+    c.leverage=6;CHECK(config_validate(&c,err,sizeof(err))<0);c.leverage=2;strcpy(c.symbol,"BTCUSD");CHECK(config_validate(&c,err,sizeof(err))<0);
+    const char *body="{\"result\":\"success\",\"serverTime\":\"2026-12-20T18:13:01.649Z\",\"ticker\":{\"symbol\":\"PF_XBTUSD\",\"tag\":\"perpetual\",\"bid\":46753,\"ask\":46754,\"bidSize\":0.15,\"askSize\":0.1,\"markPrice\":46752,\"relativeFundingRate\":0.00000663,\"suspended\":false,\"postOnly\":false}}";
+    Tick t;CHECK(ticker_parse(body,"PF_XBTUSD",0,&t)==0);CHECK(t.time_ms==1797790381649);NEAR(t.ask,46754,.001);
+    CHECK(ticker_parse(body,"PF_ETHUSD",0,&t)<0);CHECK(ticker_parse("{}","PF_XBTUSD",0,&t)<0);
+    const char *inst="{\"result\":\"success\",\"instruments\":[{\"symbol\":\"PF_XBTUSD\",\"type\":\"flexible_futures\",\"tradeable\":true,\"suspended\":false,\"postOnly\":false,\"tickSize\":1,\"contractSize\":1,\"contractValueTradePrecision\":4}]}";
+    Instrument i;CHECK(instrument_parse(inst,"PF_XBTUSD",&i)==0);NEAR(i.qty_step,.0001,1e-12);CHECK(instrument_parse(inst,"PI_XBTUSD",&i)<0);
+}
+static void test_stream(void) {
+    Tick reference=tick(0,50000),t;
+    reference.suspended=true;
+    const char *body="{\"channel\":\"ticker\",\"type\":\"update\",\"data\":[{\"symbol\":\"PF_XBTUSD\",\"bid\":46753,\"ask\":46754,\"bid_qty\":0.15,\"ask_qty\":0.1,\"timestamp\":\"2026-12-20T18:13:01.649123Z\"}]}";
+    CHECK(stream_parse(body,"PF_XBTUSD",&reference,&t)==1);
+    CHECK(t.time_ms==UINT64_C(1797790381649));CHECK(t.received_ms>0);
+    NEAR(t.bid,46753,.001);NEAR(t.ask,46754,.001);NEAR(t.mark,46753.5,.001);
+    NEAR(t.bid_size,.15,1e-9);NEAR(t.ask_size,.1,1e-9);
+    CHECK(t.suspended);NEAR(t.funding_hourly,reference.funding_hourly,1e-12);
+    CHECK(stream_parse(body,"PF_ETHUSD",&reference,&t)==0);
+    CHECK(stream_parse("{\"channel\":\"heartbeat\"}","PF_XBTUSD",&reference,&t)==0);
+    CHECK(stream_parse("{\"success\":false,\"error\":\"invalid symbol\"}","PF_XBTUSD",&reference,&t)==-1);
+    CHECK(stream_parse("{\"channel\":\"ticker\",\"type\":\"update\",\"data\":[]}","PF_XBTUSD",&reference,&t)==-1);
+    CHECK(stream_parse("{\"channel\":\"ticker\",\"type\":\"update\",\"data\":[{\"symbol\":\"PF_XBTUSD\"}]}","PF_XBTUSD",&reference,&t)==-1);
+    CHECK(stream_parse("invalid JSON","PF_XBTUSD",&reference,&t)==-1);
+    char invalid[1024];snprintf(invalid,sizeof(invalid),"%s",body);
+    char *stamp=strstr(invalid,"2026-12-20");CHECK(stamp!=NULL);*stamp='x';
+    CHECK(stream_parse(invalid,"PF_XBTUSD",&reference,&t)==-1);
+}
+static void test_memory(void) {
+    setup();char path[]="/tmp/perplab-memory-XXXXXX";int fd=mkstemp(path);CHECK(fd>=0);close(fd);
+    char err[256];Memory m={.lock_fd=-1},other={.lock_fd=-1};Engine e;engine_init(&e,&c);
+    CHECK(memory_open(&m,path,"test",&c,&e,err,sizeof(err))==0);
+    Engine dummy;engine_init(&dummy,&c);CHECK(memory_open(&other,path,"test",&c,&dummy,err,sizeof(err))<0);
+    Tick t=tick(0,50000);Event v=step(&e,t,NULL);CHECK(memory_save(&m,&e,&t,&v)==0);
+    t=tick(1,50000);v=step(&e,t,NULL);CHECK(v.kind==1);CHECK(memory_save(&m,&e,&t,&v)==0);
+    memory_close(&m);Engine restored;engine_init(&restored,&c);
+    CHECK(memory_open(&m,path,"test",&c,&restored,err,sizeof(err))==0);
+    CHECK(memcmp(&e,&restored,sizeof(e))==0);CHECK(step(&restored,t,NULL).kind==0);CHECK(restored.entries==1);
+    t=tick(3,50000);v=step(&restored,t,NULL);CHECK(v.kind==2);
+    CHECK(sqlite3_exec(m.db,"CREATE TRIGGER reject_fill BEFORE INSERT ON fills BEGIN SELECT RAISE(FAIL,'test'); END;",NULL,NULL,NULL)==SQLITE_OK);
+    CHECK(memory_save(&m,&restored,&t,&v)<0);memory_close(&m);
+    engine_init(&restored,&c);CHECK(memory_open(&m,path,"test",&c,&restored,err,sizeof(err))==0);
+    CHECK(memcmp(&e,&restored,sizeof(e))==0); /* Failed transaction restores state and fills together. */
+    memory_close(&m);CHECK(memory_open(&m,path,"different-source",&c,&e,err,sizeof(err))<0);
+    unlink(path);char lock[256];snprintf(lock,sizeof(lock),"%s.lock",path);unlink(lock);
+}
+static void test_attribution(void) {
+    setup();c.deterministic=false;c.ai=true;Engine e;engine_init(&e,&c);Advice a;
+    CHECK(agent_for_skill(AI_SKILL)==AGENT_AI);CHECK(agent_for_skill(PULSE)==AGENT_DETERMINISTIC);CHECK(agent_for_skill(-1)==AGENT_UNKNOWN);
+    CHECK(advice_parse("{\"side\":\"short\",\"confidence\":0.8}",1800000000000,30000,&a));
+    step(&e,tick(0,50000),NULL);Tick t=tick(1,50000);Event v=step(&e,t,&a);
+    CHECK(v.kind==1);CHECK(v.entry_agent==AGENT_AI);CHECK(v.decision_agent==AGENT_AI);CHECK(v.ai_influence==AI_ENTRY_SIGNAL);
+    Memory m={.lock_fd=-1};Engine initial;engine_init(&initial,&c);char err[256];
+    CHECK(memory_open(&m,":memory:","attribution",&c,&initial,err,sizeof(err))==0);
+    CHECK(memory_save(&m,&e,&t,&v)==0);
+    c.ai=false;c.deterministic=false;t=tick(3,50000);v=step(&e,t,NULL);
+    CHECK(v.kind==2);CHECK(v.skill==AI_SKILL);CHECK(v.entry_agent==AGENT_AI);CHECK(v.decision_agent==AGENT_DETERMINISTIC);CHECK(v.ai_influence==AI_NONE);
+    CHECK(e.skills[AI_SKILL].trades==1);CHECK(e.skills[EXPLORE].trades==0);
+    CHECK(memory_save(&m,&e,&t,&v)==0);
+    sqlite3_stmt *s=NULL;CHECK(sqlite3_prepare_v2(m.db,"SELECT entry_agent,decision_agent,ai_influence FROM fills ORDER BY id",-1,&s,NULL)==SQLITE_OK);
+    CHECK(sqlite3_step(s)==SQLITE_ROW);CHECK(!strcmp((const char *)sqlite3_column_text(s,0),"ai"));CHECK(!strcmp((const char *)sqlite3_column_text(s,1),"ai"));CHECK(!strcmp((const char *)sqlite3_column_text(s,2),"entry_signal"));
+    CHECK(sqlite3_step(s)==SQLITE_ROW);CHECK(!strcmp((const char *)sqlite3_column_text(s,0),"ai"));CHECK(!strcmp((const char *)sqlite3_column_text(s,1),"deterministic"));CHECK(!strcmp((const char *)sqlite3_column_text(s,2),"none"));
+    sqlite3_finalize(s);memory_close(&m);
+    setup();c.ai=true;Engine baseline=opened();engine_init(&e,&c);step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&a);
+    CHECK(v.kind==1);CHECK(v.entry_agent==AGENT_DETERMINISTIC);CHECK(v.decision_agent==AGENT_DETERMINISTIC);CHECK(v.ai_influence==AI_REDUCED_SIZE);CHECK(v.qty<baseline.qty);
+    CHECK(advice_parse("{\"side\":\"long\",\"confidence\":0.8}",1800000000000,30000,&a));
+    engine_init(&e,&c);step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&a);
+    CHECK(v.entry_agent==AGENT_DETERMINISTIC);CHECK(v.ai_influence==AI_ALIGNED);NEAR(v.qty,baseline.qty,1e-10);
+}
+static void test_attribution_migration(void) {
+    setup();char path[]="/tmp/perplab-attribution-XXXXXX";int fd=mkstemp(path);CHECK(fd>=0);close(fd);
+    sqlite3 *db=NULL;CHECK(sqlite3_open(path,&db)==SQLITE_OK);
+    CHECK(sqlite3_exec(db,"CREATE TABLE fills(id INTEGER PRIMARY KEY,time_ms INTEGER,kind TEXT,side INTEGER,skill TEXT,price REAL,qty REAL,fee REAL,net REAL,reason TEXT); INSERT INTO fills(id,kind,skill,reason) VALUES(1,'open','ai','agent_entry'),(2,'close','ai','time_exit'),(3,'close','unrecognized','unknown_exit');",NULL,NULL,NULL)==SQLITE_OK);sqlite3_close(db);
+    Memory m={.lock_fd=-1};Engine e;engine_init(&e,&c);char err[256];
+    CHECK(memory_open(&m,path,"legacy",&c,&e,err,sizeof(err))==0);
+    sqlite3_stmt *s=NULL;CHECK(sqlite3_prepare_v2(m.db,"SELECT entry_agent,decision_agent,ai_influence FROM fills ORDER BY id",-1,&s,NULL)==SQLITE_OK);
+    CHECK(sqlite3_step(s)==SQLITE_ROW);CHECK(!strcmp((const char *)sqlite3_column_text(s,0),"ai"));CHECK(!strcmp((const char *)sqlite3_column_text(s,1),"ai"));
+    CHECK(sqlite3_step(s)==SQLITE_ROW);CHECK(!strcmp((const char *)sqlite3_column_text(s,0),"ai"));CHECK(!strcmp((const char *)sqlite3_column_text(s,1),"deterministic"));CHECK(!strcmp((const char *)sqlite3_column_text(s,2),"not_recorded"));
+    CHECK(sqlite3_step(s)==SQLITE_ROW);CHECK(!strcmp((const char *)sqlite3_column_text(s,0),"unknown"));CHECK(!strcmp((const char *)sqlite3_column_text(s,1),"unknown"));
+    sqlite3_finalize(s);memory_close(&m);
+    CHECK(memory_open(&m,path,"legacy",&c,&e,err,sizeof(err))==0);
+    CHECK(sqlite3_prepare_v2(m.db,"SELECT count(*) FROM fills",-1,&s,NULL)==SQLITE_OK);CHECK(sqlite3_step(s)==SQLITE_ROW);CHECK(sqlite3_column_int(s,0)==3);sqlite3_finalize(s);memory_close(&m);
+    unlink(path);char lock[256];snprintf(lock,sizeof(lock),"%s.lock",path);unlink(lock);
+}
+static void test_costs_and_budget(void) {
+    setup();Engine e;engine_init(&e,&c);e.skills[EXPLORE].trades=10;e.skills[EXPLORE].wins=10;
+    step(&e,tick(0,50000),NULL);Event v=step(&e,tick(1,50000),NULL);CHECK(v.kind==1);
+    CHECK(v.qty*v.price<=c.order_usd);CHECK(v.qty<=.1);NEAR(v.qty/instrument.qty_step,round(v.qty/instrument.qty_step),1e-9);
+    CHECK(v.price>=50000.5);CHECK(v.fee>0);
+    setup();c.fee_bps=0;c.slippage_bps=0;e=opened();v=step(&e,tick(3,50000),NULL);CHECK(v.kind==2);CHECK(v.net<0); /* Even zero fees pay spread. */
+}
+int main(void) {
+    CHECK(curl_global_init(CURL_GLOBAL_DEFAULT)==0);
+    test_entries();test_accounting();test_bad_ticks();test_exits();test_ai();test_json_and_config();test_stream();test_memory();test_attribution();test_attribution_migration();test_costs_and_budget();
+    curl_global_cleanup();printf("PASS %u assertions: entries, toggles, costs, exits, risk, AI validation, data parsing, restart, atomic rollback\n",assertions);return 0;
+}

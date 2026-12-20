@@ -1,23 +1,29 @@
 CC ?= cc
-PKGS := json-c zlib libcurl libpq libmicrohttpd libwebsockets
-FLAGS := -D_GNU_SOURCE -std=c11 -pedantic -Wall -Wextra -Werror -Icore $(shell pkg-config --cflags $(PKGS))
-LIBS := $(shell pkg-config --libs $(PKGS)) -lm -pthread
+CPPFLAGS += -Iinclude $(shell pkg-config --cflags libcurl json-c sqlite3 libpq libwebsockets)
 CFLAGS ?= -O3 -g
-MODEL := core/market.c core/portfolio.c core/signal.c core/micro.c core/research.c core/coordinator.c core/diagnostics.c core/render.c
-SERVICE := core/main.c core/socket.c core/service.c
+CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
+LDLIBS += $(shell pkg-config --libs libcurl json-c sqlite3 libpq libwebsockets) -lm -lpthread
+CORE = src/config.c src/engine.c src/market.c src/ai.c src/memory.c src/postgres.c src/stream.c
 
-.PHONY: all check sanitize
-all: meridian
-meridian: $(MODEL) $(SERVICE) core/desk.h core/control.inc core/agents.inc core/renewal.inc core/manual.inc
-	$(CC) $(FLAGS) $(CFLAGS) $(MODEL) $(SERVICE) -o $@ $(LIBS)
-offline: $(MODEL) core/main.c core/desk.h
-	$(CC) $(FLAGS) $(CFLAGS) -DOFFLINE $(MODEL) core/main.c -o $@ $(LIBS)
-verify: $(MODEL) checks/model.c core/desk.h
-	$(CC) $(FLAGS) $(CFLAGS) $(MODEL) checks/model.c -o $@ $(LIBS)
-verify-db: $(MODEL) core/service.c core/control.inc core/agents.inc core/renewal.inc core/manual.inc checks/model.c checks/research-db.c core/desk.h
-	$(CC) $(FLAGS) $(CFLAGS) $(MODEL) checks/research-db.c -o $@ $(LIBS)
-check: verify
-	./verify
-sanitize:
-	$(CC) $(FLAGS) -g -O1 -fno-omit-frame-pointer -fsanitize=address,undefined -no-pie $(MODEL) checks/model.c -o verify-san $(LIBS)
-	./verify-san
+.PHONY: all test sanitize replay bench paper clean
+all: build/perp
+build:
+	mkdir -p build
+build/perp: $(CORE) src/main.c include/perp.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CORE) src/main.c -o $@ $(LDLIBS)
+build/test: $(CORE) tests/test.c include/perp.h | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CORE) tests/test.c -o $@ $(LDLIBS)
+test: build/test build/perp
+	./build/test
+	./tests/cli.sh
+sanitize: | build
+	$(CC) $(CPPFLAGS) $(filter-out -O3,$(CFLAGS)) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer $(CORE) tests/test.c -o build/test-san $(LDLIBS)
+	ASAN_OPTIONS=detect_leaks=1 ./build/test-san
+replay: build/perp
+	./build/perp replay --db :memory:
+bench: build/perp
+	./build/perp bench
+paper: build/perp
+	./build/perp paper
+clean:
+	rm -rf build

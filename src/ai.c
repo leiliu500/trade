@@ -1,0 +1,93 @@
+#include "perp.h"
+#include <stdlib.h>
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+
+bool advice_parse(const char *body,uint64_t observed_ms,uint64_t ttl_ms,Advice *a) {
+    memset(a,0,sizeof(*a));json_object *r=json_parse_strict(body),*side=NULL;double confidence=0;bool ok=false;
+    if(!r||!json_object_is_type(r,json_type_object)||json_object_object_length(r)!=2||
+       !json_object_object_get_ex(r,"side",&side)||!json_object_is_type(side,json_type_string)||
+       !json_number(r,"confidence",&confidence)||confidence<0||confidence>1)goto done;
+    const char *s=json_object_get_string(side);
+    if(!strcmp(s,"long"))a->side=1;else if(!strcmp(s,"short"))a->side=-1;else if(strcmp(s,"hold"))goto done;
+    a->confidence=confidence;a->observed_ms=observed_ms;a->expires_ms=observed_ms+ttl_ms;a->valid=true;ok=true;
+done:if(r)json_object_put(r);return ok;
+}
+static json_object *message(const char *role,const char *content) {
+    json_object *o=json_object_new_object();json_object_object_add(o,"role",json_object_new_string(role));
+    json_object_object_add(o,"content",json_object_new_string(content));return o;
+}
+static void *worker(void *arg) {
+    AIWorker *w=arg;CURL *curl=curl_easy_init();Buffer b={0};uint64_t last=0;
+    if(!curl)return NULL;
+    for(;;) {
+        pthread_mutex_lock(&w->mutex);
+        while(!w->stop&&(!w->pending||(last&&monotonic_ns()-last<(uint64_t)w->config.ai_interval_ms*NS_MS))) {
+            struct timespec until;clock_gettime(CLOCK_REALTIME,&until);until.tv_sec++;
+            pthread_cond_timedwait(&w->cond,&w->mutex,&until);
+        }
+        if(w->stop) {pthread_mutex_unlock(&w->mutex);break;}
+        Tick tick=w->tick;Features f=w->features;double equity=w->equity,realized=w->realized;uint64_t entries=w->entries;
+        w->pending=false;w->requests++;pthread_mutex_unlock(&w->mutex);
+        last=monotonic_ns();
+        char snapshot[2048];snprintf(snapshot,sizeof(snapshot),
+            "Read-only tool results: {\"symbol\":\"%s\",\"time_ms\":%llu,\"mid\":%.10g,\"pressure\":%.8g,\"pulse\":%.8g,\"recoil\":%.8g,\"spread_bps\":%.8g,\"hourly_funding\":%.8g,\"paper_equity\":%.10g,\"realized_net\":%.10g,\"entries\":%llu}. Return only JSON with side and confidence.",
+            w->config.symbol,(unsigned long long)tick.time_ms,f.mid,f.pressure,f.pulse,f.recoil,f.spread_bps,tick.funding_hourly,equity,realized,(unsigned long long)entries);
+        json_object *root=json_object_new_object(),*messages=json_object_new_array(),*format=json_object_new_object();
+        json_object_object_add(root,"model",json_object_new_string(w->config.ai_model));
+        json_object_array_add(messages,message("system",w->context));json_object_array_add(messages,message("user",snapshot));
+        json_object_object_add(root,"messages",messages);
+        json_object_object_add(format,"type",json_object_new_string("json_object"));json_object_object_add(root,"response_format",format);
+        json_object_object_add(root,"max_completion_tokens",json_object_new_int(256));
+        const char *key=getenv(w->config.ai_key_env);char auth[4096];char err[128]={0};Advice advice={0};
+        bool ok=false;
+        if(key&&strlen(key)<sizeof(auth)-32&&!strpbrk(key,"\r\n")) {
+            snprintf(auth,sizeof(auth),"Authorization: Bearer %s",key);
+            struct curl_slist *headers=NULL;headers=curl_slist_append(headers,"Content-Type: application/json");headers=curl_slist_append(headers,auth);
+            if(!http_json(curl,&b,w->config.ai_url,json_object_to_json_string_ext(root,JSON_C_TO_STRING_PLAIN),headers,w->config.ai_timeout_ms,err,sizeof(err))) {
+                json_object *response=json_parse_strict(b.data),*choices=NULL,*msg=NULL,*content=NULL,*finish=NULL;
+                if(response&&json_object_object_get_ex(response,"choices",&choices)&&json_object_is_type(choices,json_type_array)&&json_object_array_length(choices)) {
+                    json_object *first=json_object_array_get_idx(choices,0);
+                    if(json_object_object_get_ex(first,"finish_reason",&finish)&&json_object_is_type(finish,json_type_string)&&!strcmp(json_object_get_string(finish),"stop")&&
+                       json_object_object_get_ex(first,"message",&msg)&&json_object_object_get_ex(msg,"content",&content)&&json_object_is_type(content,json_type_string))
+                        ok=advice_parse(json_object_get_string(content),tick.time_ms,(uint64_t)w->config.ai_ttl_ms,&advice);
+                }
+                if(response)json_object_put(response);
+            }
+            curl_slist_free_all(headers);memset(auth,0,sizeof(auth));
+        }
+        json_object_put(root);
+        pthread_mutex_lock(&w->mutex);
+        if(ok)w->advice=advice;else {w->failures++;w->advice.valid=false;}
+        pthread_mutex_unlock(&w->mutex);
+        if(!ok)fprintf(stderr,"AI advice unavailable; deterministic agent remains independent. %s\n",err);
+    }
+    free(b.data);curl_easy_cleanup(curl);return NULL;
+}
+int ai_start(AIWorker *w,const Config *c,char *error,size_t cap) {
+    memset(w,0,sizeof(*w));w->config=*c;if(!c->ai)return 0;
+    const char *key=getenv(c->ai_key_env);
+    if(!key||!key[0]||strlen(key)>4000||strpbrk(key,"\r\n")) {snprintf(error,cap,"AI enabled: set valid %s in environment",c->ai_key_env);return -1;}
+    char skill[8192],knowledge[4096];
+    if(read_text(c->ai_skill,skill,sizeof(skill))<0||read_text(c->knowledge,knowledge,sizeof(knowledge))<0) {snprintf(error,cap,"cannot read AI skill/knowledge");return -1;}
+    snprintf(w->context,sizeof(w->context),"%s\nKnowledge policy:\n%s",skill,knowledge);
+    if(pthread_mutex_init(&w->mutex,NULL))return -1;
+    if(pthread_cond_init(&w->cond,NULL)) {pthread_mutex_destroy(&w->mutex);return -1;}
+    if(pthread_create(&w->thread,NULL,worker,w)) {pthread_mutex_destroy(&w->mutex);pthread_cond_destroy(&w->cond);snprintf(error,cap,"cannot start AI worker");return -1;}
+    w->started=true;return 0;
+}
+void ai_submit(AIWorker *w,const Engine *e,const Tick *t) {
+    if(!w->started)return;
+    pthread_mutex_lock(&w->mutex);w->tick=*t;w->features=e->features;w->equity=engine_equity(e,t->mark);w->realized=e->realized;w->entries=e->entries;w->pending=true;pthread_cond_signal(&w->cond);pthread_mutex_unlock(&w->mutex);
+}
+Advice ai_latest(AIWorker *w) {
+    Advice a={0};if(!w->started)return a;
+    /* Never wait for the AI thread on the decision path. */
+    if(!pthread_mutex_trylock(&w->mutex)) {a=w->advice;pthread_mutex_unlock(&w->mutex);}return a;
+}
+void ai_stop(AIWorker *w) {
+    if(!w->started)return;
+    pthread_mutex_lock(&w->mutex);w->stop=true;pthread_cond_signal(&w->cond);pthread_mutex_unlock(&w->mutex);
+    pthread_join(w->thread,NULL);pthread_cond_destroy(&w->cond);pthread_mutex_destroy(&w->mutex);w->started=false;
+}

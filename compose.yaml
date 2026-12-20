@@ -1,51 +1,69 @@
-name: meridian
+name: perplab
 services:
-  ledger:
+  postgres:
     image: postgres:16-bookworm
-    environment:
-      POSTGRES_DB: meridian
-      POSTGRES_USER: meridian
-      POSTGRES_PASSWORD: ${LEDGER_PASSWORD:?Set LEDGER_PASSWORD in .env}
-    volumes:
-      - journal:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD","pg_isready","-U","meridian","-d","meridian"]
-      interval: 3s
-      timeout: 3s
-      retries: 20
     restart: unless-stopped
-    logging: &logs
-      driver: json-file
-      options: {max-size: "8m", max-file: "2"}
-  desk:
-    build: .
-    depends_on:
-      ledger: {condition: service_healthy}
-    ports: ["3001:3001"]
     environment:
-      PGHOST: ledger
-      PGUSER: meridian
-      PGDATABASE: meridian
-      PGPASSWORD: ${LEDGER_PASSWORD}
-      PAPER_USD: ${PAPER_USD:-10000}
-      MAX_USD: ${MAX_USD:-1000}
-      MAX_LEVERAGE: ${MAX_LEVERAGE:-2}
-      FUTURES_FEE_BP: ${FUTURES_FEE_BP:-5}
-      SLIPPAGE_BP: ${SLIPPAGE_BP:-1}
-      RISK_PCT: ${RISK_PCT:-0.2}
-      HALT_PCT: ${HALT_PCT:-3}
-      ORDER_DELAY_MS: ${ORDER_DELAY_MS:-120}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      RESEARCH_CONTROL_TOKEN: ${RESEARCH_CONTROL_TOKEN:?Set RESEARCH_CONTROL_TOKEN in .env}
+      POSTGRES_DB: perplab
+      POSTGRES_USER: perplab
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
-      - agent_secrets:/run/meridian
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U perplab -d perplab"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    stop_grace_period: 30s
+  system:
+    build: .
+    image: perplab-system:1
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PERPLAB_DATABASE_URL: postgresql://perplab:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/perplab
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY in .env}
+    command: ["paper", "--ai", "on", "--quiet"]
     read_only: true
-    mem_limit: 256m
-    stop_grace_period: 25s
-    restart: "no"
-    logging: *logs
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
+  dashboard:
+    build:
+      context: .
+      dockerfile: dashboard/Dockerfile
+    image: perplab-dashboard:1
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: perplab
+      PGUSER: perplab_dashboard
+      PGPASSWORD: ${DASHBOARD_DB_PASSWORD:-}
+    ports:
+      - "3001:8080"
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
 volumes:
-  journal: {}
-  agent_secrets: {}
+  postgres-data:
