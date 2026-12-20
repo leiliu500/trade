@@ -65,5 +65,39 @@ services:
       options:
         max-size: 10m
         max-file: "3"
+  supervisor:
+    image: perplab-dashboard:1
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      system:
+        condition: service_started
+    environment:
+      PGHOST: postgres
+      PGDATABASE: perplab
+      PGUSER: perplab_supervisor
+      PGPASSWORD: ${SUPERVISOR_DB_PASSWORD:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY in .env}
+      SUPERVISOR_MODEL: ${SUPERVISOR_MODEL:-gpt-4.1-mini}
+    command: ["python3", "-u", "-m", "supervisor.reviewer"]
+    healthcheck:
+      test: ["CMD", "python3", "-m", "supervisor.reviewer", "--health"]
+      interval: 30s
+      timeout: 10s
+      start_period: 90s
+      retries: 3
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 60s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
 volumes:
   postgres-data:

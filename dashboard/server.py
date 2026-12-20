@@ -16,7 +16,7 @@ from psycopg2.extras import RealDictCursor
 STATIC = Path(__file__).parent / 'static'
 INTERVAL = 2
 AGENT_LABELS = {'deterministic': 'Deterministic Agent', 'ai': 'AI Agent', 'unknown': 'Unattributed'}
-FILL_COLUMNS = "id,time_ms,kind,side,skill,price,qty,fee,net,reason,entry_agent,decision_agent,CASE WHEN kind='close' THEN decision_agent END AS exit_agent,ai_influence"
+FILL_COLUMNS = "id,time_ms,kind,side,skill,price,qty,fee,net,reason,entry_agent,decision_agent,CASE WHEN kind='close' THEN decision_agent END AS exit_agent,ai_influence,policy_version"
 PERFORMANCE_SQL = """SELECT entry_agent,
     count(*) FILTER (WHERE kind='open') AS entries,
     count(*) FILTER (WHERE kind='close') AS closed,
@@ -83,8 +83,20 @@ def read_snapshot(conn):
                        LEFT JOIN fills f ON f.time_ms=d.time_ms AND
                          ((d.kind=1 AND f.kind='open') OR (d.kind=2 AND f.kind='close')) ORDER BY d.id DESC''')
         decisions = cur.fetchall()
+        cur.execute('SELECT updated_at,payload FROM supervisor_state WHERE id=1')
+        supervisor = cur.fetchone()
+        cur.execute('SELECT id,created_at,status,summary,policy_version,evaluation FROM supervisor_reviews ORDER BY id DESC LIMIT 6')
+        reviews = cur.fetchall()
+        cur.execute('''SELECT v.id,v.parent_id,v.status,v.summary,v.payload,a.status AS application_status,a.applied_at
+                       FROM policy_control c JOIN policy_versions v ON v.id=c.version
+                       LEFT JOIN policy_applications a ON a.version=v.id WHERE c.id=1''')
+        policy = cur.fetchone()
+        cur.execute('SELECT count(*) AS count FROM supervisor_memory')
+        memories = cur.fetchone()['count']
     return dict(identity=identity, account=account, runtime=runtime['payload'] if runtime else {},
                 fills=fills, stats=stats, history=history, decisions=decisions,
+                supervisor=dict(state=supervisor['payload'] if supervisor else {}, updated_at=supervisor['updated_at'] if supervisor else None,
+                                reviews=reviews, requested_policy=policy, memories=memories),
                 agent_performance=agent_performance(performance_groups, exit_groups, account, fills[0] if fills else None))
 
 

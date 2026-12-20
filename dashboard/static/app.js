@@ -59,7 +59,7 @@ function render(data){
   badge('risk-status',a.halted?'HALTED':!finite(r.daily_loss)?'AWAITING TELEMETRY':daily!==null&&daily>=r.daily_loss*100?'DAILY LIMIT':'WITHIN LIMITS',a.halted?'bad':!finite(r.daily_loss)?'muted':daily!==null&&daily>=r.daily_loss*100?'warn':'good');
   badge('tick-count',`${n(r.ticks,0)} TICKS`);
   text('trade-summary',`${n(a.entries,0)} entries · ${n(a.exits,0)} exits`);
-  renderChart();renderFills();renderDecisions();renderPerformance();
+  renderChart();renderFills();renderDecisions();renderPerformance();renderSupervisor();
 }
 
 function refreshStatus(){
@@ -85,6 +85,7 @@ function refreshStatus(){
   text('holding-time',a?.side&&r.opened_ms?duration(Math.max(0,serverNow-r.opened_ms)):'—');
   const adviceFresh=r.ai_advice_valid&&r.ai_expires_ms>=serverNow;
   text('ai-advice',r.ai===false?'Disabled':adviceFresh?`${r.ai_side===1?'Long':r.ai_side===-1?'Short':'Hold'} · ${percent(r.ai_confidence*100,0)}`:r.ai_advice_valid?'Expired':'Awaiting advice');
+  renderSupervisorStatus();
   if(a){
     const active=transportFresh&&snapshot.database_ok&&age<=15000;
     badge('execution-status',!active?'STALE / DISCONNECTED':a.halted?'RISK HALTED':quoteFresh?'PROCESSING':'AWAITING FRESH QUOTE',!active?'warn':a.halted?'bad':quoteFresh?'good':'warn');
@@ -98,6 +99,36 @@ function refreshStatus(){
     text('exec-memory-detail',finite(r.durable_ms)?`Last commit ${n(r.durable_ms,3)} ms`:'Awaiting commit timing');
     const fill=snapshot.fills?.[0];
     text('exec-latest',fill?`${utc(fill.time_ms)} UTC · ${fill.kind==='open'?'Entry':'Exit'} · ${agentLabel(fill.decision_agent)}${fill.kind==='close'?' (exit rules)':''} · ${human(fill.reason)}`:'No fills recorded');
+  }
+}
+
+function renderSupervisorStatus(){
+  const s=snapshot?.supervisor,state=s?.state||{};
+  const stale=!s?.updated_at||now()-Date.parse(s.updated_at)>120000;
+  const status=stale?'REVIEWER OFFLINE':human(state.status).toUpperCase();
+  badge('review-status',status,stale||['review_failed','rollback_pending','audit_failed','rollback_rejected'].includes(state.status)?'warn':state.status==='retained'?'good':'muted');
+}
+function renderSupervisor(){
+  const s=snapshot.supervisor||{},state=s.state||{},active=state.active,c=snapshot.runtime?.effective_policy?.config||{};
+  renderSupervisorStatus();
+  text('review-summary',state.summary||'Waiting for the first performance review.');
+  text('review-audit',state.audit?state.audit.ok?`Passed · ${n(state.audit.closed,0)} closed`:'FAILED · updates paused':'Awaiting audit');
+  text('review-version',`v${snapshot.runtime?.policy_version||0}${s.requested_policy&&s.requested_policy.id!==snapshot.runtime?.policy_version?` · v${s.requested_policy.id} pending`:''}`);
+  const baseline=active?.baseline,trial=active?state.trial:state.last_trial;
+  const bps=value=>finite(value)?`${n(value,2)} bps`:'—';
+  text('review-baseline',bps(baseline?.net_bps));
+  text('review-trial',trial?`${bps(trial.net_bps)} · ${signed(trial.net)}`:'No trial yet');
+  text('review-sample',trial?`${n(trial.closed,0)} closed · minimum 20`:'Awaiting trial');
+  text('review-memory',`${n(s.memories||0,0)} observations`);
+  const k=snapshot.runtime?.effective_policy?.knowledge||{};
+  text('review-settings',c.ai_profile?`AI profile: ${human(c.ai_profile)} · Minimum confidence: ${percent(c.ai_confidence_min*100,0)} · Entry movement: ${n(c.min_move_bps,1)} bps · Maximum hold: ${duration(c.max_hold_ms)} · Exploration: ${c.explore?'enabled':'disabled'} · Feature input: ${c.tool_market_features?'on':'off'} · Skill memory: ${c.tool_skill_memory?'on':'off'} · Memory weight: ${n(c.memory_weight,2)} · Pulse / recoil thresholds: ${n(k.pulse_threshold,2)} / ${n(k.recoil_threshold,2)} · Momentum / pressure weights: ${n(k.pulse_momentum_weight,2)} / ${n(k.pulse_pressure_weight,2)}`:'Awaiting effective policy');
+  const history=$('review-history');history.replaceChildren();
+  for(const review of s.reviews||[]){
+    const row=document.createElement('div');row.className='review-item';
+    const title=document.createElement('strong');title.textContent=`${new Date(review.created_at).toLocaleString('en-GB',{timeZone:'UTC'})} UTC · ${human(review.status)}${review.policy_version?` · v${review.policy_version}`:''}`;
+    const summary=document.createElement('p');summary.textContent=review.summary;row.append(title,summary);
+    if(review.evaluation?.summary){const result=document.createElement('p');result.textContent=review.evaluation.summary;row.append(result);}
+    history.append(row);
   }
 }
 
@@ -177,14 +208,14 @@ $('equity-chart').addEventListener('pointerleave',()=>{$('chart-tip').hidden=tru
 function cell(value,className=''){const td=document.createElement('td');td.textContent=value;td.className=className;return td;}
 function renderFills(){
   const fills=snapshot.fills||[],filtered=fills.filter(f=>(filter==='all'||f.kind===filter)&&(agentFilter==='all'||f.entry_agent===agentFilter)),body=$('fills-body');body.replaceChildren();text('fill-count',n(filtered.length,0));
-  if(!filtered.length){const row=document.createElement('tr'),td=cell('No fills match this view.','empty');td.colSpan=11;row.append(td);body.append(row);}
+  if(!filtered.length){const row=document.createElement('tr'),td=cell('No fills match this view.','empty');td.colSpan=12;row.append(td);body.append(row);}
   for(const f of filtered.slice(0,visible)){
     const row=document.createElement('tr'),kind=cell(''),tag=document.createElement('span');tag.className=`badge ${f.kind==='open'?'good':'muted'}`;tag.textContent=f.kind==='open'?'ENTRY':'EXIT';kind.append(tag);
     const owner=cell(agentLabel(f.entry_agent),`agent-cell ${f.entry_agent==='ai'?'ai-owner':''}`);
     if(f.kind==='open'){const detail=document.createElement('small');detail.textContent=influenceLabel(f.ai_influence);owner.append(detail);}
     const exit=cell(f.kind==='close'?agentLabel(f.exit_agent):'—','agent-cell');
     if(f.kind==='close'&&f.exit_agent==='deterministic'){const detail=document.createElement('small');detail.textContent='Deterministic exit rules';exit.append(detail);}
-    row.append(cell(utc(f.time_ms),'time-cell'),kind,owner,exit,cell(f.side===1?'Buy':'Sell',f.side===1?'positive':'negative'),cell(human(f.skill)),cell(money(f.price),'num'),cell(n(f.qty,4),'num'),cell(money(f.fee,4),'num'),cell(f.kind==='close'?signed(f.net):'—',`num ${f.kind==='close'?(f.net>0?'positive':f.net<0?'negative':''):''}`),cell(human(f.reason)));
+    row.append(cell(utc(f.time_ms),'time-cell'),kind,owner,exit,cell(f.side===1?'Buy':'Sell',f.side===1?'positive':'negative'),cell(human(f.skill)),cell(money(f.price),'num'),cell(n(f.qty,4),'num'),cell(money(f.fee,4),'num'),cell(f.kind==='close'?signed(f.net):'—',`num ${f.kind==='close'?(f.net>0?'positive':f.net<0?'negative':''):''}`),cell(human(f.reason)),cell(`v${f.policy_version||0}`));
     row.firstChild.title=new Date(f.time_ms).toISOString();body.append(row);
   }
   $('show-more').hidden=filtered.length<=visible;text('show-more',`Show ${Math.min(20,Math.max(0,filtered.length-visible))} more fills`);

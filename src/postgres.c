@@ -20,6 +20,7 @@ int pg_memory_open(Memory *m,const char *url,const char *source,const Config *c,
     if(command(m->pg,"CREATE TABLE IF NOT EXISTS runtime(id INTEGER PRIMARY KEY CHECK(id=1),updated_at TIMESTAMPTZ NOT NULL,payload JSONB NOT NULL)"))goto dbfail;
     if(command(m->pg,"SET statement_timeout='5s'; SET idle_in_transaction_session_timeout='10s'; CREATE TABLE IF NOT EXISTS identity(id INTEGER PRIMARY KEY CHECK(id=1),version INTEGER NOT NULL,symbol TEXT NOT NULL,source TEXT NOT NULL,initial_balance DOUBLE PRECISION NOT NULL); CREATE TABLE IF NOT EXISTS state(id INTEGER PRIMARY KEY CHECK(id=1),payload BYTEA NOT NULL); CREATE TABLE IF NOT EXISTS decisions(id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,time_ms BIGINT,reason TEXT,kind INTEGER,decision_ns BIGINT,equity DOUBLE PRECISION); CREATE TABLE IF NOT EXISTS fills(id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,time_ms BIGINT,kind TEXT,side INTEGER,skill TEXT,price DOUBLE PRECISION,qty DOUBLE PRECISION,fee DOUBLE PRECISION,net DOUBLE PRECISION,reason TEXT); CREATE TABLE IF NOT EXISTS account(id INTEGER PRIMARY KEY CHECK(id=1),updated_at TIMESTAMPTZ,market_time_ms BIGINT,balance DOUBLE PRECISION,equity DOUBLE PRECISION,side INTEGER,qty DOUBLE PRECISION,entries BIGINT,exits BIGINT,fees DOUBLE PRECISION,funding DOUBLE PRECISION,realized_net DOUBLE PRECISION,halted BOOLEAN);"))goto dbfail;
     if(command(m->pg,"ALTER TABLE fills ADD COLUMN IF NOT EXISTS entry_agent TEXT NOT NULL DEFAULT 'unknown'; ALTER TABLE fills ADD COLUMN IF NOT EXISTS decision_agent TEXT NOT NULL DEFAULT 'unknown'; ALTER TABLE fills ADD COLUMN IF NOT EXISTS ai_influence TEXT NOT NULL DEFAULT 'not_recorded'; UPDATE fills SET entry_agent=CASE WHEN skill='ai' THEN 'ai' WHEN skill IN ('pulse','recoil','explore') THEN 'deterministic' ELSE 'unknown' END WHERE entry_agent='unknown'; UPDATE fills SET decision_agent=CASE WHEN kind='open' THEN entry_agent WHEN kind='close' AND reason IN ('stop_loss','take_profit','time_exit','risk_limit') THEN 'deterministic' ELSE 'unknown' END WHERE decision_agent='unknown';"))goto dbfail;
+    if(policy_schema(m->pg))goto dbfail;
     r=PQexec(m->pg,"SELECT version,symbol,source,initial_balance FROM identity WHERE id=1");
     if(PQresultStatus(r)!=PGRES_TUPLES_OK) {PQclear(r);goto dbfail;}
     if(PQntuples(r)) {
@@ -61,8 +62,9 @@ int pg_memory_save(Memory *m,const Engine *e,const Tick *t,const Event *v) {
         if(params(p,"INSERT INTO decisions(time_ms,reason,kind,decision_ns,equity) VALUES($1,$2,$3,$4,$5)",5,values))goto rollback;
     }
     if(v->kind) {
-        const char *values[]={stamp,v->kind==1?"open":"close",side,skill_name(v->skill),price,qty,fee,net,v->reason,agent_name(v->entry_agent),agent_name(v->decision_agent),ai_influence_name(v->ai_influence)};
-        if(params(p,"INSERT INTO fills(time_ms,kind,side,skill,price,qty,fee,net,reason,entry_agent,decision_agent,ai_influence) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",12,values))goto rollback;
+        char version[32];snprintf(version,sizeof(version),"%lld",(long long)v->policy_version);
+        const char *values[]={stamp,v->kind==1?"open":"close",side,skill_name(v->skill),price,qty,fee,net,v->reason,agent_name(v->entry_agent),agent_name(v->decision_agent),ai_influence_name(v->ai_influence),version};
+        if(params(p,"INSERT INTO fills(time_ms,kind,side,skill,price,qty,fee,net,reason,entry_agent,decision_agent,ai_influence,policy_version) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)",13,values))goto rollback;
     }
     char balance[64],position[16],position_qty[64],entries[32],exits[32],fees[64],funding[64],realized[64];
     snprintf(balance,sizeof(balance),"%.17g",e->balance);snprintf(position,sizeof(position),"%d",e->side);snprintf(position_qty,sizeof(position_qty),"%.17g",e->qty);
@@ -85,7 +87,7 @@ int pg_memory_report(const char *url) {
     PQfinish(p);return rc;
 }
 
-int pg_telemetry_save(Memory *m,const Engine *e,const Config *c,const Tick *t,const Event *v,AIWorker *ai,uint64_t durable_ns) {
+int pg_telemetry_save(Memory *m,const Engine *e,const Config *c,const Knowledge *k,const Tick *t,const Event *v,AIWorker *ai,uint64_t durable_ns) {
     if(!m->pg)return 0;
     json_object *o=json_object_new_object();
 #define NUM(key,value) json_object_object_add(o,key,json_object_new_double(value))
@@ -111,6 +113,8 @@ int pg_telemetry_save(Memory *m,const Engine *e,const Config *c,const Tick *t,co
     json_object_object_add(o,"entry_agent",json_object_new_string(e->side?agent_name(agent_for_skill(e->entry_skill)):"none"));
     json_object_object_add(o,"decision_agent",json_object_new_string(agent_name(v->decision_agent)));
     INT("event_kind",v->kind);
+    INT("policy_version",v->policy_version);
+    json_object_object_add(o,"effective_policy",policy_payload(c,k));
     json_object_object_add(o,"ai_model",json_object_new_string(c->ai_model));
     if(ai->started&&!pthread_mutex_trylock(&ai->mutex)) {
         INT("ai_requests",ai->requests);INT("ai_failures",ai->failures);

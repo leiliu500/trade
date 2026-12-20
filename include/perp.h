@@ -25,6 +25,9 @@ typedef struct {
     double initial_balance, order_usd, leverage, risk_fraction;
     double max_spread_bps, stop_bps, take_bps, fee_bps, slippage_bps;
     double max_drawdown, daily_loss, max_depth_fraction;
+    double min_move_bps, ai_confidence_min, memory_weight;
+    bool ai_priority, tool_market_features, tool_skill_memory, tool_costs;
+    char ai_profile[32], supervisor_lesson[1024], policy_knowledge[2048];
 } Config;
 typedef struct {
     double pulse_threshold, recoil_threshold, fast_ms, slow_ms, vol_ms;
@@ -61,6 +64,7 @@ typedef struct {
     Agent entry_agent, decision_agent;
     AIInfluence ai_influence;
     uint64_t time_ms, decision_ns;
+    int64_t policy_version;
     double price, qty, fee, net, equity, score;
     char reason[64];
 } Event;
@@ -80,6 +84,7 @@ typedef struct {
     uint64_t entries, requests, failures;
     Advice advice;
     char context[16384];
+    char skill_memory[2048];
 } AIWorker;
 
 uint64_t monotonic_ns(void);
@@ -122,7 +127,14 @@ int memory_report(const char *path);
 int pg_memory_open(Memory *m,const char *url,const char *source,const Config *c,Engine *e,char *err,size_t cap);
 int pg_memory_save(Memory *m,const Engine *e,const Tick *t,const Event *v);
 int pg_memory_report(const char *url);
-int pg_telemetry_save(Memory *m,const Engine *e,const Config *c,const Tick *t,const Event *v,AIWorker *ai,uint64_t durable_ns);
+int pg_telemetry_save(Memory *m,const Engine *e,const Config *c,const Knowledge *k,const Tick *t,const Event *v,AIWorker *ai,uint64_t durable_ns);
+json_object *policy_payload(const Config *c,const Knowledge *k);
+int policy_validate(const char *body,const Config *base,const Knowledge *base_k,Config *out,Knowledge *out_k,char *error,size_t cap);
+int policy_schema(PGconn *pg);
+int policy_read(Memory *m,bool restore,int64_t current,int64_t *version,char *body,size_t cap);
+int policy_ack(Memory *m,int64_t version,const char *status,const char *message);
+int policy_supervised_ready(Memory *m,int64_t version);
+int policy_store_baseline(Memory *m,const Config *c,const Knowledge *k);
 int stream_parse(const char *body,const char *symbol,const Tick *reference,Tick *tick);
 Stream *stream_start(const char *symbol,const Tick *reference);
 int stream_next(Stream *s,Tick *t);

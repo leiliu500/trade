@@ -108,10 +108,40 @@ int main(int argc,char **argv) {
             fprintf(record,"# perplab,%s,%.10g,%.10g\n",c.symbol,instrument.qty_step,instrument.tick_size);}
     }
     if(memory_open(&memory,c.db,source,&c,&e,err,sizeof(err))) {fprintf(stderr,"%s\n",err);goto cleanup;}opened=true;
+    Config base_config=c;Knowledge base_knowledge=k;int64_t policy_version=0;
+    if(paper&&memory.pg) {
+        if(policy_store_baseline(&memory,&c,&k)) {fprintf(stderr,"cannot record baseline policy\n");goto cleanup;}
+        char body[8192];int64_t restored=0;int found=policy_read(&memory,true,0,&restored,body,sizeof(body));
+        if(found<0||(found&&policy_validate(body,&base_config,&base_knowledge,&c,&k,err,sizeof(err)))) {fprintf(stderr,"cannot restore applied policy\n");goto cleanup;}
+        if(found)policy_version=restored;
+    }
     if(ai_start(&ai,&c,err,sizeof(err))) {fprintf(stderr,"%s\n",err);goto cleanup;}
     printf("PerpLab LOCAL PAPER source=%s symbol=%s deterministic=%s ai=%s qty_step=%.8g tick_size=%.8g resumed_entries=%llu\n",source,c.symbol,c.deterministic?"on":"off",c.ai?"on":"off",instrument.qty_step,instrument.tick_size,(unsigned long long)e.entries);
-    status=0;uint64_t last_tick_ns=monotonic_ns(),last_telemetry_ns=0;
+    status=0;uint64_t last_tick_ns=monotonic_ns(),last_telemetry_ns=0,last_policy_ns=0;bool supervised_ready=true;
     for(uint64_t n=0;!stop_requested&&(!steps||n<(uint64_t)steps);n++) {
+        if(paper&&memory.pg&&!e.side&&monotonic_ns()-last_policy_ns>=UINT64_C(5000000000)) {
+            char body[8192];int64_t proposed=0;last_policy_ns=monotonic_ns();
+            int found=policy_read(&memory,false,policy_version,&proposed,body,sizeof(body));
+            if(found<0) {fprintf(stderr,"policy lookup failed; stopping\n");status=1;break;}
+            if(found) {
+                Config candidate;Knowledge candidate_k;
+                if(policy_validate(body,&base_config,&base_knowledge,&candidate,&candidate_k,err,sizeof(err))) {
+                    if(policy_ack(&memory,proposed,"rejected",err)) {status=1;break;}
+                } else {
+                    ai_stop(&ai);
+                    if(ai_start(&ai,&candidate,err,sizeof(err))) {
+                        if(policy_ack(&memory,proposed,"rejected","AI worker could not start")||ai_start(&ai,&c,err,sizeof(err))) {status=1;break;}
+                    } else {
+                        if(policy_ack(&memory,proposed,"applied","Validated and applied while flat")) {status=1;break;}
+                        c=candidate;k=candidate_k;policy_version=proposed;last_telemetry_ns=0;
+                        printf("Supervisor policy %lld applied while flat; risk limits unchanged\n",(long long)policy_version);
+                    }
+                }
+            }
+            int ready=policy_supervised_ready(&memory,policy_version);
+            if(ready<0) {fprintf(stderr,"supervisor heartbeat lookup failed; stopping\n");status=1;break;}
+            supervised_ready=ready;
+        }
         Tick t;
         if(paper) {
             if(!stream_next(stream,&t)) {
@@ -131,12 +161,15 @@ int main(int argc,char **argv) {
             if(fprintf(record,"%llu,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n",(unsigned long long)t.time_ms,t.bid,t.ask,t.bid_size,t.ask_size,t.mark,t.funding_hourly)<0||fflush(record)) {fprintf(stderr,"recording write failed\n");status=1;break;}
         }
         Advice advice=ai_latest(&ai);
-        uint64_t start=monotonic_ns();Event v=engine_step(&e,&c,&k,&instrument,&t,&advice);decision_ns=monotonic_ns()-start;v.decision_ns=decision_ns;
+        Config decision_config=c;
+        if(!supervised_ready)decision_config.deterministic=decision_config.ai=false;
+        uint64_t start=monotonic_ns();Event v=engine_step(&e,&decision_config,&k,&instrument,&t,&advice);decision_ns=monotonic_ns()-start;v.decision_ns=decision_ns;v.policy_version=policy_version;
+        if(!supervised_ready&&!e.side&&!v.kind&&!strcmp(v.reason,"no_signal"))snprintf(v.reason,sizeof(v.reason),"supervisor_unavailable");
         start=monotonic_ns();
         if(memory_save(&memory,&e,&t,&v)) {fprintf(stderr,"durable commit failed; stopped, uncommitted state will not be reused\n");status=1;break;}
         durable_ns=monotonic_ns()-start;
         if(memory.pg&&(v.kind||monotonic_ns()-last_telemetry_ns>=UINT64_C(1000000000))) {
-            if(pg_telemetry_save(&memory,&e,&c,&t,&v,&ai,durable_ns))
+            if(pg_telemetry_save(&memory,&e,&c,&k,&t,&v,&ai,durable_ns))
                 fprintf(stderr,"dashboard telemetry unavailable; account state remains committed\n");
             last_telemetry_ns=monotonic_ns();
         }

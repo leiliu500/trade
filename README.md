@@ -59,11 +59,12 @@ For a new deployment or after recreating the PostgreSQL volume:
 docker-compose build system dashboard
 docker-compose up -d postgres system
 python3 dashboard/provision.py
-docker-compose up -d dashboard
+docker-compose up -d dashboard supervisor
 ```
 
-The provisioning script generates `DASHBOARD_DB_PASSWORD` locally if absent,
-keeps `.env` private, and grants SELECT only on dashboard tables. Run it after
+The provisioning script generates `DASHBOARD_DB_PASSWORD` and
+`SUPERVISOR_DB_PASSWORD` locally if absent, keeps `.env` private, and grants
+separate dashboard/read and supervisor/policy permissions. Run it after
 the updated engine initializes its schema. Existing account data is preserved.
 The dashboard build runs HTTP tests; the engine build runs its existing test and
 sanitizer suites. `tests/dashboard-browser.cjs` exercises a running dashboard
@@ -88,12 +89,83 @@ Stop without deleting persistent data:
 docker-compose stop
 ```
 
-The compose deployment enables both deterministic and AI agents. Change the
+The compose deployment enables both deterministic and AI agents. Initial settings use the
 `system.command` arguments in `compose.yaml` to configure them independently with
-`--deterministic on|off` and `--ai on|off`, then run `docker-compose up -d`.
+`--deterministic on|off` and `--ai on|off`. Once adaptive policies exist, the last
+applied policy is authoritative for adjustable settings and survives restarts.
 Disabling entries preserves position exits. Strategy and account settings live
 in `config/paper.json`; rebuild the image after changing bundled configuration.
 Changing the market or initial balance requires a separate database.
+
+## Automatic performance review
+
+See [the deployment performance audit](docs/performance-audit-2026-12-20.md) for
+measured results, initial trial settings, and completed verification.
+
+The separate **Performance review agent** audits fills against the account,
+reviews the latest forty closed trades by entry agent and skill, and can request
+one bounded policy trial. It does not place orders. The dashboard shows the
+accounting audit, active/pending policy versions, actual settings, trial sample,
+cost-inclusive returns, review history, and recorded observations. Every new
+fill and CSV row carries `policy_version`; historical fills are version 0.
+
+The loop is **audit → AI hypothesis → strict validation → paper trial → evaluate
+→ retain or restore**. Reviews use structured JSON and independent Python/C
+validation. A review can change at most four settings. It can adjust deterministic
+entry thresholds/skills, entry timing, AI confidence/priority and curated skill
+profiles, read-only market/skill-memory inputs, indicator knowledge, and memory
+weighting. Costs remain visible to the trading AI. The reviewer cannot change
+credentials, code, endpoints, order budgets, leverage, fee assumptions,
+stop/take thresholds, or account loss limits. Exit decisions remain deterministic.
+`memory_weight` scales the existing historical win-rate size adjustment; it
+does not retrain model weights or rewrite trading history. Reviewer observations
+and measured trial outcomes are appended to separate memory tables.
+
+Policy changes apply only while flat. The engine restarts its AI worker with the
+new profile/knowledge, acknowledges application, and restores the last applied
+version after a restart. During a trial, a missing reviewer heartbeat for over
+two minutes blocks further entries once flat; existing exit rules continue.
+The supervisor uses a session lock so only one reviewer can publish policies.
+Its database role can read performance and write policy/review records, but
+cannot modify fills, account balances, raw engine state, or policy applications.
+
+Reviews occur no more often than every five minutes. Policy changes are at least
+fifteen minutes apart, with at most six trials per rolling day. Each trial uses
+the prior forty completed trades as its recorded baseline. Retention requires:
+
+- At least twenty completed trades under the trial version.
+- Positive net P&L after simulated fees, slippage, spread and funding.
+- Net return per entry notional at least two basis points above baseline.
+- Mean per-trade net basis points minus twice its standard error above zero.
+
+Automatic restoration occurs after a $5 closed-trade loss, deterioration of more
+than two basis points after twenty trades, no completed trade for thirty minutes,
+or two hours without meeting retention criteria. The engine's fixed risk limits
+remain in force throughout. Rollbacks create a new version containing the exact
+parent policy; trial results remain in history. These heuristic checks are
+conservative paper filters, **not a statistical proof of improvement**: windows
+are sequential, market conditions change, samples are small, and repeated
+testing creates selection bias. AI API charges are tracked as tokens in review
+records but are not included in trading P&L.
+
+Stop automatic review and request the original baseline without erasing data:
+
+```sh
+docker-compose stop supervisor
+docker-compose run --rm --no-deps supervisor python3 -m supervisor.control restore-baseline
+```
+
+The restore waits for a flat position. Confirm the requested version is applied
+on the dashboard. To resume reviews, run `docker-compose up -d supervisor`.
+Stopping the reviewer alone leaves the last applied policy in place; an
+unfinished trial will stop opening positions when its heartbeat expires.
+
+Supervisor unit tests run in the dashboard image build. Database lifecycle
+tests use only connection-local temporary tables and mocked AI responses:
+
+```sh
+docker-compose run --rm --no-deps supervisor python3 test_supervisor_pg.py
+```
 
 ## Architecture
 

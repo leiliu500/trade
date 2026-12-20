@@ -4,7 +4,10 @@ WORKDIR /app
 COPY dashboard/server.py ./server.py
 COPY dashboard/static ./static
 COPY tests/test_dashboard.py ./test_dashboard.py
-RUN python3 -m unittest -v test_dashboard
+COPY supervisor ./supervisor
+COPY tests/test_supervisor.py ./test_supervisor.py
+COPY tests/test_supervisor_pg.py ./test_supervisor_pg.py
+RUN python3 -m unittest -v test_dashboard test_supervisor
 USER dashboard
 EXPOSE 8080
 HEALTHCHECK --interval=15s --timeout=5s --start-period=15s CMD python3 -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz', timeout=3)"

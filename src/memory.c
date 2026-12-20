@@ -8,9 +8,9 @@
 
 static int sql(sqlite3 *db,const char *s) {return sqlite3_exec(db,s,NULL,NULL,NULL)==SQLITE_OK?0:-1;}
 static int attribution_schema(sqlite3 *db) {
-    const char *names[]={"entry_agent","decision_agent","ai_influence"};
-    const char *changes[]={"ALTER TABLE fills ADD COLUMN entry_agent TEXT NOT NULL DEFAULT 'unknown'","ALTER TABLE fills ADD COLUMN decision_agent TEXT NOT NULL DEFAULT 'unknown'","ALTER TABLE fills ADD COLUMN ai_influence TEXT NOT NULL DEFAULT 'not_recorded'"};
-    for(unsigned n=0;n<3;n++) {
+    const char *names[]={"entry_agent","decision_agent","ai_influence","policy_version"};
+    const char *changes[]={"ALTER TABLE fills ADD COLUMN entry_agent TEXT NOT NULL DEFAULT 'unknown'","ALTER TABLE fills ADD COLUMN decision_agent TEXT NOT NULL DEFAULT 'unknown'","ALTER TABLE fills ADD COLUMN ai_influence TEXT NOT NULL DEFAULT 'not_recorded'","ALTER TABLE fills ADD COLUMN policy_version INTEGER NOT NULL DEFAULT 0"};
+    for(unsigned n=0;n<4;n++) {
         sqlite3_stmt *s=NULL;bool found=false;
         if(sqlite3_prepare_v2(db,"PRAGMA table_info(fills)",-1,&s,NULL)!=SQLITE_OK)return -1;
         int row;
@@ -72,13 +72,13 @@ int memory_save(Memory *m,const Engine *e,const Tick *t,const Event *v) {
     if(sqlite3_step(s)!=SQLITE_DONE)goto done;
     sqlite3_finalize(s);s=NULL;
     if(v->kind) {
-        if(sqlite3_prepare_v2(m->db,"INSERT INTO fills(time_ms,kind,side,skill,price,qty,fee,net,reason,entry_agent,decision_agent,ai_influence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)",-1,&s,NULL)!=SQLITE_OK)goto done;
+        if(sqlite3_prepare_v2(m->db,"INSERT INTO fills(time_ms,kind,side,skill,price,qty,fee,net,reason,entry_agent,decision_agent,ai_influence,policy_version) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",-1,&s,NULL)!=SQLITE_OK)goto done;
         sqlite3_bind_int64(s,1,(sqlite3_int64)v->time_ms);sqlite3_bind_text(s,2,v->kind==1?"open":"close",-1,SQLITE_STATIC);
         sqlite3_bind_int(s,3,v->side);sqlite3_bind_text(s,4,skill_name(v->skill),-1,SQLITE_STATIC);
         sqlite3_bind_double(s,5,v->price);sqlite3_bind_double(s,6,v->qty);sqlite3_bind_double(s,7,v->fee);sqlite3_bind_double(s,8,v->net);
         sqlite3_bind_text(s,9,v->reason,-1,SQLITE_TRANSIENT);
         sqlite3_bind_text(s,10,agent_name(v->entry_agent),-1,SQLITE_STATIC);sqlite3_bind_text(s,11,agent_name(v->decision_agent),-1,SQLITE_STATIC);
-        sqlite3_bind_text(s,12,ai_influence_name(v->ai_influence),-1,SQLITE_STATIC);if(sqlite3_step(s)!=SQLITE_DONE)goto done;
+        sqlite3_bind_text(s,12,ai_influence_name(v->ai_influence),-1,SQLITE_STATIC);sqlite3_bind_int64(s,13,v->policy_version);if(sqlite3_step(s)!=SQLITE_DONE)goto done;
         sqlite3_finalize(s);s=NULL;
     }
     if(sql(m->db,"COMMIT"))goto done;

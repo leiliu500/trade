@@ -39,6 +39,9 @@ void config_defaults(Config *c) {
     c->ai_ttl_ms=30000; c->ai_timeout_ms=5000;
     c->initial_balance=10000; c->order_usd=100; c->leverage=2; c->risk_fraction=.002;
     c->max_spread_bps=8; c->stop_bps=25; c->take_bps=40; c->fee_bps=5;
+    c->ai_confidence_min=.55;c->memory_weight=1;
+    c->tool_market_features=c->tool_skill_memory=c->tool_costs=true;
+    strcpy(c->ai_profile,"balanced");
     c->slippage_bps=1; c->max_drawdown=.05; c->daily_loss=.02; c->max_depth_fraction=.1;
 }
 int config_validate(const Config *c, char *error, size_t cap) {
@@ -60,6 +63,8 @@ int config_validate(const Config *c, char *error, size_t cap) {
     REQUIRE(c->ai_interval_ms>=1000&&c->ai_ttl_ms>=1000&&c->ai_timeout_ms>=100&&c->ai_timeout_ms<=30000,"invalid AI intervals");
     REQUIRE(c->ai_ttl_ms<=300000,"AI ttl must be <=300000 ms");
     REQUIRE(c->db[0]&&c->knowledge[0],"empty database or knowledge path");
+    REQUIRE(c->min_move_bps>=0&&c->min_move_bps<=30&&c->ai_confidence_min>=.55&&c->ai_confidence_min<=.95&&c->memory_weight>=0&&c->memory_weight<=1,"invalid adaptive policy bounds");
+    REQUIRE(!strcmp(c->ai_profile,"balanced")||!strcmp(c->ai_profile,"cost_selective")||!strcmp(c->ai_profile,"trend_following")||!strcmp(c->ai_profile,"mean_reversion"),"invalid AI skill profile");
     REQUIRE(!c->ai||(!strncmp(c->ai_url,"https://",8)&&c->ai_model[0]&&c->ai_key_env[0]),"AI requires HTTPS URL, model and key environment variable");
     return 0;
 #undef REQUIRE
@@ -75,12 +80,14 @@ int config_load(Config *c, const char *path, char *error, size_t cap) {
 #define BOOL(name) if(!strcmp(key,#name)) { matched=true; if(!json_object_is_type(v,json_type_boolean)) goto invalid; c->name=json_object_get_boolean(v); }
 #define NUM(name) if(!strcmp(key,#name)) { matched=true; if(!json_number(o,key,&c->name)) goto invalid; }
 #define INT(name) if(!strcmp(key,#name)) { matched=true; if(!json_object_is_type(v,json_type_int)||json_object_get_int64(v)<0||json_object_get_int64(v)>INT_MAX) goto invalid; c->name=json_object_get_int(v); }
-        STR(symbol) STR(db) STR(knowledge) STR(ai_skill) STR(ai_url) STR(ai_model) STR(ai_key_env)
+        STR(symbol) STR(db) STR(knowledge) STR(ai_skill) STR(ai_url) STR(ai_model) STR(ai_key_env) STR(ai_profile)
         BOOL(deterministic) BOOL(ai) BOOL(pulse) BOOL(recoil) BOOL(explore)
+        BOOL(ai_priority) BOOL(tool_market_features) BOOL(tool_skill_memory) BOOL(tool_costs)
         INT(poll_ms) INT(stale_ms) INT(warmup) INT(explore_ms) INT(cooldown_ms) INT(max_hold_ms)
         INT(ai_interval_ms) INT(ai_ttl_ms) INT(ai_timeout_ms)
         NUM(initial_balance) NUM(order_usd) NUM(leverage) NUM(risk_fraction) NUM(max_spread_bps)
         NUM(stop_bps) NUM(take_bps) NUM(fee_bps) NUM(slippage_bps) NUM(max_drawdown) NUM(daily_loss) NUM(max_depth_fraction)
+        NUM(min_move_bps) NUM(ai_confidence_min) NUM(memory_weight)
 #undef STR
 #undef BOOL
 #undef NUM

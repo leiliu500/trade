@@ -182,8 +182,33 @@ static void test_costs_and_budget(void) {
     CHECK(v.price>=50000.5);CHECK(v.fee>0);
     setup();c.fee_bps=0;c.slippage_bps=0;e=opened();v=step(&e,tick(3,50000),NULL);CHECK(v.kind==2);CHECK(v.net<0); /* Even zero fees pay spread. */
 }
+static void test_adaptive_policy(void) {
+    config_defaults(&c);knowledge_defaults(&k);c.ai=true;
+    Config out;Knowledge out_k;char err[256];
+    json_object *payload=policy_payload(&c,&k),*cfg=NULL,*knowledge=NULL;
+    CHECK(policy_validate(json_object_to_json_string(payload),&c,&k,&out,&out_k,err,sizeof(err))==0);
+    json_object_object_get_ex(payload,"config",&cfg);json_object_object_get_ex(payload,"knowledge",&knowledge);
+    json_object_object_add(cfg,"max_hold_ms",json_object_new_int(180000));
+    json_object_object_add(cfg,"min_move_bps",json_object_new_double(5));
+    CHECK(policy_validate(json_object_to_json_string(payload),&c,&k,&out,&out_k,err,sizeof(err))==0);
+    CHECK(out.max_hold_ms==180000);NEAR(out.order_usd,c.order_usd,1e-10);NEAR(out.stop_bps,c.stop_bps,1e-10);NEAR(out.leverage,c.leverage,1e-10);
+    json_object_object_add(cfg,"order_usd",json_object_new_double(99999));
+    CHECK(policy_validate(json_object_to_json_string(payload),&c,&k,&out,&out_k,err,sizeof(err))!=0);json_object_object_del(cfg,"order_usd");
+    json_object_object_add(cfg,"tool_costs",json_object_new_boolean(false));
+    CHECK(policy_validate(json_object_to_json_string(payload),&c,&k,&out,&out_k,err,sizeof(err))!=0);json_object_object_add(cfg,"tool_costs",json_object_new_boolean(true));
+    json_object_object_add(knowledge,"slow_ms",json_object_new_double(100));
+    CHECK(policy_validate(json_object_to_json_string(payload),&c,&k,&out,&out_k,err,sizeof(err))!=0);json_object_put(payload);
+    setup();c.min_move_bps=5;Engine e;engine_init(&e,&c);
+    step(&e,tick(0,50000),NULL);Event v=step(&e,tick(1,50000),NULL);CHECK(v.kind==0);CHECK(!strcmp(v.reason,"movement_below_entry_threshold"));
+    setup();e=opened();c.min_move_bps=30;c.ai_confidence_min=.95;
+    v=step(&e,tick(3,50000),NULL);CHECK(v.kind==2); /* Entry tuning never disables exits. */
+    setup();c.ai=true;c.ai_priority=true;engine_init(&e,&c);
+    Advice a={.side=-1,.confidence=.9,.observed_ms=1800000000000,.expires_ms=1800000030000,.valid=true};
+    step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&a);CHECK(v.kind==1);CHECK(v.entry_agent==AGENT_AI);CHECK(v.side==-1);
+    c.ai_confidence_min=.95;engine_init(&e,&c);step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&a);CHECK(v.entry_agent==AGENT_DETERMINISTIC);
+}
 int main(void) {
     CHECK(curl_global_init(CURL_GLOBAL_DEFAULT)==0);
-    test_entries();test_accounting();test_bad_ticks();test_exits();test_ai();test_json_and_config();test_stream();test_memory();test_attribution();test_attribution_migration();test_costs_and_budget();
+    test_entries();test_accounting();test_bad_ticks();test_exits();test_ai();test_json_and_config();test_stream();test_memory();test_attribution();test_attribution_migration();test_costs_and_budget();test_adaptive_policy();
     curl_global_cleanup();printf("PASS %u assertions: entries, toggles, costs, exits, risk, AI validation, data parsing, restart, atomic rollback\n",assertions);return 0;
 }

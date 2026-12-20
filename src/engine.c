@@ -100,6 +100,7 @@ Event engine_step(Engine *e, const Config *c, const Knowledge *k,
     if(e->ticks<(uint64_t)c->warmup) return idle("warmup",t->time_ms);
     if(e->features.spread_bps>c->max_spread_bps) {e->blocked++;return idle("spread_limit",t->time_ms);}
     if(e->closed_ms&&t->time_ms-e->closed_ms<(uint64_t)c->cooldown_ms) return idle("cooldown",t->time_ms);
+    if(fabs(e->features.mid-e->features.slow)/e->features.mid*10000<c->min_move_bps) {e->blocked++;return idle("movement_below_entry_threshold",t->time_ms);}
     int side=0,skill=-1; double score=0,scale=1;AIInfluence influence=AI_NONE;
     bool fresh_ai=c->ai&&a&&a->valid&&a->observed_ms<=t->received_ms&&a->expires_ms>=t->received_ms&&
         a->observed_ms<=t->time_ms&&t->time_ms-a->observed_ms<=(uint64_t)c->ai_ttl_ms;
@@ -113,14 +114,15 @@ Event engine_step(Engine *e, const Config *c, const Knowledge *k,
             skill=EXPLORE; scale=k->explore_size;
         }
     }
-    if(fresh_ai&&a->side&&a->confidence>=.55) {
-        if(!side) {side=a->side;skill=AI_SKILL;score=side*a->confidence;influence=AI_ENTRY_SIGNAL;}
+    if(fresh_ai&&a->side&&a->confidence>=c->ai_confidence_min) {
+        if(!side||c->ai_priority) {side=a->side;skill=AI_SKILL;score=side*a->confidence;scale=1;influence=AI_ENTRY_SIGNAL;}
         else if(side!=a->side) {scale*=.5;influence=AI_REDUCED_SIZE;} /* Disagreement reduces size; AI cannot veto risk exits. */
         else influence=AI_ALIGNED;
     }
     if(!side) return idle(c->ai&&!c->deterministic?"ai_waiting_or_hold":"no_signal",t->time_ms);
     SkillMemory *m=&e->skills[skill];
     double learned=m->trades?clamp((double)(m->wins+1)/(double)(m->trades+2)*2,.5,1.25):1;
+    learned=1+c->memory_weight*(learned-1);
     double price=execution_price(t,c,i,side);
     double budget=fmin(c->order_usd*scale*learned,equity*c->leverage*.5);
     double risk_cost=(c->stop_bps+2*c->fee_bps+2*c->slippage_bps)/10000;
