@@ -11,7 +11,7 @@ static const char *const families[FAMILIES]={"microstructure","trend","breakout"
 static const int horizons[HORIZONS]={30,90,180,300,900};
 static double bounded(double x){return isfinite(x)?fmin(1,fmax(-1,x)):0;}
 static bool beats(Score,Score,const Limits *);
-static bool trained(const Study *s,const Limits *cfg){
+bool training_qualified(const Study *s,const Limits *cfg){
     return s->model.hold_s&&s->labels>=300&&s->train.valid&&s->train.trades>=12&&
         s->train.active_blocks==4&&s->train.net>cfg->deposit*s->train.drawdown/100;
 }
@@ -46,7 +46,7 @@ bool publish_study(Desk *d,int i,const Study *s){
     if(s->approved){
         const Model *m=&s->model;
         if(!same_contract(&s->contract,&p->contract)||!s->validated||!s->tested||s->tested!=s->through||s->split>=s->tested||
-           !trained(s,&d->cfg)||
+           !training_qualified(s,&d->cfg)||
            !beats(s->test[0],s->baseline[0],&d->cfg)||!beats(s->test[1],s->baseline[1],&d->cfg)||
            !beats(s->stress[0],s->stress_baseline[0],&d->cfg)||
            !beats(s->stress[1],s->stress_baseline[1],&d->cfg)||
@@ -367,7 +367,7 @@ void research_diagnosed(const Frame *v,int n,const Instrument *c,Limits cfg,cons
             }
         }
     }
-    out->reason=train<TRAIN_ROWS?"Training preview":trained(out,&cfg)?
+    out->reason=train<TRAIN_ROWS?"Training preview":training_qualified(out,&cfg)?
         "Awaiting unseen data":"Training activity or profit failed";
     if(n==BATCH_ROWS) validate_model(v,c,cfg,out);
 }
@@ -379,7 +379,7 @@ void validate_model(const Frame *v,const Instrument *c,Limits cfg,Study *out){
     if(out->through-v[0].now>BATCH_ROWS*1250LL){
         out->reason="Insufficient feed coverage";return;
     }
-    if(!trained(out,&cfg)){
+    if(!training_qualified(out,&cfg)){
         out->reason="Insufficient training evidence";return;
     }
     // Only the single training winner can see these two disjoint blocks.

@@ -89,6 +89,46 @@ static void manual_database(void){
     PGresult *rows=PQexec(hub.db,"SELECT count(*) FROM manual_journal WHERE detail->>'request_id'='manual-db-entry-01'");
     assert(PQresultStatus(rows)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(rows,0,0),"2"));PQclear(rows);
 }
+static void reject_without_waiting(Time start){
+    Batch *b=calloc(1,sizeof *b);assert(b);
+    for(int e=0;e<ENGINES;e++){b->successful[e]=true;b->checkpoint[e]=TRAIN_ROWS;}
+    assert(failed_training(b));
+    b->preview[0]=hub.outcome[0][0]; // Qualified BTC fixture from the prior test.
+    assert(training_qualified(&b->preview[0],&hub.limits)&&!failed_training(b));
+    b->preview[0]=(Study){0};b->successful[1]=false;
+    assert(!failed_training(b)); // An unavailable provider is not a failed strategy.
+    b->successful[1]=true;
+    atomic_store(&hub.enabled[0],false);atomic_store(&hub.enabled[1],false);
+    assert(!failed_training(b));
+    atomic_store(&hub.enabled[0],true);atomic_store(&hub.enabled[1],true);
+    restart(b);
+    // New temporary run, same compatible frames, no fitting evidence.
+    // Durable LLM plans from earlier fixtures replay without network requests.
+    snprintf(hub.run,sizeof hub.run,"103");
+    assert(command("DELETE FROM coordinator_windows WHERE symbol='PF_XBTUSD'",0,NULL));
+    assert(command("UPDATE research_frames SET frame=jsonb_set(frame,'{eligible}','false') WHERE symbol='PF_XBTUSD'",0,NULL));
+    assert(research_step(hub.db,0,b)&&b->count==900);
+    assert(research_step(hub.db,0,b)&&b->count==3600);
+    assert(research_step(hub.db,0,b)&&b->count==7200);
+    assert(research_step(hub.db,0,b)&&!b->count);
+    Time boundary=start+(TRAIN_ROWS-1)*1000LL;
+    assert(b->cursor==boundary);
+    for(int e=0;e<ENGINES;e++){
+        const Study *out=&hub.outcome[e][0];
+        assert(out->tested==boundary&&out->rows==TRAIN_ROWS&&!out->approved&&!out->validated);
+        assert(strstr(out->reason,"next experiment"));
+    }
+    PGresult *r=PQexec(hub.db,"SELECT count(*),count(*) FILTER (WHERE (result->>'tested')::bigint>0) "
+        "FROM coordinator_trials WHERE run=103 AND symbol='PF_XBTUSD'");
+    assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"8")&&!strcmp(PQgetvalue(r,0,1),"2"));PQclear(r);
+    // A restart advances only past failed training, leaving the unused later
+    // data available for the next experiment. Disable LLM before its new plan.
+    restart(b);atomic_store(&hub.enabled[1],false);
+    assert(research_step(hub.db,0,b)&&b->count==900&&b->frames[0].now==boundary+1000);
+    assert(!hub.progress[0][0].tested&&!hub.progress[0][0].approved);
+    atomic_store(&hub.enabled[1],true);
+    restart(b);free(b);
+}
 int main(void){
     Desk d=fresh();
     Json *tool_schema=research_tools();
@@ -189,6 +229,7 @@ int main(void){
     }
     r=PQexec(hub.db,"SELECT count(*) FROM agent_calls");
     assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"0"));PQclear(r);
+    reject_without_waiting(start);
     // An exhausted budget must fail before any network call, even with a key.
     Control limited=hub.control;limited.daily_calls=0;
     Json *request=json_object_new_object(),*audit=json_object_new_object();

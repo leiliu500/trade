@@ -261,6 +261,7 @@ enum ManualAction { MANUAL_BUY,MANUAL_SELL,MANUAL_CLOSE,MANUAL_CANCEL };
 typedef struct {double units,entry,exit,entry_fee,roundtrip_usd,cost_bp;} ManualQuote;
 bool manual_quote(const Desk *,int,int,double,ManualQuote *);
 const char *manual_order(Desk *,int,int,double,const char *);
+bool training_qualified(const Study *,const Limits *);
 void validate_model(const Frame *,const Instrument *,Limits,Study *);
 Json *study_json(const Study *);
 bool using_model(const Pair *,Time);

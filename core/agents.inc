@@ -243,7 +243,10 @@ static bool record_trial(PGconn *db,int e,int i,const Batch *b,Study *s,bool eva
     const char *args[]={hub.run,engines[e],symbols[i],first,through,rev,b->context,
         json_object_to_json_string_ext(doc,JSON_C_TO_STRING_PLAIN)};
     PGresult *r=PQexecParams(db,"INSERT INTO coordinator_trials(run,engine,symbol,first_ms,through_ms,revision,context,result) "
-        "VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb) ON CONFLICT DO NOTHING",8,NULL,args,NULL,NULL,0);
+        "VALUES($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb) "
+        "ON CONFLICT(run,engine,symbol,through_ms,revision) DO UPDATE SET result=excluded.result "
+        "WHERE COALESCE((coordinator_trials.result->>'tested')::bigint,0)=0 "
+        "AND COALESCE((excluded.result->>'tested')::bigint,0)>0",8,NULL,args,NULL,NULL,0);
     bool ok=PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);
     if(ok){
         char *detail=encode(doc);
@@ -274,6 +277,14 @@ static int restore_plan(PGconn *db,int e,int i,Batch *b,int n){
         json_object_put(ids);
     }
     PQclear(r);return found;
+}
+static bool failed_training(const Batch *b){
+    bool active=false,known=true,qualified=false;
+    for(int e=0;e<ENGINES;e++)if(atomic_load(&hub.enabled[e])){
+        active=true;known&=b->successful[e]&&b->checkpoint[e]==TRAIN_ROWS;
+        qualified|=training_qualified(&b->preview[e],&hub.limits);
+    }
+    return active&&known&&!qualified;
 }
 static bool research_step(PGconn *db,int i,Batch *b){
     pthread_mutex_lock(&hub.data);Instrument contract=hub.specs[i];pthread_mutex_unlock(&hub.data);
@@ -350,8 +361,27 @@ static bool research_step(PGconn *db,int i,Batch *b){
         pthread_mutex_unlock(&hub.data);
         b->preview[e]=s;
     }
+    bool finished=n==BATCH_ROWS;
+    if(n==TRAIN_ROWS){
+        // A failed training winner can never reach validation. Do not reserve
+        // four further hours of market data for an impossible promotion.
+        // If either active engine qualifies, both retain the original shared
+        // two unseen folds. Provider failures are retriable, not negative data.
+        if(failed_training(b)){
+            for(int e=0;e<ENGINES;e++){
+                bool enabled=atomic_load(&hub.enabled[e]);Study s=b->preview[e];
+                s.approved=s.validated=false;s.tested=s.through;s.updated=utc_ms();
+                s.reason=enabled?"Training failed; next experiment starts immediately":
+                    "Not evaluated: research disabled";
+                if(!record_trial(db,e,i,b,&s,enabled&&b->successful[e]))return false;
+                pthread_mutex_lock(&hub.data);hub.progress[e][i]=hub.outcome[e][i]=s;pthread_mutex_unlock(&hub.data);
+                research_status(e,i,s.reason);
+            }
+            finished=true;
+        }
+    }
     if(n)b->cursor=b->frames[n-1].now;
-    if(n==BATCH_ROWS){
+    if(finished){
         snprintf(stamp,sizeof stamp,"%lld",(long long)b->cursor);
         const char *consume[]={symbols[i],stamp,b->context};
         q=PQexecParams(db,"INSERT INTO coordinator_windows VALUES($1,$2,$3::jsonb) ON CONFLICT DO NOTHING",
@@ -360,7 +390,7 @@ static bool research_step(PGconn *db,int i,Batch *b){
         memset(b->preview,0,sizeof b->preview);memset(b->checkpoint,0,sizeof b->checkpoint);
         memset(b->successful,0,sizeof b->successful);memset(b->selected,0,sizeof b->selected);
     }
-    b->count=n==BATCH_ROWS?0:n;return true;
+    b->count=finished?0:n;return true;
 }
 static void *research_loop(void *ignored){
     (void)ignored;Batch *batch=calloc(NPAIR,sizeof *batch);PGconn *db=NULL;
