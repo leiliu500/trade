@@ -36,7 +36,12 @@ Include both longer horizons and all three new families when their history is
 available. Balance them against existing microstructure candidates; unavailable
 history or labels is not evidence of a zero-return strategy. Use results to
 choose the next experiment, then call finish_research. The engine selects the
-training leader using fixed activity and profit rules. You cannot override that
+training leader using horizon-aware activity and fixed profit rules. For 30/90/180s,
+training requires 12 trades and all four quarters active; each test requires 4.
+For 300s, training requires 8 trades and each test 3, with two active quarters.
+For 900s, training requires 4 trades and each test 2, with two active quarters.
+Training net must exceed drawdown in dollars. Both later unseen tests and stressed
+execution must pass; a new policy does not make old holdouts unseen. You cannot override that
 selection or promotion checks. A candidate that makes no trades has not shown
 an edge. Record no hidden reasoning; tool arguments contain only candidate IDs.
 Final text is unnecessary.

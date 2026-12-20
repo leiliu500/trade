@@ -255,11 +255,13 @@ function research(s){
       pair('Training leader',formula)+pair('Training net',result(r.training))+
       (r.version>=4?pair('Training activity / profit',
         (r.training_activity_pass?'Pass':'Not met')+' / '+(r.training_profit_pass?'Pass':'Not met'))+
-        pair('Activity requirement','12 training trades · 4 per test')+horizons:'')+
+        pair('Activity requirement',r.minimum_training_trades+' training trades · '+r.minimum_test_trades+' per test')+
+        pair('Activity coverage',r.required_active_quarters+' of 4 quarters per window')+horizons:'')+
       (r.family?pair('Candidate family',esc(r.family)):'')+
       (r.hold_s?pair('Candidate hold / cost buffer',r.hold_s+'s / '+bp(r.buffer_bp)):'')+
       pair('Last review',t?esc(t.reason)+' · '+utc(t.tested):'No completed trial')+trial+
-      (active?pair('Model expires',utc(t.expires)+' UTC'):'')+'</article>';
+      (t?.origin_tested?pair('Forward reviews',fmt(t.forward_reviews||0,0)+' · frozen model from '+utc(t.origin_tested)):'')+
+      (active?pair('Model expires',utc(t.expires)+' UTC · reviews use 2h of fresh samples'):'')+'</article>';
   }).join('');
 }
 const blockerList=f=>(f?.blockers||[]).filter(v=>v.count>0).sort((a,b)=>b.count-a.count);

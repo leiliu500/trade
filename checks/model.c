@@ -711,7 +711,77 @@ static void strategy_families(void){
     }
 }
 
+static void activity_and_reviews(void){
+    Desk d=fresh();Study original;bool selected[CANDIDATES]={0};selected[0]=true;
+    sample_history(0,1);research_selected(history,BATCH_ROWS,&d.pairs[0].contract,d.cfg,selected,&original);
+    assert(original.approved);original.updated=original.tested+100;
+    const int holds[]={30,90,180,300,900},trains[]={12,12,12,8,4},tests[]={4,4,4,3,2},quarters[]={4,4,4,2,2};
+    for(int k=0;k<5;k++){
+        ActivityPolicy p=activity_policy(holds[k]);
+        assert(p.training_trades==trains[k]&&p.test_trades==tests[k]&&p.quarters==quarters[k]);
+        Study s=original;s.model.hold_s=holds[k];
+        s.train.trades=trains[k];s.train.wins=trains[k];s.train.active_blocks=quarters[k];
+        assert(training_qualified(&s,&d.cfg));
+        s.train.trades--;assert(!training_qualified(&s,&d.cfg));s.train.trades++;
+        s.train.active_blocks--;assert(!training_qualified(&s,&d.cfg));s.train.active_blocks++;
+        s.train.net=0;assert(!training_qualified(&s,&d.cfg));s.train.net=original.train.net;
+        s.labels=299;assert(!training_qualified(&s,&d.cfg));s.labels=original.labels;
+        for(int j=0;j<2;j++){
+            s.test[j].trades=s.stress[j].trades=tests[k];
+            s.test[j].active_blocks=s.stress[j].active_blocks=quarters[k];
+        }
+        d=fresh();d.now=s.tested+100;
+        assert(publish_study(&d,0,&s));
+        Study bad=s;bad.updated++;bad.stress[1].trades--;
+        assert(!publish_study(&d,0,&bad));bad=s;bad.updated++;bad.test[0].active_blocks--;
+        assert(!publish_study(&d,0,&bad));bad=s;bad.updated++;bad.test[1].net=0;
+        assert(!publish_study(&d,0,&bad));bad=s;bad.updated++;bad.stress[0].drawdown=d.cfg.halt_pct*.5;
+        assert(!publish_study(&d,0,&bad));
+        Json *doc=study_json(&s);
+        assert(json_object_get_int(field(doc,"minimum_training_trades"))==trains[k]);json_object_put(doc);
+    }
+    Json *doc=study_json(&original);Study restored;
+    assert(parse_study(doc,&original.contract,&restored));
+    assert(restored.tested==original.tested&&restored.approved&&restored.validated);
+    assert(!memcmp(&original.model,&restored.model,sizeof original.model));
+    eq(restored.test[1].net,original.test[1].net);
+    puti(doc,"qualification_version",1);assert(!parse_study(doc,&original.contract,&restored));
+    puti(doc,"qualification_version",QUALIFICATION_VERSION);
+    json_object_object_del(doc,"coefficients");assert(!parse_study(doc,&original.contract,&restored));json_object_put(doc);
+    Study reviewed=original;
+    assert(!renew_model(history,TEST_ROWS,d.cfg,&reviewed)); // Never reuse the initial tests.
+    for(int k=0;k<TEST_ROWS;k++){
+        Frame *f=history+k;f->now=original.tested+1000*(k+1);f->book.stamp=f->now-30;
+        f->end=(f->now/HOUR+1)*HOUR;
+    }
+    assert(!renew_model(history,TEST_ROWS-1,d.cfg,&reviewed));
+    assert(renew_model(history,TEST_ROWS,d.cfg,&reviewed)&&reviewed.approved&&reviewed.renewals==1);
+    assert(reviewed.origin_tested==original.tested&&reviewed.test_first[1]>original.tested);
+    assert(!memcmp(&reviewed.model,&original.model,sizeof original.model));
+    d=fresh();d.now=original.tested+100;assert(publish_study(&d,0,&original));
+    d.now=reviewed.tested+100;reviewed.updated=d.now;
+    d.pairs[0].pos.units=1; // Same frozen model can be reviewed during a position.
+    assert(publish_study(&d,0,&reviewed));
+    assert(using_model(d.pairs,original.tested+MODEL_TTL));
+    assert(!using_model(d.pairs,reviewed.tested+MODEL_TTL));
+    doc=study_json(&reviewed);assert(parse_study(doc,&reviewed.contract,&restored));json_object_put(doc);
+    assert(restored.renewals==1&&restored.test_first[0]==original.test_first[1]);
+    Study failed=original;Limits expensive=d.cfg;expensive.fee_bp=100;
+    assert(renew_model(history,TEST_ROWS,expensive,&failed)&&!failed.approved);
+    for(int k=0;k<TEST_ROWS;k++){
+        history[k].now+=TEST_ROWS*1000LL;history[k].book.stamp=history[k].now-30;
+        history[k].end=(history[k].now/HOUR+1)*HOUR;history[k].eligible=false;
+    }
+    assert(renew_model(history,TEST_ROWS,d.cfg,&reviewed)&&!reviewed.approved&&reviewed.test[1].trades==0);
+    reviewed.updated=d.now=reviewed.tested+100;
+    assert(publish_study(&d,0,&reviewed)&&!using_model(d.pairs,d.now));
+    assert(d.pairs[0].pos.units==1); // Revocation does not liquidate or rewrite exits.
+    doc=study_json(&reviewed);assert(parse_study(doc,&reviewed.contract,&restored)&&!restored.approved);json_object_put(doc);
+    assert(!renew_model(history,TEST_ROWS,d.cfg,&reviewed)); // Failed evidence cannot self-renew.
+}
+
 int main(void) {
+    activity_and_reviews();
     strategy_families();
     manual_accounts();
     opportunity_diagnostics();

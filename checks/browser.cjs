@@ -15,7 +15,7 @@ const {chromium}=require('playwright');
     assert.equal((await page.request.get(url+'/healthz')).status(),200);
     assert.equal((await page.request.get(url+'/api/options')).status(),404);
     const state=await (await page.request.get(url+'/api/state')).json();
-    assert.equal(state.strategy,'dual-research-6');
+    assert.equal(state.strategy,'dual-research-7');
     assert.equal('options_asof' in state,false);
     assert.equal(state.benchmarks.length,2);
     assert.equal(state.research_control.candidate_budget,48);
@@ -25,7 +25,14 @@ const {chromium}=require('playwright');
     assert.doesNotMatch(JSON.stringify(state),/sk-proj-|RESEARCH_CONTROL_TOKEN/);
     for(const b of state.benchmarks){
       assert.equal(b.account.deposit,state.deposit);
-      for(const m of b.account.markets)assert(m.research.candidates<=48);
+      for(const m of b.account.markets){
+        assert(m.research.candidates<=48);
+        const r=m.research;
+        assert.equal(r.qualification_version,2);
+        const expected=r.hold_s>=900?[4,2,2]:r.hold_s>=300?[8,3,2]:[12,4,4];
+        assert.deepEqual([r.minimum_training_trades,r.minimum_test_trades,r.required_active_quarters],expected);
+        assert.equal(r.model_ttl_ms,3*3600000);assert.equal(r.forward_review_rows,7200);
+      }
     }
     assert.equal((await page.request.post(url+'/api/research/control',{data:{llm_enabled:false}})).status(),401);
     assert.doesNotMatch(await page.innerText('#benchmarks'),/undefined|NaN|Infinity/);

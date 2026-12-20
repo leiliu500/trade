@@ -30,7 +30,8 @@ typedef struct {
 static struct {
     pthread_t writer, reader, researcher;
     Limits limits;
-    Study progress[ENGINES][NPAIR],outcome[ENGINES][NPAIR];
+    Study progress[ENGINES][NPAIR],outcome[ENGINES][NPAIR],active[ENGINES][NPAIR];
+    Time validation_after;
     char status[ENGINES][NPAIR][96];
     Control control;
     _Atomic bool enabled[ENGINES],credential_failed;
@@ -321,8 +322,9 @@ void data_pump(Desk *d){
             Desk *b=&hub.accounts[e];
             b->now=d->now;b->pairs[i].contract=hub.specs[i];
             b->pairs[i].progress=hub.progress[e][i];
-            if(atomic_load(&hub.enabled[e])&&hub.outcome[e][i].tested>b->pairs[i].study.tested)
-                publish_study(b,i,&hub.outcome[e][i]);
+            const Study *candidate=hub.active[e][i].tested?&hub.active[e][i]:&hub.outcome[e][i];
+            if(atomic_load(&hub.enabled[e])&&candidate->tested>b->pairs[i].study.tested)
+                publish_study(b,i,candidate);
         }
         Instrument *c=&d->pairs[i].contract;
         if(hub.specs[i].received>c->received){
@@ -422,7 +424,7 @@ bool data_start(Desk *d){
     if(curl_global_init(CURL_GLOBAL_DEFAULT)!=CURLE_OK) return false;
     const char *files[]={"ui/index.html","ui/screen.css","ui/terminal.js"};
     for(int i=0;i<3;i++) if(!(hub.assets[i]=read_file(files[i]))) return false;
-    if(!begin_run()||!load_control(hub.db)) return false;
+    if(!begin_run()||!load_control(hub.db)||!load_qualification(hub.db)) return false;
     hub.limits=d->cfg;
     reset(&hub.manual,d->cfg,d->start);hub.manual.discretionary=true;
     const char *manual_run[]={hub.run};

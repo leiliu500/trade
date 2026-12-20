@@ -23,6 +23,8 @@
 #define FAMILIES 4
 #define CANDIDATES (LEGACY_CANDIDATES+3*2*6)
 #define SEARCH_BUDGET 48
+#define QUALIFICATION_VERSION 2
+#define MODEL_TTL (3*HOUR)
 typedef int64_t Time;
 typedef json_object Json;
 extern const char *const symbols[NPAIR];
@@ -84,7 +86,9 @@ typedef struct {
 typedef struct {int id,labels;bool evaluated;Score score;} CandidateAudit;
 typedef struct {int count;CandidateAudit items[CANDIDATES];} ResearchAudit;
 typedef struct {
-    Time through, split, tested, updated;
+    Time through, split, tested, updated, origin_tested;
+    Time test_first[2],test_last[2];
+    int renewals;
     int rows, fitted, candidates, labels;
     int candidate_id;
     double objective;
@@ -261,7 +265,11 @@ enum ManualAction { MANUAL_BUY,MANUAL_SELL,MANUAL_CLOSE,MANUAL_CANCEL };
 typedef struct {double units,entry,exit,entry_fee,roundtrip_usd,cost_bp;} ManualQuote;
 bool manual_quote(const Desk *,int,int,double,ManualQuote *);
 const char *manual_order(Desk *,int,int,double,const char *);
+typedef struct {int training_trades,test_trades,quarters;} ActivityPolicy;
+ActivityPolicy activity_policy(int);
 bool training_qualified(const Study *,const Limits *);
+bool renew_model(const Frame *,int,Limits,Study *);
+bool parse_study(Json *,const Instrument *,Study *);
 void validate_model(const Frame *,const Instrument *,Limits,Study *);
 Json *study_json(const Study *);
 bool using_model(const Pair *,Time);

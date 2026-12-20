@@ -1,3 +1,4 @@
+#include "renewal.inc"
 // Research and API I/O run off the market thread. The model receives training
 // summaries and bounded numerical tools, never execution or promotion access.
 typedef struct {
@@ -305,7 +306,7 @@ static bool research_step(PGconn *db,int i,Batch *b){
     }
     free(context);
     int n=b->count,next=n<900?900:n<3600?3600:n<7200?7200:n<TRAIN_ROWS?TRAIN_ROWS:BATCH_ROWS;
-    char stamp[32],limit[16];snprintf(stamp,sizeof stamp,"%lld",(long long)b->cursor);
+    char stamp[32],limit[16];snprintf(stamp,sizeof stamp,"%lld",(long long)(n>=TRAIN_ROWS&&b->cursor<hub.validation_after?hub.validation_after:b->cursor));
     snprintf(limit,sizeof limit,"%d",next-n);
     const char *args[]={symbols[i],stamp,limit,b->context};
     PGresult *q=PQexecParams(db,"SELECT DISTINCT ON(ms) frame FROM research_frames WHERE symbol=$1 AND ms>$2 "
@@ -353,6 +354,7 @@ static bool research_step(PGconn *db,int i,Batch *b){
                 s.approved=false;s.tested=s.through;s.reason="Not evaluated: research disabled or unavailable";
             }
             if(!record_trial(db,e,i,b,&s,b->successful[e]&&enabled))return false;
+            if(s.approved&&!save_active(db,e,i,b->context,&s))return false;
         }
         if(enabled&&b->successful[e]) research_status(e,i,s.reason?s.reason:"Collecting history");
         else if(enabled&&!checkpoint) research_status(e,i,"Collecting training history");
@@ -394,11 +396,15 @@ static bool research_step(PGconn *db,int i,Batch *b){
 }
 static void *research_loop(void *ignored){
     (void)ignored;Batch *batch=calloc(NPAIR,sizeof *batch);PGconn *db=NULL;
+    ForwardReview reviews[ENGINES][NPAIR]={0};
     if(!batch){atomic_store(&hub.failed,true);return NULL;}
     while(!atomic_load(&hub.stop_read)&&!data_failed()){
         if(!db)db=PQconnectdb("connect_timeout=4 tcp_user_timeout=5000 options='-c statement_timeout=10000'");
         bool ok=PQstatus(db)==CONNECTION_OK;
-        for(int i=0;i<NPAIR&&ok&&!atomic_load(&hub.stop_read);i++)ok=research_step(db,i,batch+i);
+        for(int i=0;i<NPAIR&&ok&&!atomic_load(&hub.stop_read);i++){
+            for(int e=0;e<ENGINES&&ok;e++)ok=forward_step(db,e,i,&reviews[e][i]);
+            if(ok)ok=research_step(db,i,batch+i);
+        }
         if(!ok){
             for(int e=0;e<ENGINES;e++)for(int i=0;i<NPAIR;i++)research_status(e,i,"Research database unavailable; retrying");
             PQfinish(db);db=NULL;
@@ -407,5 +413,8 @@ static void *research_loop(void *ignored){
     }
     if(db)PQfinish(db);
     for(int i=0;i<NPAIR;i++)free(batch[i].context);
+    for(int e=0;e<ENGINES;e++)for(int i=0;i<NPAIR;i++){
+        free(reviews[e][i].context);free(reviews[e][i].frames);
+    }
     free(batch);return NULL;
 }

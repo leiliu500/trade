@@ -3,17 +3,22 @@
 #include <string.h>
 
 #define TERMS (2*FACTORS)
-#define MODEL_TTL (3*HOUR)
 static const char *const names[FACTORS]={"flow","depth","impulse","efficiency","depletion",
     "impact","absorption","peer_gap","recovery","momentum_5m","efficiency_5m",
     "momentum_15m","efficiency_15m"};
 static const char *const families[FAMILIES]={"microstructure","trend","breakout","mean_reversion"};
 static const int horizons[HORIZONS]={30,90,180,300,900};
 static double bounded(double x){return isfinite(x)?fmin(1,fmax(-1,x)):0;}
-static bool beats(Score,Score,const Limits *);
+ActivityPolicy activity_policy(int hold){
+    return hold>=900?(ActivityPolicy){4,2,2}:hold>=300?(ActivityPolicy){8,3,2}:(ActivityPolicy){12,4,4};
+}
+static bool activity_pass(Score s,int hold,bool training){
+    ActivityPolicy p=activity_policy(hold);
+    return s.valid&&s.trades>=(training?p.training_trades:p.test_trades)&&s.active_blocks>=p.quarters;
+}
+static bool beats(Score,Score,const Limits *,int);
 bool training_qualified(const Study *s,const Limits *cfg){
-    return s->model.hold_s&&s->labels>=300&&s->train.valid&&s->train.trades>=12&&
-        s->train.active_blocks==4&&s->train.net>cfg->deposit*s->train.drawdown/100;
+    return s->model.hold_s&&s->labels>=300&&activity_pass(s->train,s->model.hold_s,true)&&s->train.net>cfg->deposit*s->train.drawdown/100;
 }
 static bool valid_horizon(int seconds){
     for(int h=0;h<HORIZONS;h++) if(seconds==horizons[h]) return true;
@@ -42,14 +47,16 @@ bool publish_study(Desk *d,int i,const Study *s){
     Pair *p=&d->pairs[i];
     if(!s->updated||s->updated<=p->study.updated||s->through>d->now) return false;
     bool change=s->tested!=p->study.tested;
-    if(change&&(p->pos.units||p->pos.order)) return false;
+    bool review=s->renewals>0&&s->origin_tested&&s->origin_tested==p->study.origin_tested&&
+        !memcmp(&s->model,&p->study.model,sizeof s->model);
+    if(change&&!review&&(p->pos.units||p->pos.order)) return false;
     if(s->approved){
         const Model *m=&s->model;
         if(!same_contract(&s->contract,&p->contract)||!s->validated||!s->tested||s->tested!=s->through||s->split>=s->tested||
            !training_qualified(s,&d->cfg)||
-           !beats(s->test[0],s->baseline[0],&d->cfg)||!beats(s->test[1],s->baseline[1],&d->cfg)||
-           !beats(s->stress[0],s->stress_baseline[0],&d->cfg)||
-           !beats(s->stress[1],s->stress_baseline[1],&d->cfg)||
+           !beats(s->test[0],s->baseline[0],&d->cfg,m->hold_s)||!beats(s->test[1],s->baseline[1],&d->cfg,m->hold_s)||
+           !beats(s->stress[0],s->stress_baseline[0],&d->cfg,m->hold_s)||
+           !beats(s->stress[1],s->stress_baseline[1],&d->cfg,m->hold_s)||
            d->now-s->tested>=MODEL_TTL||
            s->rows!=BATCH_ROWS||m->anchor< -1||m->anchor>=FACTORS||
            !valid_horizon(m->hold_s)||m->family<0||m->family>=FAMILIES||
@@ -292,9 +299,9 @@ static Score simulate(const Frame *v,int n,const Instrument *c,Limits cfg,const 
     return score;
 }
 
-static bool beats(Score test,Score baseline,const Limits *cfg){
+static bool beats(Score test,Score baseline,const Limits *cfg,int hold){
     // Require an extra two basis points of profit per maximum-size trade.
-    return test.valid&&baseline.valid&&test.trades>=4&&test.active_blocks==4&&
+    return activity_pass(test,hold,false)&&baseline.valid&&
         test.net>fmax(0,baseline.net)+test.trades*cfg->max_trade*.0002&&
         test.drawdown<cfg->halt_pct*.5;
 }
@@ -350,9 +357,9 @@ void research_diagnosed(const Frame *v,int n,const Instrument *c,Limits cfg,cons
             if(audit)audit->items[audit->count++]=item;
             if(!score.valid){out->horizon_invalid[h]++;continue;}
             double objective=score.net-cfg.deposit*score.drawdown/100;
-            bool activity=score.trades>=12&&score.active_blocks==4;
-            bool previous=out->train.trades>=12&&out->train.active_blocks==4;
-            bool horizon_activity=out->horizon[h].trades>=12&&out->horizon[h].active_blocks==4;
+            bool activity=activity_pass(score,candidate.hold_s,true);
+            bool previous=activity_pass(out->train,out->model.hold_s,true);
+            bool horizon_activity=activity_pass(out->horizon[h],horizons[h],true);
             if(horizon_best[h]==-INFINITY||(activity==horizon_activity?objective>horizon_best[h]:activity)){
                 horizon_best[h]=objective;
                 out->horizon[h]=score;
@@ -375,7 +382,7 @@ void validate_model(const Frame *v,const Instrument *c,Limits cfg,Study *out){
     if(out->fitted!=TRAIN_ROWS||out->split!=v[TRAIN_ROWS-1].now||out->tested) return;
     out->rows=BATCH_ROWS;
     out->through=v[BATCH_ROWS-1].now;
-    out->tested=out->through;
+    out->tested=out->origin_tested=out->through;
     if(out->through-v[0].now>BATCH_ROWS*1250LL){
         out->reason="Insufficient feed coverage";return;
     }
@@ -387,18 +394,42 @@ void validate_model(const Frame *v,const Instrument *c,Limits cfg,Study *out){
     bool pass=true;
     for(int j=0;j<2;j++){
         const Frame *test=v+TRAIN_ROWS+j*TEST_ROWS;
+        out->test_first[j]=test[0].now;out->test_last[j]=test[TEST_ROWS-1].now;
         out->test[j]=simulate(test,TEST_ROWS,c,cfg,&out->model,0);
         out->baseline[j]=simulate(test,TEST_ROWS,c,cfg,NULL,0);
-        pass=beats(out->test[j],out->baseline[j],&cfg)&&pass;
+        pass=beats(out->test[j],out->baseline[j],&cfg,out->model.hold_s)&&pass;
         Limits stressed=cfg;
         stressed.slip_bp+=1;
         if(stressed.latency_ms<250) stressed.latency_ms=250;
         out->stress[j]=simulate(test,TEST_ROWS,c,stressed,&out->model,2);
         out->stress_baseline[j]=simulate(test,TEST_ROWS,c,stressed,NULL,2);
-        pass=beats(out->stress[j],out->stress_baseline[j],&cfg)&&pass;
+        pass=beats(out->stress[j],out->stress_baseline[j],&cfg,out->model.hold_s)&&pass;
     }
     out->approved=pass;
     out->reason=pass?"Passed activity, profit and stress":"Failed unseen activity, profit or stress";
+}
+
+// Revalidate unchanged coefficients against the next non-overlapping forward
+// block. Passing extends only the evidence timestamp, never the three-hour TTL.
+bool renew_model(const Frame *v,int n,Limits cfg,Study *s){
+    if(n!=TEST_ROWS||!s->approved||!s->validated||!training_qualified(s,&cfg)||v[0].now<=s->tested)return false;
+    for(int k=0;k<n;k++)if((k&&v[k].now<=v[k-1].now)||v[k].book.stamp>v[k].now)return false;
+    Score normal=simulate(v,n,&s->contract,cfg,&s->model,0);
+    Score baseline=simulate(v,n,&s->contract,cfg,NULL,0);
+    Limits stressed=cfg;stressed.slip_bp+=1;if(stressed.latency_ms<250)stressed.latency_ms=250;
+    Score stress=simulate(v,n,&s->contract,stressed,&s->model,2);
+    Score stress_baseline=simulate(v,n,&s->contract,stressed,NULL,2);
+    bool coverage=v[n-1].now-v[0].now<=TEST_ROWS*1250LL;
+    bool pass=coverage&&beats(normal,baseline,&cfg,s->model.hold_s)&&beats(stress,stress_baseline,&cfg,s->model.hold_s);
+    if(!s->origin_tested)s->origin_tested=s->tested;
+    s->test[0]=s->test[1];s->baseline[0]=s->baseline[1];
+    s->stress[0]=s->stress[1];s->stress_baseline[0]=s->stress_baseline[1];
+    s->test_first[0]=s->test_first[1];s->test_last[0]=s->test_last[1];
+    s->test[1]=normal;s->baseline[1]=baseline;s->stress[1]=stress;s->stress_baseline[1]=stress_baseline;
+    s->test_first[1]=v[0].now;s->test_last[1]=v[n-1].now;
+    s->tested=s->through=v[n-1].now;s->renewals++;s->approved=pass;
+    s->reason=pass?"Passed forward activity, profit and stress":"Failed forward activity, profit or stress";
+    return true;
 }
 
 static Json *score_json(Score s){
@@ -434,7 +465,7 @@ Json *research_audit_json(const ResearchAudit *audit){
 }
 Json *study_json(const Study *s){
     Json *o=json_object_new_object();
-    puti(o,"version",5);puti(o,"diagnostics_version",1);
+    puti(o,"version",5);puti(o,"qualification_version",QUALIFICATION_VERSION);puti(o,"diagnostics_version",1);
     json_object_object_add(o,"search",search_diagnostics_json(&s->search));
     puti(o,"updated",s->updated);puti(o,"through",s->through);
     puti(o,"split",s->split); puti(o,"tested",s->tested);
@@ -443,15 +474,21 @@ Json *study_json(const Study *s){
     puti(o,"fitted",s->fitted); puti(o,"labels",s->labels); puti(o,"candidates",s->candidates);
     if(s->model.hold_s) puti(o,"candidate_id",s->candidate_id);
     putb(o,"approved",s->approved);
-    putb(o,"training_activity_pass",s->train.valid&&s->train.trades>=12&&s->train.active_blocks==4);
+    putb(o,"training_activity_pass",activity_pass(s->train,s->model.hold_s,true));
     putb(o,"training_profit_pass",s->train.valid&&s->objective>0);
     putn(o,"training_objective_usd",s->objective);
-    puti(o,"minimum_training_trades",12);puti(o,"minimum_test_trades",4);
-    puti(o,"required_active_quarters",4);puti(o,"history_retention_days",7);
+    ActivityPolicy policy=activity_policy(s->model.hold_s);
+    puti(o,"minimum_training_trades",policy.training_trades);puti(o,"minimum_test_trades",policy.test_trades);
+    puti(o,"required_active_quarters",policy.quarters);
+    puti(o,"origin_tested",s->origin_tested);puti(o,"forward_reviews",s->renewals);
+    puti(o,"model_ttl_ms",MODEL_TTL);puti(o,"forward_review_rows",TEST_ROWS);puti(o,"history_retention_days",7);
     Json *search=json_object_new_array();
     for(int h=0;h<HORIZONS;h++){
         Json *row=json_object_new_object();
         puti(row,"hold_s",horizons[h]);puti(row,"candidates",s->horizon_candidates[h]);
+        ActivityPolicy hp=activity_policy(horizons[h]);
+        puti(row,"minimum_training_trades",hp.training_trades);puti(row,"minimum_test_trades",hp.test_trades);
+        puti(row,"required_active_quarters",hp.quarters);
         puti(row,"invalid_replays",s->horizon_invalid[h]);
         json_object_object_add(row,"training",score_json(s->horizon[h]));
         json_object_object_add(row,"search",search_diagnostics_json(&s->horizon_search[h]));
@@ -470,6 +507,10 @@ Json *study_json(const Study *s){
     const Model *m=&s->model;
     puti(o,"family_id",m->family);putsj(o,"family",families[m->family]);
     puti(o,"hold_s",m->hold_s);putn(o,"buffer_bp",m->buffer);putn(o,"stop_scale",m->stop_scale);
+    puti(o,"anchor",m->anchor);
+    Json *coefficients=json_object_new_array();
+    for(int j=0;j<TERMS;j++)json_object_array_add(coefficients,json_object_new_double(m->weight[j]));
+    json_object_object_add(o,"coefficients",coefficients);
     putsj(o,"interaction",m->anchor<0?"linear":names[m->anchor]);
     putsj(o,"coefficient_basis",m->family?"family-specific normalized price/flow features":"legacy microstructure inputs");
     Json *weights=json_object_new_object(),*terms=json_object_new_object();
@@ -487,6 +528,7 @@ Json *study_json(const Study *s){
     if(s->validated){
         for(int j=0;j<2;j++){
             Json *v=json_object_new_object();
+            puti(v,"first_ms",s->test_first[j]);puti(v,"last_ms",s->test_last[j]);
             json_object_object_add(v,"candidate",score_json(s->test[j]));
             json_object_object_add(v,"baseline",score_json(s->baseline[j]));
             json_object_object_add(v,"stressed_candidate",score_json(s->stress[j]));
@@ -496,6 +538,84 @@ Json *study_json(const Study *s){
     }
     json_object_object_add(o,"validation",blocks);
     return o;
+}
+
+// Persisted model recovery is versioned independently of the market features.
+static bool read_int(Json *o,const char *key,int64_t low,int64_t high,int64_t *out){
+    Json *v=field(o,key);
+    if(!json_object_is_type(v,json_type_int))return false;
+    int64_t n=json_object_get_int64(v);
+    if(n<low||n>high)return false;
+    *out=n;return true;
+}
+static bool read_score(Json *o,Score *s){
+    int64_t n;
+    *s=(Score){0};
+    if(!json_object_is_type(field(o,"valid"),json_type_boolean))return false;
+    s->valid=json_object_get_boolean(field(o,"valid"));
+    if(!read_int(o,"trades",0,BATCH_ROWS,&n))return false;
+    s->trades=(int)n;
+    if(!read_int(o,"wins",0,s->trades,&n))return false;
+    s->wins=(int)n;
+    if(!read_int(o,"active_quarters",0,4,&n))return false;
+    s->active_blocks=(int)n;
+    s->net=scalar(o,"net_usd");s->drawdown=scalar(o,"drawdown_pct");
+    return isfinite(s->net)&&isfinite(s->drawdown)&&s->drawdown>=0;
+}
+bool parse_study(Json *o,const Instrument *contract,Study *out){
+    Study s={.contract=*contract};int64_t n;
+    if(!read_int(o,"qualification_version",QUALIFICATION_VERSION,QUALIFICATION_VERSION,&n)||
+       !read_int(o,"version",5,5,&n))return false;
+    if(!read_int(o,"rows",BATCH_ROWS,BATCH_ROWS,&n))return false;
+    s.rows=(int)n;
+    if(!read_int(o,"fitted",TRAIN_ROWS,TRAIN_ROWS,&n))return false;
+    s.fitted=(int)n;
+    if(!read_int(o,"labels",300,TRAIN_ROWS,&n))return false;
+    s.labels=(int)n;
+    if(!read_int(o,"candidate_id",0,CANDIDATES-1,&n))return false;
+    s.candidate_id=(int)n;
+    if(!read_int(o,"candidates",1,CANDIDATES,&n))return false;
+    s.candidates=(int)n;
+    if(!read_int(o,"split",1,INT64_MAX-2,&s.split)||
+       !read_int(o,"tested",s.split+1,INT64_MAX-1,&s.tested)||
+       !read_int(o,"through",s.tested,s.tested,&s.through)||
+       !read_int(o,"origin_tested",s.split+1,s.tested,&s.origin_tested)||
+       !read_int(o,"updated",1,INT64_MAX,&s.updated))return false;
+    if(!read_int(o,"forward_reviews",0,1000000,&n))return false;
+    s.renewals=(int)n;
+    if(!json_object_is_type(field(o,"approved"),json_type_boolean))return false;
+    s.approved=json_object_get_boolean(field(o,"approved"));
+    if(!read_int(o,"hold_s",30,900,&n)||!valid_horizon((int)n))return false;
+    s.model.hold_s=(int)n;
+    if(!read_int(o,"family_id",0,FAMILIES-1,&n))return false;
+    s.model.family=(int)n;
+    if(!read_int(o,"anchor",-1,FACTORS-1,&n))return false;
+    s.model.anchor=(int)n;
+    if(s.model.family&&(s.model.anchor!=-1||s.model.hold_s<300))return false;
+    s.model.buffer=scalar(o,"buffer_bp");s.model.stop_scale=scalar(o,"stop_scale");
+    if(!(s.model.buffer>=0&&s.model.buffer<=5&&s.model.stop_scale>=.5&&s.model.stop_scale<=1))return false;
+    Json *a=field(o,"coefficients");
+    if(!json_object_is_type(a,json_type_array)||json_object_array_length(a)!=TERMS)return false;
+    for(int k=0;k<TERMS;k++){
+        Json *v=json_object_array_get_idx(a,k);
+        if(!json_object_is_type(v,json_type_double)&&!json_object_is_type(v,json_type_int))return false;
+        s.model.weight[k]=json_object_get_double(v);if(!isfinite(s.model.weight[k]))return false;
+    }
+    if(!read_score(field(o,"training"),&s.train))return false;
+    s.objective=scalar(o,"training_objective_usd");if(!isfinite(s.objective))return false;
+    a=field(o,"validation");
+    if(!json_object_is_type(a,json_type_array)||json_object_array_length(a)!=2)return false;
+    for(int k=0;k<2;k++){
+        Json *v=json_object_array_get_idx(a,k);
+        if(!read_int(v,"first_ms",k?s.test_last[0]+1:s.split+1,s.tested,&s.test_first[k])||
+           !read_int(v,"last_ms",s.test_first[k],s.tested,&s.test_last[k])||
+           !read_score(field(v,"candidate"),&s.test[k])||!read_score(field(v,"baseline"),&s.baseline[k])||
+           !read_score(field(v,"stressed_candidate"),&s.stress[k])||
+           !read_score(field(v,"stressed_baseline"),&s.stress_baseline[k]))return false;
+    }
+    if(s.test_last[1]!=s.tested)return false;
+    s.validated=true;s.reason=s.approved?"Restored approved model; forward review pending":"Restored failed forward review";
+    *out=s;return true;
 }
 
 static Json *levels(const Level *l,int n){

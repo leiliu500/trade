@@ -98,3 +98,16 @@ CREATE TABLE IF NOT EXISTS manual_commands (
     status text NOT NULL DEFAULT 'received', reason text NOT NULL DEFAULT '',
     PRIMARY KEY(run,request_id)
 );
+
+CREATE TABLE IF NOT EXISTS qualification_versions (
+    version integer PRIMARY KEY, activated_ms bigint NOT NULL
+);
+CREATE TABLE IF NOT EXISTS active_research_models (
+    engine text NOT NULL, symbol text NOT NULL, context jsonb NOT NULL,
+    state jsonb NOT NULL, PRIMARY KEY(engine,symbol)
+);
+CREATE TABLE IF NOT EXISTS model_reviews (
+    run bigint NOT NULL REFERENCES runs, engine text NOT NULL, symbol text NOT NULL,
+    tested_ms bigint NOT NULL, context jsonb NOT NULL, state jsonb NOT NULL,
+    PRIMARY KEY(engine,symbol,tested_ms)
+);

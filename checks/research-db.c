@@ -129,6 +129,67 @@ static void reject_without_waiting(Time start){
     atomic_store(&hub.enabled[1],true);
     restart(b);free(b);
 }
+static void populate_review(Time start,bool eligible){
+    sample_history(0,1);Json *context=research_context(&hub.specs[0],&hub.limits);
+    PGresult *r=PQexec(hub.db,"COPY research_frames(run,symbol,ms,frame) FROM STDIN");
+    assert(PQresultStatus(r)==PGRES_COPY_IN);PQclear(r);
+    for(int k=0;k<TEST_ROWS;k++){
+        Frame f=history[k];f.now=start+1000*k;f.book.stamp=f.now-30;f.end=(f.now/HOUR+1)*HOUR;f.eligible=eligible;
+        Json *doc=frame_json(&f);json_object_object_add(doc,"context",json_object_get(context));char *line=NULL;
+        assert(asprintf(&line,"102\t%s\t%lld\t%s\n",symbols[0],(long long)f.now,
+            json_object_to_json_string_ext(doc,JSON_C_TO_STRING_PLAIN))>0);
+        assert(PQputCopyData(hub.db,line,(int)strlen(line))==1);free(line);json_object_put(doc);
+    }
+    assert(PQputCopyEnd(hub.db,NULL)==1);r=PQgetResult(hub.db);
+    assert(r&&PQresultStatus(r)==PGRES_COMMAND_OK);PQclear(r);assert(!PQgetResult(hub.db));json_object_put(context);
+}
+static void review_database(void){
+    ForwardReview r={0};Study initial=hub.active[0][0];assert(initial.approved);
+    hub.active[0][0]=(Study){0};assert(forward_step(hub.db,0,0,&r));
+    assert(hub.active[0][0].approved&&hub.active[0][0].tested==initial.tested&&!r.count);
+    Desk d=fresh();reset(&hub.accounts[0],d.cfg,d.start);d.now=initial.tested+MODEL_TTL;
+    data_pump(&d);assert(!using_model(hub.accounts[0].pairs,d.now)); // Recovery never resets TTL.
+    d.now=initial.tested+100;data_pump(&d);assert(using_model(hub.accounts[0].pairs,d.now));
+    Study trial=hub.outcome[0][0];hub.outcome[0][0]=(Study){.tested=initial.tested+1,.through=initial.tested+1,.updated=initial.updated+1};
+    data_pump(&d);assert(hub.accounts[0].pairs[0].study.approved);hub.outcome[0][0]=trial;
+    populate_review(initial.tested+1000,true);
+    atomic_store(&hub.enabled[0],false);assert(forward_step(hub.db,0,0,&r)&&!r.count);
+    assert(hub.active[0][0].tested==initial.tested);atomic_store(&hub.enabled[0],true);
+    assert(forward_step(hub.db,0,0,&r));Study renewed=hub.active[0][0];
+    assert(renewed.approved&&renewed.renewals==1&&renewed.tested==initial.tested+TEST_ROWS*1000LL);
+    assert(!memcmp(&initial.model,&renewed.model,sizeof initial.model));
+    assert(save_active(hub.db,0,0,r.context,&initial));assert(hub.active[0][0].tested==renewed.tested);
+    assert(forward_step(hub.db,0,0,&r)&&hub.active[0][0].renewals==1); // No duplicate review.
+    free(r.context);free(r.frames);r=(ForwardReview){0};hub.active[0][0]=(Study){0};
+    assert(forward_step(hub.db,0,0,&r)&&hub.active[0][0].renewals==1);
+    populate_review(renewed.tested+1000,false);assert(forward_step(hub.db,0,0,&r));
+    assert(!hub.active[0][0].approved&&hub.active[0][0].renewals==2);
+    Time failed=hub.active[0][0].tested;
+    free(r.context);free(r.frames);r=(ForwardReview){0};hub.active[0][0]=(Study){0};
+    assert(forward_step(hub.db,0,0,&r)&&!hub.active[0][0].approved&&hub.active[0][0].tested==failed);
+    PGresult *q=PQexec(hub.db,"SELECT count(*) FROM model_reviews WHERE engine='deterministic' AND symbol='PF_XBTUSD'");
+    assert(PQresultStatus(q)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(q,0,0),"3"));PQclear(q);
+    hub.limits.fee_bp++;
+    assert(forward_step(hub.db,0,0,&r)&&!hub.active[0][0].tested); // Different execution context cannot restore.
+    hub.limits.fee_bp--;assert(forward_step(hub.db,0,0,&r)&&hub.active[0][0].tested==failed);
+    free(r.context);free(r.frames);
+}
+static void qualification_cutover(Time start){
+    assert(load_qualification(hub.db));Time activation=hub.validation_after;assert(activation>0);
+    assert(load_qualification(hub.db)&&hub.validation_after==activation);
+    hub.validation_after=start+(TRAIN_ROWS+100)*1000LL;
+    assert(command("DELETE FROM coordinator_windows WHERE symbol='PF_ETHUSD'",0,NULL));
+    Batch *b=calloc(1,sizeof *b);assert(b);
+    for(int k=0;k<4;k++)assert(research_step(hub.db,1,b));
+    assert(b->count==TRAIN_ROWS&&training_qualified(&b->preview[0],&hub.limits));
+    assert(research_step(hub.db,1,b)&&b->count==BATCH_ROWS-101);
+    assert(b->frames[TRAIN_ROWS].now==hub.validation_after+1000&&!b->preview[0].tested);
+    Time through=b->cursor;restart(b);
+    for(int k=0;k<5;k++)assert(research_step(hub.db,1,b));
+    assert(b->count==BATCH_ROWS-101&&b->cursor==through&&b->frames[TRAIN_ROWS].now>hub.validation_after);
+    restart(b);free(b);hub.validation_after=0;
+}
+
 int main(void){
     Desk d=fresh();
     Json *tool_schema=research_tools();
@@ -229,6 +290,8 @@ int main(void){
     }
     r=PQexec(hub.db,"SELECT count(*) FROM agent_calls");
     assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"0"));PQclear(r);
+    review_database();
+    qualification_cutover(start);
     reject_without_waiting(start);
     // An exhausted budget must fail before any network call, even with a key.
     Control limited=hub.control;limited.daily_calls=0;
