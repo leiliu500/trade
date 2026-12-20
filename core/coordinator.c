@@ -50,7 +50,7 @@ Json *training_brief(const Frame *v,int n){
 }
 // Both accounts see the same event-time books and features. Their balances,
 // positions, margin, cooldowns, models and drawdown halts remain independent.
-void benchmark_step(Desk *d,const Desk *source,bool enabled){
+void sync_market(Desk *d,const Desk *source){
     d->now=source->now;d->connected=source->connected;d->online=source->online;
     for(int i=0;i<NPAIR;i++){
         Pair *p=&d->pairs[i];const Pair *src=&source->pairs[i];
@@ -68,6 +68,9 @@ void benchmark_step(Desk *d,const Desk *source,bool enabled){
         s->direction=s->baseline=0;
     }
     value_account(d);
+}
+void benchmark_step(Desk *d,const Desk *source,bool enabled){
+    sync_market(d,source);
     for(int i=0;i<NPAIR;i++){
         Pair *p=&d->pairs[i];
         p->gate=enabled?"Awaiting validated model":"Research disabled";
@@ -76,6 +79,24 @@ void benchmark_step(Desk *d,const Desk *source,bool enabled){
         if(blocker<0){apply_model(d,i);blocker=p->s.current.blocker;}
         observe_opportunity(d,i,blocker,p->s.current.usable,p->s.current.above_cost,p->s.direction!=0);
         // Disable cancels entries; existing positions retain normal risk exits.
+        manage_pair(d,i);
+    }
+}
+void manual_step(Desk *d,const Desk *source){
+    sync_market(d,source);
+    for(int i=0;i<NPAIR;i++){
+        Pair *p=&d->pairs[i];Position *x=&p->pos;
+        p->gate="Awaiting manual instruction";
+        p->s.current=(Reading){.at=d->now,.gross=NAN,.net=NAN,.gate=p->gate};
+        p->s.direction=0;
+        if(x->order&&!x->reduce){
+            ManualQuote quote;
+            if(manual_quote(d,i,x->order,x->order_usd,&quote)){
+                p->s.direction=x->order;p->s.current.side=x->order;
+                p->s.current.size=quote.units;p->s.current.cost=p->s.hurdle=quote.cost_bp;
+                p->s.current.gate="Manual instruction";
+            }else p->s.current.gate="Market data unavailable";
+        }
         manage_pair(d,i);
     }
 }

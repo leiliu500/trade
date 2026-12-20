@@ -65,6 +65,7 @@ function render(s){
       '</div><div class="position">'+pos+'<br>Margin '+usd(m.initial)+' · Funding '+usd(m.funding,6)+'</div></article>';
   }).join('');
   $('limits').textContent='Taker fee '+s.fee_bp+' bp per side, '+s.slip_bp+' bp slippage plus adverse tick rounding and depth impact. Orders wait at least '+s.delay_ms+' ms. Each position is capped at '+usd(s.max_trade,0)+' with a '+pct(s.risk_pct)+' risk budget. Baseline stops at 24 bp, target at 45 bp, maximum hold 180 seconds. See Strategy research for active limits. Gaps can increase losses.';
+  renderManual(s);
   benchmarks(s);
   research(s);
   opportunities(s);
@@ -120,10 +121,101 @@ $('research-form').onsubmit=async event=>{
   }catch(e){$('control-result').textContent=e.message;}
   finally{$('api-key').value='';$('save-research').disabled=false;}
 };
+let manualBusy=false,manualPreview=null,manualPending=null,manualKnown=false,manualWatch=0;
+function manualToken(){return $('manual-token').value||operatorToken||$('operator-token').value;}
+function rememberManualToken(token){operatorToken=token;$('manual-token').value='';$('operator-token').value='';$('operator-token').required=false;}
+function renderManual(s){
+  const a=s.manual;if(!a)return;
+  $('manual-metrics').innerHTML=metric('Manual exit equity',usd(a.equity),usd(a.deposit)+' initial')+
+    metric('Manual net P&L',usd(a.pnl),usd(a.realized)+' realized',tone(a.pnl))+
+    metric('Manual fills / closed',a.fills+' / '+a.closed,usd(a.fees,4)+' fees')+
+    metric('Manual drawdown',pct(a.drawdown_pct),a.halted?'Entries halted':pct(a.halt_pct)+' limit');
+  if(!$('manual-cards').children.length)$('manual-cards').innerHTML=a.markets.map((m,i)=>
+    '<article class="box manual-card"><div class="line"><h3>'+esc(m.asset)+' / USD</h3><span class="tag">Manual paper</span></div>'+
+    '<div id="manual-state-'+i+'" class="position"></div><label>Notional USD <input id="manual-usd-'+i+'" type="number" min="0.01" step="0.01" max="'+a.max_trade+'" value="'+Math.min(100,a.max_trade)+'"></label>'+
+    '<div class="controls">'+['buy','sell','close','cancel'].map(action=>'<button type="button" data-pair="'+i+'" data-action="'+action+'" id="manual-'+action+'-'+i+'">'+({buy:'Buy / Long',sell:'Sell / Short',close:'Close position',cancel:'Cancel entry'})[action]+'</button>').join('')+'</div></article>').join('');
+  a.markets.forEach((m,i)=>{
+    $('manual-state-'+i).textContent=(m.units?(m.units>0?'Long ':'Short ')+fmt(Math.abs(m.units),6)+' at '+usd(m.entry):'Flat')+
+      ' · '+m.gate+' · '+m.closed+' closed · '+usd(m.unrealized)+' open P&L';
+    const busy=manualBusy||!!manualPending;
+    for(const action of ['buy','sell'])$('manual-'+action+'-'+i).disabled=busy||a.halted||!m.ready||!!m.units||!!m.order;
+    const uncertain=manualBusy||!!manualPending&&!manualKnown;
+    $('manual-close-'+i).disabled=uncertain||!m.units||!!m.order;
+    $('manual-cancel-'+i).disabled=uncertain||!m.order||!!m.units;
+  });
+}
+function manualMessage(message){$('manual-result').textContent=message;if(last)renderManual(last);}
+async function manualFetch(path,body){
+  const token=manualToken();if(!token)throw Error('Enter the operator token to trade in the manual paper account.');
+  const res=await fetch(path,{method:body?'POST':'GET',headers:{Authorization:'Bearer '+token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined,signal:AbortSignal.timeout(5000)});
+  const data=await res.json();
+  if(!res.ok){const e=Error(data.error||'Manual request failed ('+res.status+')');e.status=res.status;throw e;}
+  rememberManualToken(token);return data;
+}
+function manualId(){
+  return 'manual-'+Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('');
+}
+async function followManual(result,watch){
+  for(let k=0;k<12&&['received','queued'].includes(result.status);k++){
+    if(watch!==manualWatch)return;
+    manualMessage(result.symbol+' · '+result.status+' · '+(result.reason||'Awaiting execution checks'));
+    await new Promise(resolve=>setTimeout(resolve,600));
+    result=await manualFetch('/api/manual/order?run='+result.run+'&request_id='+encodeURIComponent(result.request_id));
+  }
+  if(watch!==manualWatch)return;
+  if(!['received','queued'].includes(result.status)){
+    manualPending=null;$('manual-retry').hidden=true;
+    manualMessage(result.symbol+' · '+result.status+' · '+result.reason+(result.status==='exit_fill'?' · Check the remaining position for partial exits.':''));
+  }else{
+    $('manual-retry').hidden=false;
+    manualMessage(result.symbol+' · '+result.status+' · Awaiting a fill; check the same request again.');
+  }
+}
+async function sendManual(body){
+  if(manualBusy)return;
+  const watch=++manualWatch;
+  manualBusy=true;manualKnown=false;manualPending=body;$('manual-retry').hidden=true;manualMessage('Submitting manual paper request…');
+  try{
+    const result=await manualFetch('/api/manual/order',body);
+    manualKnown=true;manualBusy=false;if(last)renderManual(last);
+    await followManual(result,watch);
+  }catch(e){
+    if(watch!==manualWatch)return;
+    if(e.status&&e.status<500){manualPending=null;$('manual-retry').hidden=true;}
+    else $('manual-retry').hidden=false;
+    manualMessage(e.message+(manualPending?' Outcome is not confirmed. Retry the same request; do not submit a new one.':''));
+  }finally{if(watch===manualWatch){manualBusy=false;if(last)renderManual(last);}}
+}
+$('manual-cards').onclick=async event=>{
+  const button=event.target.closest('button[data-action]');if(!button||button.disabled)return;
+  const i=Number(button.dataset.pair),action=button.dataset.action,m=last?.manual?.markets[i];if(!m)return;
+  if(action==='close'||action==='cancel'){
+    await sendManual({run:last.run,request_id:manualId(),symbol:m.symbol,action});return;
+  }
+  const input=$('manual-usd-'+i);if(!input.reportValidity())return;
+  manualBusy=true;manualMessage('Loading a fresh paper-trade estimate…');
+  try{
+    const q=await manualFetch('/api/manual/quote?symbol='+encodeURIComponent(m.symbol)+'&side='+action+'&usd='+encodeURIComponent(input.value));
+    manualPreview=q;$('manual-review-title').textContent='Review '+m.asset+' paper '+action;
+    $('manual-review-detail').innerHTML=pair('Requested notional',usd(q.usd))+pair('Estimated units',fmt(q.estimated_units,6))+
+      pair('Estimated entry',usd(q.estimated_entry))+pair('Estimated entry fee',usd(q.estimated_entry_fee,4))+
+      pair('Estimated round-trip cost',usd(q.estimated_roundtrip_cost_usd,4)+' / '+bp(q.estimated_roundtrip_cost_bp))+
+      pair('Stop / target / maximum hold',q.stop_bp+' bp / '+q.target_bp+' bp / '+q.max_hold_s+'s')+pair('Minimum simulated delay',q.delay_ms+' ms');
+    $('manual-review').showModal();manualMessage('Review the estimate and confirm to submit a paper order.');
+  }catch(e){manualMessage(e.message);}
+  finally{manualBusy=false;if(last)renderManual(last);}
+};
+$('manual-dismiss').onclick=()=>{$('manual-review').close();manualPreview=null;};
+$('manual-confirm').onclick=async()=>{
+  const q=manualPreview;if(!q)return;
+  manualPreview=null;$('manual-review').close();
+  await sendManual({run:q.run,request_id:manualId(),symbol:q.symbol,action:q.side,usd:q.usd,quote_ms:q.quote_ms});
+};
+$('manual-retry').onclick=()=>{if(manualPending)sendManual(manualPending);};
 function ledger(){
   const filter=$('filter').value;
   const account=$('account-filter').value;
-  const events=account==='reference'?last?.events:last?.benchmarks?.find(b=>b.engine===account)?.account.events;
+  const events=account==='reference'?last?.events:account==='manual'?last?.manual?.events:last?.benchmarks?.find(b=>b.engine===account)?.account.events;
   shown=[...(events||[])].reverse().filter(e=>filter==='all'||(filter==='fills'?e.price>0:filter==='funding'?e.kind==='Funding':filter==='filtered'?e.kind==='Filtered':filter==='checks'?e.kind==='Forecast':e.kind==='Observation'));
   $('events').innerHTML=shown.map(e=>{
     const value=e.return_bp??e.pnl;
@@ -265,7 +357,7 @@ function signals(s){
 $('filter').onchange=ledger;
 $('account-filter').onchange=ledger;
 $('export').onclick=()=>{
-  const keys=['at','symbol','kind','units','price','fee','pnl','return_bp','note'];
+  const keys=['at','symbol','kind','request_id','units','price','fee','pnl','return_bp','note'];
   const metrics=['at','side','gate','depletion_per_s','impact_bp','absorption','peer_gap_bp','recovery','bid_refill_ms','ask_refill_ms','gross_bp','cost_bp','net_bp','model_id','model_move_bp','model_threshold_bp'];
   const columns=keys.concat(metrics.map(k=>'signal_'+k));
   const csv=[columns.join(','),...shown.map(row=>keys.map(key=>row[key]).concat(metrics.map(k=>row.signal?.[k])).map(value=>'"'+String(value??'').replaceAll('"','""')+'"').join(','))].join('\n');

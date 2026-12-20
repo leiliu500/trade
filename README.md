@@ -1,6 +1,6 @@
 # Meridian
 
-Meridian is a C11 simulator for Kraken's USD linear Bitcoin and Ethereum perpetuals. It uses public market data, needs no exchange credentials, and has no exchange order interface. The dashboard compares a deterministic research coordinator (zero LLM tokens), an OpenAI research agent, and a separate reference baseline in paper trading.
+Meridian is a C11 simulator for Kraken's USD linear Bitcoin and Ethereum perpetuals. It uses public market data, needs no exchange credentials, and has no exchange order interface. The dashboard compares a deterministic research coordinator (zero LLM tokens), an OpenAI research agent, and a separate reference baseline in paper trading. A fourth, independent account supports discretionary manual paper trades.
 
 ## Baseline replay comparison
 
@@ -30,12 +30,30 @@ docker-compose ps
 
 Keep the existing .env when restarting an installation. The PostgreSQL volume keeps its original password. The dashboard is served on [port 3001](http://localhost:3001/). Read-only dashboard and state endpoints are unauthenticated. Control updates require the operator token. The API exposes /api/state for the last committed account, signal readings and recent events and /healthz for storage readiness. The online and per-market ready fields report market readiness separately. PostgreSQL is internal to the Compose network.
 
-Each launch starts **three fresh, independent paper accounts**: reference baseline, deterministic coordinator, and LLM agent. Each has the same configured deposit. These are alternative benchmarks; do not sum their balances or P&L. Prior runs remain in PostgreSQL, including their final positions and valuations. Restarting does not create closing fills or carry positions over. The desk has no automatic restart, so a failure cannot silently reset a risk halt. To stop use `docker-compose down`. To inspect results use
+Each launch starts **four fresh, independent paper accounts**: reference baseline, deterministic coordinator, LLM agent, and manual discretionary. Each has the same configured deposit. These are alternative benchmarks; do not sum their balances or P&L. Prior runs remain in PostgreSQL, including their final positions and valuations. Restarting does not create closing fills or carry positions over. The desk has no automatic restart, so a failure cannot silently reset a risk halt. To stop use `docker-compose down`. To inspect results use
 
 ```sh
 docker-compose exec -T ledger psql -U meridian -d meridian -c "SELECT id,status,snapshot->>'pnl' AS net_usd FROM runs ORDER BY id DESC"
 docker-compose exec -T ledger psql -U meridian -d meridian -c "SELECT run,sequence,detail FROM journal ORDER BY run DESC,sequence DESC LIMIT 20"
 ```
+
+## Manual paper trading
+
+Open **Manual paper trading** at the top of the dashboard. Enter the same operator token used by research controls. Each BTC/ETH card has **Buy / Long**, **Sell / Short**, **Close position**, and **Cancel entry** controls. Buy/Sell shows a cost estimate and requires confirmation within ten seconds. USD size is a notional ceiling, not collateral or a guaranteed fill. Close reduces an existing position; Sell opens a short only while flat. Cancel applies only to pending entries; protective exits cannot be cancelled.
+
+Manual instructions bypass strategy profitability and promotion gates, as explicitly selected by the operator. They still enforce fresh market data, a spread no greater than 3 bp, available depth, contract lots, maximum size, risk sizing, margin, cooldown and account halt limits. Both directions use the common delayed-fill, fee, slippage and funding calculations. Stop (24 bp), target (45 bp), trailing stop and maximum hold (180 seconds) exits remain automatic. Risk limits do not guarantee an exit price. Account balances and journals are separate from automated results. Select **Manual paper** in the ledger to inspect or export its fills and request IDs.
+
+Authenticated endpoints use `Authorization: Bearer <operator token>`:
+
+- `GET /api/manual/quote?symbol=PF_XBTUSD&side=buy&usd=25`: estimate, current run, quote timestamp and expiry. Also supports `PF_ETHUSD` and `sell`. Available margin or risk sizing may reduce the actual fill.
+- `POST /api/manual/order`: JSON with current `run`, a unique `request_id` (16–64 letters, digits, underscores or hyphens), `symbol`, and `action` (`buy`, `sell`, `close`, `cancel`). Buy/Sell additionally require numeric `usd` and the preview's `quote_ms`. Close/Cancel omit both.
+- `GET /api/manual/order?run=<run>&request_id=<id>`: durable command receipt. HTTP 202 means received, not filled. Follow `status` and the manual account state. `exit_fill` may represent a partial reduction; inspect remaining units.
+
+Retries must use the identical request ID and payload. Reusing an ID with different instructions returns 409. The browser retries an uncertain request with its original ID. An acknowledged pending entry can be cancelled while its fill is being checked. Requests are stored before entering the market-loop queue; commands older than five seconds and previews older than ten seconds are rejected. Unexecuted orphan receipts expire. A restart abandons previous pending receipts and starts a fresh paper account; it never replays those commands. The operator token stays in page memory only. Use a trusted local connection or HTTPS.
+
+`manual_accounts`, `manual_commands`, and `manual_journal` retain separate account state, command receipts and accounting events. Run `checks/manual-audit.sql` using the ledger psql connection for a read-only report. `checks/manual-browser.cjs` checks authentication and the UI; explicitly setting `PAPER_TRADE_TEST=1` additionally opens and closes $25 BTC long and ETH short paper positions in a flat manual account. These are execution checks, not evidence of a profitable strategy.
+
+See [the December 20 zero-trade audit](checks/zero-trade-2026-12-20.md) for the automated-account findings before this feature.
 
 ## Independent BTC and ETH research
 

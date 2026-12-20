@@ -84,3 +84,17 @@ CREATE TABLE IF NOT EXISTS benchmark_journal (
     sequence bigint NOT NULL, ms bigint NOT NULL, detail jsonb NOT NULL,
     PRIMARY KEY(run,engine,sequence)
 );
+CREATE TABLE IF NOT EXISTS manual_accounts (
+    run bigint PRIMARY KEY REFERENCES runs, ms bigint NOT NULL, state jsonb NOT NULL
+);
+CREATE TABLE IF NOT EXISTS manual_journal (
+    run bigint NOT NULL REFERENCES runs, sequence bigint NOT NULL, ms bigint NOT NULL,
+    detail jsonb NOT NULL, PRIMARY KEY(run,sequence)
+);
+CREATE TABLE IF NOT EXISTS manual_commands (
+    run bigint NOT NULL REFERENCES runs, request_id text NOT NULL,
+    symbol text NOT NULL, action text NOT NULL, usd double precision NOT NULL,
+    quote_ms bigint NOT NULL, received_ms bigint NOT NULL, processed_ms bigint,
+    status text NOT NULL DEFAULT 'received', reason text NOT NULL DEFAULT '',
+    PRIMARY KEY(run,request_id)
+);

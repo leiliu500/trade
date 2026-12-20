@@ -33,6 +33,62 @@ static void populate(int i,Time start){
 static void restart(Batch *b){
     free(b->context);memset(b,0,sizeof *b);
 }
+static void save_manual_test(void){
+    Snapshot *snapshot=calloc(1,sizeof *snapshot);assert(snapshot);
+    snapshot->manual=hub.manual;snapshot->receipt_sequence=hub.manual_receipt_sequence;
+    memcpy(snapshot->receipts,hub.manual_receipts,sizeof snapshot->receipts);
+    Json *account=summary(&hub.manual,102);char stamp[32];
+    snprintf(stamp,sizeof stamp,"%lld",(long long)hub.manual.now);
+    assert(command("BEGIN",0,NULL));assert(persist_manual(snapshot,account,stamp));
+    assert(command("COMMIT",0,NULL));
+    hub.manual_saved=hub.manual.seq;atomic_store(&hub.manual_receipt_saved,snapshot->receipt_sequence);
+    json_object_put(account);free(snapshot);
+}
+static void manual_database(void){
+    Json *j=json_tokener_parse("{\"run\":102,\"request_id\":\"manual-db-entry-01\",\"symbol\":\"PF_XBTUSD\",\"action\":\"buy\",\"usd\":25,\"quote_ms\":10000}");
+    ManualCommand cmd;assert(decode_manual(j,&cmd)==200);
+    puti(j,"run",101);assert(decode_manual(j,&cmd)==409);puti(j,"run",102);
+    putsj(j,"usd","25");assert(decode_manual(j,&cmd)==400);putn(j,"usd",25);
+    putsj(j,"unknown","field");assert(decode_manual(j,&cmd)==400);json_object_object_del(j,"unknown");
+    assert(decode_manual(j,&cmd)==200);json_object_put(j);
+    cmd.received=cmd.quote=T;
+    bool created=false;Json *result=NULL;
+    assert(store_manual(hub.db,&cmd,true,&created,&result)==202&&created);json_object_put(result);
+    assert(store_manual(hub.db,&cmd,false,&created,&result)==200&&!created);json_object_put(result);
+    cmd.usd=26;assert(store_manual(hub.db,&cmd,true,&created,&result)==409&&!created);json_object_put(result);cmd.usd=25;
+    ManualCommand other=cmd;snprintf(other.id,sizeof other.id,"manual-db-full-01");
+    result=NULL;assert(store_manual(hub.db,&other,false,&created,&result)==503&&!created&&!result);
+    Desk source=fresh();hub.manual=fresh();hub.manual.discretionary=true;
+    manual_market(&source,T,100);manual_step(&hub.manual,&source);
+    hub.manual_requests[0]=cmd;atomic_store(&hub.manual_in,1);pump_manual();
+    assert(atomic_load(&hub.manual_out)==1&&hub.manual.pairs[0].pos.order&&!hub.manual.fills);
+    save_manual_test();result=manual_lookup(hub.db,hub.run,cmd.id);
+    assert(!strcmp(word(result,"status"),"queued"));json_object_put(result);
+    manual_market(&source,T+300,100);manual_step(&hub.manual,&source);save_manual_test();
+    result=manual_lookup(hub.db,hub.run,cmd.id);assert(!strcmp(word(result,"status"),"filled"));json_object_put(result);
+    assert(store_manual(hub.db,&cmd,true,&created,&result)==200&&!created);json_object_put(result);
+    assert(hub.manual.fills==1); // Retrying cannot submit another command.
+    other=cmd;other.pair=1;other.received=other.quote=T+300;
+    snprintf(other.id,sizeof other.id,"manual-db-cancel-entry");
+    assert(store_manual(hub.db,&other,true,&created,&result)==202&&created);json_object_put(result);
+    hub.manual_requests[1]=other;atomic_store(&hub.manual_in,2);pump_manual();
+    other.action=MANUAL_CANCEL;other.usd=0;other.quote=0;snprintf(other.id,sizeof other.id,"manual-db-cancel-01");
+    assert(store_manual(hub.db,&other,true,&created,&result)==202&&created);json_object_put(result);
+    hub.manual_requests[2]=other;atomic_store(&hub.manual_in,3);pump_manual();save_manual_test();
+    result=manual_lookup(hub.db,hub.run,"manual-db-cancel-entry");assert(!strcmp(word(result,"status"),"cancelled"));json_object_put(result);
+    result=manual_lookup(hub.db,hub.run,other.id);assert(!strcmp(word(result,"status"),"cancelled"));json_object_put(result);
+    // Old quotes and old commands both terminate without a fill.
+    for(int k=0;k<2;k++){
+        other=cmd;snprintf(other.id,sizeof other.id,"manual-db-expired-%d",k);
+        other.quote=T-20000;other.received=k?T-6000:T+300;
+        assert(store_manual(hub.db,&other,true,&created,&result)==202&&created);json_object_put(result);
+        hub.manual_requests[3+k]=other;atomic_store(&hub.manual_in,4+k);pump_manual();save_manual_test();
+        result=manual_lookup(hub.db,hub.run,other.id);assert(!strcmp(word(result,"status"),"rejected"));json_object_put(result);
+    }
+    assert(hub.manual.fills==1&&!hub.manual.pairs[1].pos.order);
+    PGresult *rows=PQexec(hub.db,"SELECT count(*) FROM manual_journal WHERE detail->>'request_id'='manual-db-entry-01'");
+    assert(PQresultStatus(rows)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(rows,0,0),"2"));PQclear(rows);
+}
 int main(void){
     Desk d=fresh();
     // No fitting labels means study_json omits training. Feedback and memory
@@ -55,6 +111,7 @@ int main(void){
     assert(load_control(hub.db));
     snprintf(hub.run,sizeof hub.run,"102");
     hub.limits=d.cfg;
+    manual_database();
     for(int i=0;i<NPAIR;i++) hub.specs[i]=d.pairs[i].contract;
     Time start=utc_ms()-BATCH_ROWS*1000LL-60000;
     for(int i=0;i<NPAIR;i++) populate(i,start);

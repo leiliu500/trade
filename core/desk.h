@@ -173,6 +173,8 @@ typedef struct {
 } Signal;
 typedef struct {
     double units, basis, entry_fee, peak_move, accrued, trade_net;
+    double order_usd;
+    char request_id[65];
     double stop_bp, target_bp;
     int hold_s;
     Time model_id;
@@ -209,12 +211,13 @@ typedef struct {
     char kind[24], note[96];
     double units, price, fee, pnl;
     Reading signal;
+    char request_id[65];
 } Entry;
 typedef struct {
     Pair pairs[NPAIR];
     Limits cfg;
     Time now, start;
-    bool connected, online, halted, liquidating, incomplete;
+    bool connected, online, halted, liquidating, incomplete, discretionary;
     double wallet, balance, equity, initial, maintenance, high, worst_dd, exposure;
     int liquidations, fills;
     uint64_t seq, steps, nanos, max_ns, latency[16];
@@ -249,6 +252,12 @@ void deterministic_plan(Time,int,Json *,bool *);
 bool extend_plan(Json *,bool *,int *);
 Json *training_brief(const Frame *,int);
 void benchmark_step(Desk *,const Desk *,bool);
+void sync_market(Desk *,const Desk *);
+void manual_step(Desk *,const Desk *);
+enum ManualAction { MANUAL_BUY,MANUAL_SELL,MANUAL_CLOSE,MANUAL_CANCEL };
+typedef struct {double units,entry,exit,entry_fee,roundtrip_usd,cost_bp;} ManualQuote;
+bool manual_quote(const Desk *,int,int,double,ManualQuote *);
+const char *manual_order(Desk *,int,int,double,const char *);
 void validate_model(const Frame *,const Instrument *,Limits,Study *);
 Json *study_json(const Study *);
 bool using_model(const Pair *,Time);

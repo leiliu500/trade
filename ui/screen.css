@@ -140,3 +140,13 @@ footer{margin:32px 0 48px;text-align:center}
 .opportunity .horizon-funnel th,.opportunity .horizon-funnel td{padding:7px 6px;font-size:11px}
 #candidate-details{min-width:0}
 @media(max-width:650px){.opportunity{padding:14px}}
+.manual-summary{margin-bottom:16px}.manual-summary .row{padding:18px 0}
+.manual-auth{margin:16px 0}.manual-auth label{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.manual-auth input,.manual-card input{background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:5px;padding:9px;font:inherit;max-width:100%}
+.manual-card{padding:20px;min-width:0}.manual-card label{display:flex;align-items:center;gap:12px;margin:16px 0;flex-wrap:wrap}
+.manual-card input{width:130px}.manual-card .controls{flex-wrap:wrap}.manual-card .position{margin:12px 0}
+button:disabled{opacity:.45;cursor:not-allowed}
+dialog{color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:24px;width:min(520px,94vw)}
+dialog::backdrop{background:#000a}dialog .muted{font-size:13px}
+#manual-review-detail>div{display:flex;justify-content:space-between;gap:14px;margin:12px 0}
+#manual-confirm{border-color:var(--mint)}

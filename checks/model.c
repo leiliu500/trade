@@ -557,7 +557,71 @@ static void opportunity_diagnostics(void){
     free(audit);
 }
 
+// Manual execution is isolated from strategy signals, but shares fills and risk.
+static void manual_market(Desk *source,Time now,double price){
+    source->now=now;
+    for(int i=0;i<NPAIR;i++){
+        Pair *p=source->pairs+i;
+        p->book.bid[0]=(Level){price-.01,100};
+        p->book.ask[0]=(Level){price+.01,100};p->book.stamp=now;
+        reference(source,i,(Reference){now,(now/HOUR+1)*HOUR,price,0,0,100,false});
+        p->s.direction=-1;p->s.current.gross=-100;p->s.current.net=-120;
+    }
+}
+static void manual_accounts(void){
+    for(int i=0;i<NPAIR;i++)for(int side=-1;side<=1;side+=2){
+        Desk source=fresh(),d=fresh();d.discretionary=true;
+        manual_market(&source,T,100);manual_step(&d,&source);
+        assert(!d.fills&&!d.pairs[i].pos.order);
+        ManualQuote quote;assert(manual_quote(&d,i,side,25,&quote));
+        assert(quote.roundtrip_usd>0&&quote.entry_fee>0);
+        assert(!manual_quote(&d,i,side,NAN,&quote));
+        assert(!manual_quote(&d,i,side,d.cfg.max_trade+1,&quote));
+        assert(manual_order(&source,i,MANUAL_BUY,25,"manual-test-entry"));
+        assert(!manual_order(&d,i,side>0?MANUAL_BUY:MANUAL_SELL,25,"manual-test-entry"));
+        assert(manual_order(&d,i,MANUAL_BUY,25,"manual-duplicate"));
+        // Idle time alone cannot fill against an old book.
+        source.now=T+200;manual_step(&d,&source);assert(!d.fills);
+        manual_market(&source,T+300,100);manual_step(&d,&source);
+        Position *x=&d.pairs[i].pos;
+        assert(d.fills==1&&x->units*side>0&&fabs(x->units)*x->basis<=25);
+        assert(!strcmp(d.events[(d.seq-1)%AUDIT].request_id,"manual-test-entry"));
+        eq(d.wallet,d.cfg.deposit-x->paid);assert(!source.fills);eq(source.wallet,source.cfg.deposit);
+        assert(!manual_order(&d,i,MANUAL_CLOSE,0,"manual-test-close"));
+        assert(manual_order(&d,i,MANUAL_CANCEL,0,"manual-test-cancel"));
+        // A limited book produces a partial reduction, followed by completion.
+        manual_market(&source,T+600,100);
+        source.pairs[i].book.bid[0].units=source.pairs[i].book.ask[0].units=.1;
+        manual_step(&d,&source);assert(d.fills==2&&x->units&&x->order&&!x->roundtrips);
+        manual_market(&source,T+900,100);manual_step(&d,&source);
+        assert(d.fills==3&&!x->units&&!x->order&&x->roundtrips==1);
+        assert(!strcmp(d.events[(d.seq-1)%AUDIT].request_id,"manual-test-close"));
+        eq(d.wallet-d.cfg.deposit,x->net);assert(x->net<0&&x->paid>0);
+        // Cooldown and halt continue to apply to discretionary entries.
+        assert(manual_order(&d,i,MANUAL_BUY,25,"manual-test-again"));
+        manual_market(&source,T+50000,100);manual_step(&d,&source);
+        assert(!manual_order(&d,i,MANUAL_BUY,25,"manual-test-cancel-entry"));
+        assert(!manual_order(&d,i,MANUAL_CANCEL,0,"manual-test-cancel"));
+        manual_market(&source,T+50300,100);manual_step(&d,&source);assert(d.fills==3&&!x->order);
+        d.halted=true;assert(manual_order(&d,i,MANUAL_BUY,25,"manual-test-halt"));
+    }
+    Desk source=fresh(),d=fresh();d.discretionary=true;
+    manual_market(&source,T,100);manual_step(&d,&source);
+    d.pairs[0].book.stamp=T-5000;assert(manual_order(&d,0,MANUAL_BUY,25,"manual-test-stale"));
+    manual_step(&d,&source);d.pairs[0].book.ask[0].px=101;
+    assert(manual_order(&d,0,MANUAL_BUY,25,"manual-test-spread"));
+    manual_step(&d,&source);d.wallet=d.balance=0;
+    assert(manual_order(&d,0,MANUAL_BUY,25,"manual-test-margin"));
+    d.wallet=d.cfg.deposit;manual_step(&d,&source);
+    assert(!manual_order(&d,0,MANUAL_BUY,25,"manual-test-stop"));
+    manual_market(&source,T+300,100);manual_step(&d,&source);assert(d.fills==1);
+    manual_market(&source,T+600,99);manual_step(&d,&source);
+    assert(d.pairs[0].pos.reduce&&!strcmp(d.pairs[0].pos.reason,"Stop"));
+    manual_market(&source,T+900,99);manual_step(&d,&source);assert(d.fills==2&&!d.pairs[0].pos.units);
+}
+
 int main(void) {
+    manual_accounts();
     opportunity_diagnostics();
     coordinators();
     trailing_features();horizon_decisions(300,1);horizon_decisions(900,-1);

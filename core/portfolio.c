@@ -24,6 +24,7 @@ void report(Desk *d,int i,const char *kind,const char *note,double units,double 
         else if(!strcmp(kind,"Close long")||!strcmp(kind,"Close short")) v->exit_fills++;
     }
     Entry e={.id=++d->seq,.at=d->now,.pair=i,.units=units,.price=px,.fee=fee,.pnl=pnl};
+    if(i>=0&&i<NPAIR)snprintf(e.request_id,sizeof e.request_id,"%s",d->pairs[i].pos.request_id);
     snprintf(e.kind,sizeof e.kind,"%s",kind);
     snprintf(e.note,sizeof e.note,"%s",note);
     d->events[(e.id-1)%AUDIT]=e;
@@ -176,6 +177,57 @@ static bool margins_current(Desk *d) {
     for(int i=0;i<NPAIR;i++) if(d->pairs[i].pos.units&&!ready(d,i)) return false;
     return true;
 }
+bool manual_quote(const Desk *d,int i,int side,double usd,ManualQuote *q){
+    *q=(ManualQuote){0};
+    if(i<0||i>=NPAIR||(side!=1&&side!=-1)||!isfinite(usd)||usd<=0||usd>d->cfg.max_trade||!ready(d,i))return false;
+    const Pair *p=&d->pairs[i];
+    double mid=(p->book.ask[0].px+p->book.bid[0].px)/2;
+    if(mid<=0||10000*(p->book.ask[0].px-p->book.bid[0].px)/mid>3)return false;
+    double worst=side>0?p->book.ask[p->book.na-1].px:p->book.bid[0].px;
+    double want=usd/fmax(p->ref.mark,worst*(1+d->cfg.slip_bp/10000)+p->contract.tick);
+    want=fmin(want,p->contract.max_units);
+    double filled,closed;
+    double entry=execution(p,side,want,d->cfg.slip_bp,&filled);
+    double exit=execution(p,-side,filled,d->cfg.slip_bp,&closed);
+    if(filled<=0||closed<filled||entry<=0||exit<=0)return false;
+    q->units=filled;q->entry=entry;q->exit=exit;q->entry_fee=filled*entry*d->cfg.fee_bp/10000;
+    q->roundtrip_usd=side*filled*(entry-exit)+filled*(entry+exit)*d->cfg.fee_bp/10000+
+        fmax(0,side*p->ref.hourly_rate)*filled*p->ref.mark*180/3600;
+    q->cost_bp=fmax(0,10000*q->roundtrip_usd/(filled*entry));
+    return isfinite(q->cost_bp);
+}
+const char *manual_order(Desk *d,int i,int action,double usd,const char *request_id){
+    if(!d->discretionary||i<0||i>=NPAIR)return "Not a manual paper account";
+    Pair *p=&d->pairs[i];Position *x=&p->pos;
+    if(action==MANUAL_CANCEL){
+        if(!x->order)return "No pending entry";
+        if(x->reduce)return "Protective exits cannot be cancelled";
+        report(d,i,"Cancelled","Manual cancel",0,0,0,0);
+        x->order=0;x->cooldown=d->now+5000;p->s.direction=0;return NULL;
+    }
+    if(action==MANUAL_CLOSE){
+        if(!x->units)return "No open manual position";
+        if(x->order)return "An exit is already pending";
+        snprintf(x->request_id,sizeof x->request_id,"%s",request_id);
+        submit(d,i,x->units>0?-1:1,true,"Manual close");return NULL;
+    }
+    if(action!=MANUAL_BUY&&action!=MANUAL_SELL)return "Unknown manual action";
+    if(!isfinite(usd)||usd<=0||usd>d->cfg.max_trade)return "Requested size exceeds allowed range";
+    if(x->units||x->order)return "Close the position or cancel the pending entry first";
+    if(d->halted||d->incomplete)return "Manual account risk halt";
+    if(x->cooldown>d->now)return "Manual account cooldown";
+    if(!ready(d,i))return "Fresh market data required";
+    if(!margins_current(d))return "Collateral market data unavailable";
+    if(p->ref.end-d->now<5000)return "Funding rollover";
+    int side=action==MANUAL_BUY?1:-1;ManualQuote quote;
+    if(!manual_quote(d,i,side,usd,&quote))return "Spread, available depth, or minimum lot check failed";
+    if(d->balance-d->initial<=quote.entry_fee)return "Insufficient free margin";
+    x->order_usd=usd;snprintf(x->request_id,sizeof x->request_id,"%s",request_id);
+    p->s.direction=side;p->s.current=(Reading){.at=d->now,.side=side,.size=quote.units,
+        .cost=quote.cost_bp,.gross=NAN,.net=NAN,.gate="Manual instruction"};
+    p->s.hurdle=quote.cost_bp;
+    submit(d,i,side,false,side>0?"Manual buy":"Manual sell");return NULL;
+}
 static void process(Desk *d,int i) {
     Pair *p=&d->pairs[i];
     Position *x=&p->pos;
@@ -210,6 +262,7 @@ static void process(Desk *d,int i) {
         exit_limits(p,d->now,&x->stop_bp,&x->target_bp,&x->hold_s);
         double risk=d->equity*l->risk_pct/100;
         double notional=fmin(l->max_trade,risk*10000/(x->stop_bp+p->s.hurdle));
+        if(d->discretionary)notional=fmin(notional,x->order_usd);
         double margin=fmax(1/l->leverage,band(&p->contract,notional).initial);
         notional=fmin(notional,fmax(0,d->balance-d->initial)/(margin+p->s.hurdle/10000));
         double worst=side>0?p->book.ask[p->book.na-1].px:p->book.bid[0].px;
@@ -291,7 +344,7 @@ void manage_pair(Desk *d,int i){
     else if(x->order) p->gate="Entry pending";
     else if(x->cooldown>now) p->gate="Cooldown";
     else if(!margins_current(d)) p->gate="Collateral check";
-    else if(p->s.direction){
+    else if(p->s.direction&&!d->discretionary){
         submit(d,i,p->s.direction,false,p->s.current.model_id?"Validated model above costs":"Flow confirmed above costs");
         p->gate="Entry pending";
     }

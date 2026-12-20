@@ -15,7 +15,11 @@
 #define BACKLOG 32
 #define BODY_LIMIT (4U*1024*1024)
 static const char *const engines[ENGINES]={"deterministic","llm"};
-typedef struct {Desk reference,account[ENGINES];} Snapshot;
+#define MANUAL_QUEUE 32
+static const char *const manual_actions[]={"buy","sell","close","cancel"};
+typedef struct {char id[65];int pair,action;double usd;Time received,quote;} ManualCommand;
+typedef struct {ManualCommand command;uint64_t sequence;Time processed;const char *status,*reason;} ManualReceipt;
+typedef struct {Desk reference,account[ENGINES],manual;ManualReceipt receipts[MANUAL_QUEUE];uint64_t receipt_sequence;} Snapshot;
 typedef struct {
     int64_t revision;
     bool enabled[ENGINES];
@@ -32,6 +36,12 @@ static struct {
     _Atomic bool enabled[ENGINES],credential_failed;
     _Atomic int64_t revision;
     Desk accounts[ENGINES];
+    Desk manual,manual_screen;
+    ManualCommand manual_requests[MANUAL_QUEUE];
+    ManualReceipt manual_receipts[MANUAL_QUEUE];
+    _Atomic unsigned manual_in,manual_out;
+    uint64_t manual_receipt_sequence,manual_saved;
+    _Atomic uint64_t manual_receipt_saved;
     pthread_mutex_t data, screen;
     _Atomic bool failed, stop_read, drain;
     _Atomic unsigned in,out;
@@ -114,6 +124,7 @@ static Json *research_context(const Instrument *c,const Limits *l){
     return v;
 }
 #include "control.inc"
+#include "manual.inc"
 static bool persist(Snapshot *snapshot){
     Desk *d=&snapshot->reference;
     if(d->seq-hub.saved>AUDIT){fprintf(stderr,"Journal overflow\n");return false;}
@@ -144,6 +155,9 @@ static bool persist(Snapshot *snapshot){
         json_object_object_add(item,"account",account);json_object_array_add(benchmarks,item);
     }
     json_object_object_add(o,"benchmarks",benchmarks);
+    Json *manual=summary(&snapshot->manual,hub.id);
+    putsj(manual,"role","manual_discretionary");
+    json_object_object_add(o,"manual",manual);
     Json *events=field(o,"events");
     char *view=encode(o);
     char stamp[32],last[32];
@@ -186,6 +200,7 @@ static bool persist(Snapshot *snapshot){
             "(v->>'at')::bigint,v FROM jsonb_array_elements($4::jsonb) v "
             "WHERE (v->>'seq')::bigint>$3::bigint",4,events_args);
     }
+    if(ok)ok=persist_manual(snapshot,manual,stamp);
     // Keep the high-volume snapshots bounded. Journal and end-of-run balances are retained.
     if(ok&&hub.ticks++%3600==0) ok=command(
         "DELETE FROM research_frames WHERE ms<extract(epoch FROM now()-interval '7 days')*1000;"
@@ -196,6 +211,8 @@ static bool persist(Snapshot *snapshot){
         if(sample) hub.sampled=d->now;
         hub.saved=d->seq;
         for(int e=0;e<ENGINES;e++) hub.benchmark_saved[e]=snapshot->account[e].seq;
+        hub.manual_saved=snapshot->manual.seq;
+        atomic_store(&hub.manual_receipt_saved,snapshot->receipt_sequence);
         // Serve a rolling trace even on first page load, without copying it
         // through the execution queue or duplicating it in each SQL record.
         static struct {Time ms;double equity;} trace[300];
@@ -216,6 +233,7 @@ static bool persist(Snapshot *snapshot){
         view=encode(o);
         pthread_mutex_lock(&hub.screen);
         free(hub.view);hub.view=view;
+        hub.manual_screen=snapshot->manual;
         pthread_mutex_unlock(&hub.screen);
     }else free(view);
     json_object_put(o);
@@ -226,6 +244,9 @@ void push_snapshot(const Desk *d){
     if(head-atomic_load(&hub.out)>=BACKLOG){atomic_store(&hub.failed,true);return;}
     hub.pending[head%BACKLOG].reference=*d;
     for(int e=0;e<ENGINES;e++) hub.pending[head%BACKLOG].account[e]=hub.accounts[e];
+    hub.pending[head%BACKLOG].manual=hub.manual;
+    memcpy(hub.pending[head%BACKLOG].receipts,hub.manual_receipts,sizeof hub.manual_receipts);
+    hub.pending[head%BACKLOG].receipt_sequence=hub.manual_receipt_sequence;
     atomic_store(&hub.in,head+1);
 }
 static void *save_loop(void *ignored){
@@ -317,6 +338,8 @@ void data_pump(Desk *d){
 }
 void data_benchmarks(const Desk *d){
     for(int e=0;e<ENGINES;e++) benchmark_step(&hub.accounts[e],d,atomic_load(&hub.enabled[e]));
+    manual_step(&hub.manual,d);
+    pump_manual();
 }
 bool data_failed(void){return atomic_load(&hub.failed);}
 
@@ -326,7 +349,8 @@ static enum MHD_Result http(void *context,struct MHD_Connection *c,const char *p
     unsigned status=200;
     const char *data=NULL,*mime="application/json";
     char *owned=NULL;
-    if(!strcmp(path,"/api/research/control")){
+    bool manual_route=!strcmp(path,"/api/manual/order");
+    if(!strcmp(path,"/api/research/control")||(manual_route&&!strcmp(method,"POST"))){
         if(!strcmp(method,"POST")){
             if(!authorized(c)){status=401;data="{\"error\":\"Authentication required\"}";}
             else if(!*state){
@@ -348,13 +372,18 @@ static enum MHD_Result http(void *context,struct MHD_Connection *c,const char *p
                     bool valid=json_tokener_get_error(tok)==json_tokener_success;
                     size_t end=json_tokener_get_parse_end(tok);
                     for(size_t k=end;k<request->size;k++)if(!strchr(" \r\n\t",request->body[k]))valid=false;
-                    status=valid?update_control(j):400;json_tokener_free(tok);
+                    status=valid?(manual_route?accept_manual(j,&owned):update_control(j)):400;json_tokener_free(tok);
                 }
                 json_object_put(j);
-                if(status!=200)data="{\"error\":\"Control update rejected\"}";
+                if(owned)data=owned;
+                else if(status!=200)data="{\"error\":\"Request rejected\"}";
             }
         }else if(strcmp(method,"GET")){status=405;data="{}";}
-        if(status==200){Json *j=control_json();owned=encode(j);json_object_put(j);data=owned;}
+        if(status==200&&!manual_route){Json *j=control_json();owned=encode(j);json_object_put(j);data=owned;}
+    }
+    if(!strcmp(method,"GET")&&(!strcmp(path,"/api/manual/quote")||manual_route)){
+        if(!authorized(c)){status=401;data="{\"error\":\"Authentication required\"}";}
+        else{status=manual_route?manual_status_http(c,&owned):manual_quote_http(c,&owned);data=owned;}
     }
     pthread_mutex_lock(&hub.screen);
     if(data){} // Control responses are already authenticated and sanitized.
@@ -394,6 +423,11 @@ bool data_start(Desk *d){
     const char *files[]={"ui/index.html","ui/screen.css","ui/terminal.js"};
     for(int i=0;i<3;i++) if(!(hub.assets[i]=read_file(files[i]))) return false;
     if(!begin_run()||!load_control(hub.db)) return false;
+    hub.limits=d->cfg;
+    reset(&hub.manual,d->cfg,d->start);hub.manual.discretionary=true;
+    const char *manual_run[]={hub.run};
+    if(!command("UPDATE manual_commands SET status='abandoned',reason='Paper run ended before completion' "
+        "WHERE run<>$1 AND status IN('received','queued')",1,manual_run))return false;
     for(int e=0;e<ENGINES;e++){
         reset(&hub.accounts[e],d->cfg,d->start);
         for(int i=0;i<NPAIR;i++) research_status(e,i,"Collecting training history");

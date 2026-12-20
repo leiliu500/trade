@@ -90,6 +90,7 @@ Json *summary(const Desk *d,int64_t run) {
         putb(m,"adaptive",using_model(p,d->now));
         Json *decision=json_object_new_object();
         putsj(decision,"strategy",using_model(p,d->now)?"validated_model":"baseline");
+        if(d->discretionary)putsj(decision,"strategy","manual_discretionary");
         puti(decision,"side",s->direction);
         putsj(decision,"action",x->order?(x->reduce?"exit_pending":"entry_pending"):
             x->units?"hold":"wait");
@@ -131,6 +132,7 @@ Json *summary(const Desk *d,int64_t run) {
         Json *v=json_object_new_object();
         puti(v,"seq",e->id);puti(v,"at",e->at);putsj(v,"symbol",e->pair<0?"Account":symbols[e->pair]);
         putsj(v,"kind",e->kind);putsj(v,"note",e->note);
+        if(*e->request_id)putsj(v,"request_id",e->request_id);
         putn(v,"units",e->units);putn(v,"price",e->price);putn(v,"fee",e->fee);
         bool diagnostic=!strcmp(e->kind,"Observation")||!strcmp(e->kind,"Forecast");
         putn(v,diagnostic?"return_bp":"pnl",e->pnl);

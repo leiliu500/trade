@@ -8,13 +8,13 @@ SERVICE := core/main.c core/socket.c core/service.c
 
 .PHONY: all check sanitize
 all: meridian
-meridian: $(MODEL) $(SERVICE) core/desk.h core/control.inc core/agents.inc
+meridian: $(MODEL) $(SERVICE) core/desk.h core/control.inc core/agents.inc core/manual.inc
 	$(CC) $(FLAGS) $(CFLAGS) $(MODEL) $(SERVICE) -o $@ $(LIBS)
 offline: $(MODEL) core/main.c core/desk.h
 	$(CC) $(FLAGS) $(CFLAGS) -DOFFLINE $(MODEL) core/main.c -o $@ $(LIBS)
 verify: $(MODEL) checks/model.c core/desk.h
 	$(CC) $(FLAGS) $(CFLAGS) $(MODEL) checks/model.c -o $@ $(LIBS)
-verify-db: $(MODEL) core/service.c core/control.inc core/agents.inc checks/model.c checks/research-db.c core/desk.h
+verify-db: $(MODEL) core/service.c core/control.inc core/agents.inc core/manual.inc checks/model.c checks/research-db.c core/desk.h
 	$(CC) $(FLAGS) $(CFLAGS) $(MODEL) checks/research-db.c -o $@ $(LIBS)
 check: verify
 	./verify

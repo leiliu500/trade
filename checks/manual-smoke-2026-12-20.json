@@ -1,0 +1,26 @@
+{
+  "purpose": "Manual paper execution verification, not strategy-performance evidence",
+  "run": 10,
+  "started_utc": "2026-12-20T01:50:32.290Z",
+  "finished_utc": "2026-12-20T01:50:36.786Z",
+  "orders": [
+    {"symbol": "PF_XBTUSD", "action": "buy", "requested_usd": 25, "units": 0.0005, "entry": 46929.98, "exit": 46918.0, "remaining_units": 0},
+    {"symbol": "PF_ETHUSD", "action": "sell", "requested_usd": 25, "units": -0.015, "entry": 1562.4, "exit": 1562.9, "remaining_units": 0}
+  ],
+  "manual_fills": 4,
+  "manual_closed": 2,
+  "manual_net_usd": -0.06039157493796665,
+  "manual_fees_usd": 0.046901745,
+  "automated_fills_at_verification": {"reference": 0, "deterministic": 0, "llm": 0},
+  "checks_passed": [
+    "C build and accounting regressions",
+    "AddressSanitizer and UndefinedBehaviorSanitizer",
+    "Temporary-table PostgreSQL tests including command idempotency, cancellation and expiry",
+    "Authenticated dashboard entry preview and confirmation for BTC long and ETH short",
+    "Both manual positions closed through dashboard controls",
+    "Identical request retry produced no additional order; changed payload rejected",
+    "Manual journal and command receipts reconciled directly in PostgreSQL",
+    "Existing research dashboard, candidate diagnostics and CSV regressions",
+    "Desktop and 375px phone layout without JavaScript errors"
+  ]
+}
