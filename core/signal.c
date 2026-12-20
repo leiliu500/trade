@@ -166,13 +166,13 @@ void update_signal(Desk *d,int i) {
         for(int h=0;h<2;h++){
             int seconds=h?900:300;
             double last=0;
-            s->slow_high[h]=s->slow_path[h]=0;
+            s->slow_high[h]=s->slow_path[h]=s->slow_sum[h]=0;
             s->slow_low[h]=INFINITY;
             s->slow_count[h]=0;
             for(int k=1;k<=seconds;k++){
                 Bucket *v=second(s,now-1000*k);
                 if(!v->mid) continue;
-                s->slow_count[h]++;
+                s->slow_count[h]++;s->slow_sum[h]+=v->mid;
                 s->slow_high[h]=fmax(s->slow_high[h],v->mid);
                 s->slow_low[h]=fmin(s->slow_low[h],v->mid);
                 if(last) s->slow_path[h]+=fabs(last-v->mid);
@@ -187,11 +187,16 @@ void update_signal(Desk *d,int i) {
     s->response=s->oldest&&path>0?(mid-s->oldest)/path:0;
     for(int h=0;h<2;h++){
         s->slow_range[h]=s->slow_impulse[h]=s->slow_response[h]=0;
+        s->location[h]=s->deviation[h]=s->breakout[h]=0;
         if(s->slow_count[h]!=(h?900:300)) continue;
         double travel=s->slow_path[h]+fabs(mid-s->latest);
         s->slow_range[h]=10000*(fmax(s->slow_high[h],mid)-fmin(s->slow_low[h],mid))/mid;
         s->slow_impulse[h]=10000*(mid-s->slow_oldest[h])/mid;
         s->slow_response[h]=travel>0?(mid-s->slow_oldest[h])/travel:0;
+        double width=fmax(p->contract.tick,s->slow_high[h]-s->slow_low[h]);
+        s->location[h]=fmax(-1,fmin(1,(2*mid-s->slow_high[h]-s->slow_low[h])/width));
+        s->deviation[h]=fmax(-1,fmin(1,(mid-s->slow_sum[h]/s->slow_count[h])/width));
+        s->breakout[h]=fmax(-1,fmin(1,(fmax(0,mid-s->slow_high[h])-fmax(0,s->slow_low[h]-mid))/width));
     }
     measure(d,i,mid,volume,buying);
     Reading *r=&s->current;

@@ -5,18 +5,18 @@ static const char *const block_keys[OP_COUNT]={
     "disabled","no_validated_model","market_unavailable","input_history",
     "flow_or_size","funding_rollover","absorption","horizon_history",
     "range_below_costs","prediction_below_costs","end_of_replay",
-    "position_open","order_pending","cooldown","risk_halt","collateral"
+    "position_open","order_pending","cooldown","risk_halt","collateral","family_setup"
 };
 static const char *const block_labels[OP_COUNT]={
     "Research disabled","No validated model","Market unavailable","Building input history",
     "Fresh flow or size unavailable","Funding rollover","Aggressive flow absorbed","Building horizon history",
     "Range below costs","Prediction below costs","Reserved time for replay exit",
-    "Position already open","Order already pending","Cooldown","Risk halt","Collateral unavailable"
+    "Position already open","Order already pending","Cooldown","Risk halt","Collateral unavailable","Waiting for family setup"
 };
 static const char *const cause_keys[OC_COUNT]={
     "market_unavailable","collateral","risk_halt","model_changed","expired","disabled",
     "range_below_costs","prediction_below_costs","flow_or_size","absorption","funding_rollover",
-    "horizon_history","confirmation_lost","lots_or_margin","initial_margin","other"
+    "horizon_history","confirmation_lost","lots_or_margin","initial_margin","other","family_setup"
 };
 int order_cause(const char *note){
     if(!strcmp(note,"Market data unavailable")||!strcmp(note,"Lost market connection")||!strcmp(note,"Replay data gap"))return OC_MARKET;
@@ -26,6 +26,7 @@ int order_cause(const char *note){
     if(!strcmp(note,"Entry expired"))return OC_EXPIRED;
     if(!strcmp(note,"Research disabled"))return OC_DISABLED;
     if(!strcmp(note,"Range below costs"))return OC_RANGE;
+    if(!strcmp(note,"Waiting for family setup"))return OC_SETUP;
     if(!strcmp(note,"Model below costs"))return OC_PREDICTION;
     if(!strcmp(note,"Waiting for fresh flow"))return OC_FLOW;
     if(!strcmp(note,"Aggressive flow absorbed"))return OC_ABSORPTION;

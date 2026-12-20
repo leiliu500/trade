@@ -19,7 +19,9 @@
 #define TEST_ROWS 7200
 #define BATCH_ROWS (TRAIN_ROWS+2*TEST_ROWS)
 #define ENGINES 2
-#define CANDIDATES (HORIZONS*(FACTORS+1)*6)
+#define LEGACY_CANDIDATES (HORIZONS*(FACTORS+1)*6)
+#define FAMILIES 4
+#define CANDIDATES (LEGACY_CANDIDATES+3*2*6)
 #define SEARCH_BUDGET 48
 typedef int64_t Time;
 typedef json_object Json;
@@ -42,18 +44,18 @@ typedef struct {
     bool synced;
 } Depth;
 typedef struct {
-    int anchor, hold_s;
+    int anchor, hold_s, family;
     double weight[2*FACTORS], buffer, stop_scale;
 } Model;
 enum OpportunityBlock {
     OP_DISABLED,OP_NO_MODEL,OP_MARKET,OP_HISTORY,OP_FLOW,OP_FUNDING,
     OP_ABSORPTION,OP_HORIZON,OP_RANGE,OP_PREDICTION,OP_END_WINDOW,
-    OP_POSITION,OP_PENDING,OP_COOLDOWN,OP_RISK,OP_COLLATERAL,OP_COUNT
+    OP_POSITION,OP_PENDING,OP_COOLDOWN,OP_RISK,OP_COLLATERAL,OP_SETUP,OP_COUNT
 };
 enum OrderCause {
     OC_MARKET,OC_COLLATERAL,OC_RISK,OC_MODEL,OC_EXPIRED,OC_DISABLED,
     OC_RANGE,OC_PREDICTION,OC_FLOW,OC_ABSORPTION,OC_FUNDING,OC_HORIZON,
-    OC_CONFIRMATION,OC_LOTS,OC_MARGIN,OC_OTHER,OC_COUNT
+    OC_CONFIRMATION,OC_LOTS,OC_MARGIN,OC_OTHER,OC_SETUP,OC_COUNT
 };
 typedef struct {
     uint64_t queued,cancelled,rejected,entry_fills,exit_fills;
@@ -92,7 +94,7 @@ typedef struct {
     Score stress[2], stress_baseline[2], horizon[HORIZONS];
     int horizon_candidates[HORIZONS];
     int horizon_invalid[HORIZONS];
-    SearchDiagnostics search,horizon_search[HORIZONS];
+    SearchDiagnostics search,horizon_search[HORIZONS],family_search[FAMILIES];
     bool approved, validated;
     const char *reason;
 } Study;
@@ -100,9 +102,9 @@ typedef struct {
     Time now, end;
     Depth book;
     double mark, funding, rate, size, cost, range, x[FACTORS];
-    double slow_range[2];
+    double slow_range[2], location[2], deviation[2], breakout[2];
     int baseline;
-    bool eligible;
+    bool eligible, market_eligible;
 } Frame;
 typedef struct {
     Time stamp,end;
@@ -159,8 +161,9 @@ typedef struct {
     const char *rejection;
     double flow, depth, range, impulse, response, hurdle, intensity;
     double high, low, latest, oldest, path;
-    double slow_high[2], slow_low[2], slow_oldest[2], slow_path[2];
+    double slow_high[2], slow_low[2], slow_oldest[2], slow_path[2], slow_sum[2];
     double slow_range[2], slow_impulse[2], slow_response[2];
+    double location[2], deviation[2], breakout[2];
     int slow_count[2];
     int direction;
     int baseline;

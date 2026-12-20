@@ -455,13 +455,17 @@ static void coordinators(void){
     Json *memory=json_tokener_parse("[{\"candidate_id\":9,\"training\":{\"net_usd\":2}}]");
     deterministic_plan(T,0,memory,a);deterministic_plan(T,0,memory,b);
     assert(!memcmp(a,b,sizeof a)&&a[8]&&a[9]&&a[10]);
+    for(int f=0;f<3;f++)for(int h=0;h<2;h++){
+        int covered=0;for(int k=0;k<6;k++)covered+=a[LEGACY_CANDIDATES+f*12+h*6+k];
+        assert(covered>=3);
+    }
     int count=0;for(int k=0;k<CANDIDATES;k++)count+=a[k];assert(count==SEARCH_BUDGET);
     deterministic_plan(T,1,memory,b);assert(memcmp(a,b,sizeof a));json_object_put(memory);
     memset(a,0,sizeof a);count=0;
     Json *ids=json_tokener_parse("[0,1,419]");assert(extend_plan(ids,a,&count)&&count==3);
     assert(!extend_plan(ids,a,&count)&&count==3);json_object_put(ids);
     memcpy(b,a,sizeof a);
-    ids=json_tokener_parse("[3,420]");assert(!extend_plan(ids,a,&count));json_object_put(ids);
+    ids=json_tokener_parse("[3,456]");assert(!extend_plan(ids,a,&count));json_object_put(ids);
     assert(!memcmp(a,b,sizeof a)&&count==3);
     ids=json_tokener_parse("[3,4.5]");assert(!extend_plan(ids,a,&count));json_object_put(ids);
     ids=json_tokener_parse("[3,2147483648]");assert(!extend_plan(ids,a,&count));json_object_put(ids);
@@ -473,7 +477,7 @@ static void coordinators(void){
     sample_history(0,1);
     memory=json_object_new_array();deterministic_plan(T,0,memory,a);json_object_put(memory);
     Study winner;research_selected(history,BATCH_ROWS,&source.pairs[0].contract,source.cfg,a,&winner);
-    assert(winner.candidates==48&&winner.approved);
+    assert(winner.search.requested==48&&winner.candidates>0&&winner.approved);
     Time base=winner.tested+1000;source.now=first.now=second.now=base;winner.updated=base;
     for(int i=0;i<NPAIR;i++)source.pairs[i].contract.received=base;
     first.pairs[0].contract=source.pairs[0].contract;
@@ -620,7 +624,95 @@ static void manual_accounts(void){
     manual_market(&source,T+900,99);manual_step(&d,&source);assert(d.fills==2&&!d.pairs[0].pos.units);
 }
 
+static void strategy_families(void){
+    Desk causal=fresh();
+    for(int k=0;k<=300;k++)update(&causal,T+1000*k,100+.001*k,1);
+    Signal *price=&causal.pairs[0].s;
+    eq(price->location[0],1);eq(price->deviation[0],.1505/.299);eq(price->breakout[0],.001/.299);
+    double boundary=price->slow_high[0],sum=price->slow_sum[0];
+    update(&causal,T+300100,110,1);
+    eq(price->slow_high[0],boundary);eq(price->slow_sum[0],sum);
+    assert(!price->slow_count[1]||!price->slow_range[1]);
+
+    // Both directions in every family can autonomously fill even when the
+    // legacy continuation forecast is unavailable; cost and setup gates apply.
+    for(int family=1;family<FAMILIES;family++)for(int side=-1;side<=1;side+=2){
+        Desk source=fresh(),account=fresh();
+        manual_market(&source,T+900000,100);
+        Signal *signal=&source.pairs[0].s;
+        signal->started=T;signal->last_trade=0;signal->flow=signal->depth=0;
+        signal->range=40;signal->slow_range[0]=signal->slow_range[1]=40;
+        signal->slow_impulse[0]=signal->slow_impulse[1]=(family==3?-side:side)*30;
+        signal->slow_response[0]=signal->slow_response[1]=(family==3?-side:side)*.8;
+        signal->impulse=side*10;signal->response=side*.5;
+        signal->location[0]=side;signal->deviation[0]=-side*.5;signal->breakout[0]=side*.1;
+        signal->current=(Reading){.at=source.now,.size=5,.cost=14,.net=NAN,.gross=NAN};
+        Frame f,parsed;assert(capture_frame(&source,0,&f)&&!f.eligible&&f.market_eligible);
+        Json *raw=frame_json(&f);assert(parse_frame(raw,&parsed));eq(parsed.deviation[0],f.deviation[0]);
+        json_object_object_del(raw,"location_5m");assert(!parse_frame(raw,&parsed));json_object_put(raw);
+        Pair *p=account.pairs;
+        p->study=(Study){.approved=true,.tested=source.now-1,.contract=source.pairs[0].contract,
+            .model={.family=family,.anchor=-1,.hold_s=300,.stop_scale=1}};
+        p->study.model.weight[family==1?2:family==2?4:5]=100;
+        benchmark_step(&account,&source,true);assert(p->pos.order==side&&!account.fills);
+        manual_market(&source,source.now+300,100);signal->current.at=source.now;
+        benchmark_step(&account,&source,true);assert(account.fills==1&&p->pos.units*side>0);
+        // Fresh account, same model: raising costs must still suppress entry.
+        Desk costly=fresh();costly.pairs[0].study=p->study;signal->current.cost=200;
+        benchmark_step(&costly,&source,true);assert(!costly.fills&&!costly.pairs[0].pos.order);
+        signal->current.cost=14;
+        // An above-cost forecast without the family setup cannot enter.
+        if(family==1)signal->slow_response[0]=0;
+        if(family==2)signal->breakout[0]=0;
+        if(family==3)signal->impulse=-side*10;
+        Desk absent=fresh();absent.pairs[0].study=p->study;
+        benchmark_step(&absent,&source,true);
+        assert(!absent.pairs[0].pos.order&&absent.pairs[0].s.current.blocker==OP_SETUP);
+    }
+    // New catalog entries are distinct, fit on quote-ready frames, and never
+    // obtain promotion from a training-only evaluation.
+    sample_history(0,1);
+    for(int k=0;k<BATCH_ROWS;k++){
+        Frame *f=&history[k];int phase=k%1200;double sign=phase<600?1:-1;
+        double mid=100+.01*(phase<600?phase:1200-phase);
+        f->mark=mid;f->book.bid[0].px=mid-.01;f->book.ask[0].px=mid+.01;
+        f->eligible=false;f->market_eligible=true;f->x[0]=sign;
+        f->x[9]=f->x[11]=sign*.75;f->x[10]=f->x[12]=sign*.8;
+        f->x[2]=sign*.25;
+        for(int h=0;h<2;h++){f->location[h]=sign;f->breakout[h]=sign*.1;f->deviation[h]=-sign*.5;}
+    }
+    bool selected[CANDIDATES]={0};for(int k=LEGACY_CANDIDATES;k<CANDIDATES;k++)selected[k]=true;
+    ResearchAudit *audit=calloc(1,sizeof *audit);assert(audit);Study study;Desk d=fresh();
+    research_diagnosed(history,TRAIN_ROWS,&d.pairs[0].contract,d.cfg,selected,&study,audit);
+    assert(study.candidates==36&&audit->count==36&&!study.approved&&!study.tested);
+    for(int f=1;f<FAMILIES;f++)assert(study.family_search[f].requested==12&&study.family_search[f].evaluated==12);
+    Json *rows=research_audit_json(audit);
+    for(size_t k=0;k<json_object_array_length(rows);k++)assert(strcmp(word(json_object_array_get_idx(rows,k),"family"),"microstructure"));
+    json_object_put(rows);free(audit);
+    // Every new family must pass the same chronological promotion mechanism
+    // on synthetic predictable data, and fail when unseen direction reverses.
+    for(int family=1;family<FAMILIES;family++){
+        memset(selected,0,sizeof selected);selected[LEGACY_CANDIDATES+(family-1)*12]=true;
+        research_selected(history,BATCH_ROWS,&d.pairs[0].contract,d.cfg,selected,&study);
+        assert(study.model.family==family&&study.approved&&study.validated);
+        Desk promoted=fresh();promoted.now=study.tested+100;study.updated=promoted.now;
+        Study bad=study;bad.model.family=FAMILIES;assert(!publish_study(&promoted,0,&bad));
+        assert(publish_study(&promoted,0,&study)&&using_model(promoted.pairs,promoted.now));
+        Study frozen=study;frozen.tested=0;frozen.approved=frozen.validated=false;
+        for(int k=TRAIN_ROWS+TEST_ROWS;k<BATCH_ROWS;k++){
+            for(int j=0;j<FACTORS;j++)history[k].x[j]*=-1;
+            for(int h=0;h<2;h++){history[k].location[h]*=-1;history[k].breakout[h]*=-1;history[k].deviation[h]*=-1;}
+        }
+        validate_model(history,&d.pairs[0].contract,d.cfg,&frozen);assert(!frozen.approved);
+        for(int k=TRAIN_ROWS+TEST_ROWS;k<BATCH_ROWS;k++){
+            for(int j=0;j<FACTORS;j++)history[k].x[j]*=-1;
+            for(int h=0;h<2;h++){history[k].location[h]*=-1;history[k].breakout[h]*=-1;history[k].deviation[h]*=-1;}
+        }
+    }
+}
+
 int main(void) {
+    strategy_families();
     manual_accounts();
     opportunity_diagnostics();
     coordinators();

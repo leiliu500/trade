@@ -129,7 +129,7 @@ static Json *research_tools(void){
     return json_tokener_parse("[{\"type\":\"function\",\"name\":\"evaluate_candidates\","
         "\"description\":\"Evaluate candidate IDs on training data only; at most 48 distinct per checkpoint\","
         "\"strict\":true,\"parameters\":{\"type\":\"object\",\"properties\":{\"candidate_ids\":{"
-        "\"type\":\"array\",\"items\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":419},"
+        "\"type\":\"array\",\"items\":{\"type\":\"integer\",\"minimum\":0,\"maximum\":455},"
         "\"minItems\":1,\"maxItems\":24}},\"required\":[\"candidate_ids\"],\"additionalProperties\":false}},"
         "{\"type\":\"function\",\"name\":\"finish_research\",\"description\":\"Finish after evaluating candidates\","
         "\"strict\":true,\"parameters\":{\"type\":\"object\",\"properties\":{},"
@@ -143,6 +143,8 @@ static Json *agent_feedback(const Study *study){
     Json *score=study_json(study);
     // Detailed candidate audits stay local, including when no formula can fit.
     json_object_object_del(score,"horizons");compact_training(score);
+    Json *groups=field(score,"families");
+    for(size_t k=0;k<json_object_array_length(groups);k++)json_object_object_del(json_object_array_get_idx(groups,k),"funnel");
     Json *funnel=field(field(score,"search"),"funnel");
     if(json_object_is_type(funnel,json_type_object)){
         json_object_object_del(funnel,"cancellation_reasons");json_object_object_del(funnel,"rejection_reasons");

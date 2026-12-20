@@ -109,7 +109,7 @@ static bool begin_run(void){
 // share a research batch. Timestamps and account balances are not parameters.
 static Json *research_context(const Instrument *c,const Limits *l){
     Json *v=json_object_new_object(),*bands=json_object_new_array();
-    puti(v,"version",4);puti(v,"factors",FACTORS);
+    puti(v,"version",5);puti(v,"factors",FACTORS);
     putn(v,"tick",c->tick);putn(v,"lot",c->lot);putn(v,"max_units",c->max_units);
     putn(v,"multiplier",c->multiplier);
     putn(v,"deposit",l->deposit);putn(v,"max_trade",l->max_trade);putn(v,"leverage",l->leverage);

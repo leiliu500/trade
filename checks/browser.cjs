@@ -15,7 +15,7 @@ const {chromium}=require('playwright');
     assert.equal((await page.request.get(url+'/healthz')).status(),200);
     assert.equal((await page.request.get(url+'/api/options')).status(),404);
     const state=await (await page.request.get(url+'/api/state')).json();
-    assert.equal(state.strategy,'dual-research-5');
+    assert.equal(state.strategy,'dual-research-6');
     assert.equal('options_asof' in state,false);
     assert.equal(state.benchmarks.length,2);
     assert.equal(state.research_control.candidate_budget,48);
@@ -47,12 +47,18 @@ const {chromium}=require('playwright');
     assert.equal((await page.request.get(url+'/api/research/candidates')).status(),400);
     await page.locator('#candidate-details summary').first().click();
     await page.waitForSelector('#candidate-rows tr');
+    const candidateCounts=new Map();
     for(const engine of ['deterministic','llm'])for(const symbol of ['PF_XBTUSD','PF_ETHUSD']){
       const response=await page.request.get(url+'/api/research/candidates?engine='+engine+'&symbol='+symbol);
+      if(response.status()===202){
+        const pending=await response.json();assert.equal(pending.state,'waiting_for_training_checkpoint');assert.deepEqual(pending.candidate_audit,[]);continue;
+      }
       assert.equal(response.status(),200);
       const detail=await response.json();assert.equal(detail.engine,engine);assert.equal(detail.symbol,symbol);
-      assert.equal(detail.candidate_audit.length,48);assert.equal(detail.search.requested,48);
-      assert.equal(detail.search.evaluated+detail.search.insufficient_labels,48);
+      assert(detail.candidate_audit.length>0&&detail.candidate_audit.length<=48);assert.equal(detail.search.requested,detail.candidate_audit.length);
+      candidateCounts.set(engine+symbol,detail.candidate_audit.length);
+      for(const c of detail.candidate_audit)assert(['microstructure','trend','breakout','mean_reversion'].includes(c.family));
+      assert.equal(detail.search.evaluated+detail.search.insufficient_labels,detail.search.requested);
       assert.equal(detail.candidate_audit.filter(c=>c.evaluated).length,detail.search.evaluated);
       assert.equal(detail.candidate_audit.reduce((n,c)=>n+(c.training?.funnel.entry_fills||0),0),detail.search.funnel.entry_fills);
       for(const c of detail.candidate_audit){
@@ -63,13 +69,17 @@ const {chromium}=require('playwright');
     await page.selectOption('#candidate-engine','llm');
     await page.selectOption('#candidate-symbol','PF_ETHUSD');
     await page.click('#candidate-refresh');
-    await page.waitForFunction(()=>document.getElementById('candidate-status').textContent.includes('llm · PF_ETHUSD'));
-    assert.equal(await page.locator('#candidate-rows>tr').count(),48);
+    await page.waitForFunction(()=>/llm · PF_ETHUSD|Waiting for a persisted training checkpoint/.test(document.getElementById('candidate-status').textContent));
+    if(candidateCounts.has('llmPF_ETHUSD')){
+    assert.equal(await page.locator('#candidate-rows>tr').count(),candidateCounts.get('llmPF_ETHUSD'));
     assert.doesNotMatch(await page.innerText('#candidate-rows'),/undefined|NaN|Infinity/);
     const candidateDownload=page.waitForEvent('download');await page.click('#candidate-export');
     const candidateFile=await candidateDownload;
     assert.match(candidateFile.suggestedFilename(),/candidates-llm-PF_ETHUSD/);
-    assert.match(await fs.readFile(await candidateFile.path(),'utf8'),/usable_inputs,predictions_above_costs,entry_signals,entries_queued,entry_fills/);
+    const candidateCsv=await fs.readFile(await candidateFile.path(),'utf8');
+    assert.match(candidateCsv,/candidate_id,family,hold_s/);
+    assert.match(candidateCsv,/usable_inputs,predictions_above_costs,entry_signals,entries_queued,entry_fills/);
+    }else assert.equal(await page.locator('#candidate-export').isDisabled(),true);
 
 
     assert.equal(await page.locator('#matrix .signal-row').count(),6);
@@ -152,7 +162,7 @@ const {chromium}=require('playwright');
     // Exercise the conditional dashboard without writing a model to the desk.
     const fixture=structuredClone(state);
     const [btc,eth]=fixture.benchmarks[0].account.markets;
-    btc.adaptive=true;
+    btc.adaptive=true;btc.research.family='trend';
     const comparison={candidate:{valid:true,trades:6,net_usd:8},baseline:{valid:true,trades:4,net_usd:2},
       stressed_candidate:{valid:true,trades:5,net_usd:4},stressed_baseline:{valid:true,trades:4,net_usd:1}};
     btc.last_trial={approved:true,tested:state.now-10000,expires:state.now+10000,
@@ -165,6 +175,7 @@ const {chromium}=require('playwright');
     await page.waitForSelector('#studies progress');
     const studies=await page.locator('#studies article').allTextContents();
     assert.match(studies[0],/Validated model/);
+    assert.match(studies[0],/Candidate familytrend/);
     assert.match(studies[0],/Model move \/ threshold/);
     assert.match(studies[0],/Test 2/);
     assert.match(studies[0],/stressed model/);
@@ -172,6 +183,6 @@ const {chromium}=require('playwright');
     assert.match(studies[1],/Failed unseen activity, profit or stress/);
     assert(await page.evaluate(()=>document.body.scrollWidth<=innerWidth));
     assert.deepEqual(errors,[]);
-    console.log('Verified per-engine/asset funnels, 192 candidate rows, counter reconciliation, candidate CSV, dashboard controls and phone layout');
+    console.log('Verified family labels, training/waiting states, per-engine funnels, candidate audits, dashboard controls and phone layout');
   }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1})

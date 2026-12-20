@@ -91,6 +91,9 @@ static void manual_database(void){
 }
 int main(void){
     Desk d=fresh();
+    Json *tool_schema=research_tools();
+    Json *ids=field(field(field(json_object_array_get_idx(tool_schema,0),"parameters"),"properties"),"candidate_ids");
+    assert(json_object_get_int(field(field(ids,"items"),"maximum"))==CANDIDATES-1);json_object_put(tool_schema);
     // No fitting labels means study_json omits training. Feedback and memory
     // compaction must still be safe and preserve the aggregate diagnostics.
     Json *empty_feedback=agent_feedback(&(Study){.reason="Collecting history"});

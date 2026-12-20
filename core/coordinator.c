@@ -7,11 +7,18 @@
 void deterministic_plan(Time start,int pair,Json *memory,bool *selected){
     memset(selected,0,CANDIDATES*sizeof *selected);
     int count=0;
-    for(size_t k=0;k<json_object_array_length(memory)&&count<12;k++){
+    // Reserve six experiments per new family, covering both horizons.
+    for(int family=0;family<3;family++)for(int horizon=0;horizon<2;horizon++)for(int k=0;k<3;k++){
+        int variant=(int)((start/1000+pair+k*2)%6);
+        int id=LEGACY_CANDIDATES+family*12+horizon*6+variant;
+        selected[id]=true;count++;
+    }
+    int memory_limit=count+12;
+    for(size_t k=0;k<json_object_array_length(memory)&&count<memory_limit;k++){
         Json *r=json_object_array_get_idx(memory,k),*score=field(r,"training");
         if(!field(r,"candidate_id")||scalar(score,"net_usd")<=0) continue;
         int id=json_object_get_int(field(r,"candidate_id"));
-        for(int delta=-1;delta<=1&&count<12;delta++){
+        for(int delta=-1;delta<=1&&count<memory_limit;delta++){
             int j=id+delta;
             if(j>=0&&j<CANDIDATES&&!selected[j]){selected[j]=true;count++;}
         }
@@ -63,6 +70,9 @@ void sync_market(Desk *d,const Desk *source){
         s->range=r->range;s->flow=r->flow;s->depth=r->depth;
         s->impulse=r->impulse;s->response=r->response;s->hurdle=r->hurdle;
         memcpy(s->slow_range,r->slow_range,sizeof s->slow_range);
+        memcpy(s->location,r->location,sizeof s->location);
+        memcpy(s->deviation,r->deviation,sizeof s->deviation);
+        memcpy(s->breakout,r->breakout,sizeof s->breakout);
         memcpy(s->slow_impulse,r->slow_impulse,sizeof s->slow_impulse);
         memcpy(s->slow_response,r->slow_response,sizeof s->slow_response);
         s->direction=s->baseline=0;

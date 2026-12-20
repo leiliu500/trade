@@ -242,6 +242,7 @@ function research(s){
       (v.stressed_candidate?pair('Test '+(j+1)+' · stressed model',result(v.stressed_candidate)):'')).join('')||'';
     const horizons=(r.horizons||[]).map(v=>pair((v.hold_s<60?v.hold_s+'s':fmt(v.hold_s/60,1)+'m')+' training leader',
       v.candidates?result(v.training)+(v.invalid_replays?' · '+v.invalid_replays+' invalid':''):'Collecting labels')).join('');
+    const groups=(r.families||[]).map(g=>pair(esc(g.family)+' experiments',g.evaluated+' evaluated · '+g.with_fills+' with fills · '+g.profitable_replays+' profitable')).join('');
     const formula=r.interaction==='linear'?'Linear':r.interaction?'Interaction with '+esc(r.interaction.replace('_',' ')):'—';
     const limits=active||m.units?bp(m.stop_bp)+' / '+bp(m.target_bp)+' / '+m.hold_s+'s':'Awaiting qualification';
     const current=active&&m.signal?.model_id?pair('Model move / threshold',bp(m.signal.model_move_bp)+' / '+bp(m.signal.model_threshold_bp)):'';
@@ -249,12 +250,13 @@ function research(s){
       '<div class="line"><span class="'+(stale?'loss':'')+'">'+(stale?'Research delayed':esc(m.coordinator_status||r.reason))+'</span><b>'+fmt(r.rows,0)+' / '+fmt(r.required,0)+'</b></div>'+
       '<progress aria-label="'+esc(m.asset)+' research samples" value="'+r.rows+'" max="'+r.required+'"></progress>'+
       pair('Active stop / target / hold',limits)+current+
-      pair('Candidate formulas tested',fmt(r.candidates,0))+
+      pair('Candidate formulas tested',fmt(r.candidates,0))+groups+
       pair('Training samples / labels',fmt(r.fitted,0)+' / '+fmt(r.labels,0))+
       pair('Training leader',formula)+pair('Training net',result(r.training))+
       (r.version>=4?pair('Training activity / profit',
         (r.training_activity_pass?'Pass':'Not met')+' / '+(r.training_profit_pass?'Pass':'Not met'))+
         pair('Activity requirement','12 training trades · 4 per test')+horizons:'')+
+      (r.family?pair('Candidate family',esc(r.family)):'')+
       (r.hold_s?pair('Candidate hold / cost buffer',r.hold_s+'s / '+bp(r.buffer_bp)):'')+
       pair('Last review',t?esc(t.reason)+' · '+utc(t.tested):'No completed trial')+trial+
       (active?pair('Model expires',utc(t.expires)+' UTC'):'')+'</article>';
@@ -304,7 +306,7 @@ async function loadCandidates(){
     $('candidate-rows').innerHTML=(d.candidate_audit||[]).map(c=>{
       const t=c.training,f=t?.funnel;
       const cell=v=>'<td>'+v+'</td>';
-      return '<tr>'+[c.candidate_id,esc(c.interaction)+' / '+c.buffer_bp+' bp / '+c.stop_scale+' stop',c.hold_s+'s',c.labels,
+      return '<tr>'+[c.candidate_id,esc(c.family||'microstructure')+' / '+esc(c.interaction)+' / '+c.buffer_bp+' bp / '+c.stop_scale+' stop',c.hold_s+'s',c.labels,
         esc(c.status),fmt(f?.usable_inputs,0),fmt(f?.predictions_above_costs,0),fmt(f?.entry_signals,0),fmt(f?.entries_queued,0),
         fmt(f?.entry_fills,0),fmt(f?.completed_trades,0),fmt(f?.entries_cancelled,0)+' / '+fmt(f?.entries_rejected,0),
         usd(t?.net_usd,4),!c.evaluated?'Insufficient fitting labels':'<details class="candidate-blocks"><summary>'+esc(f?.top_blocker_label)+(t?.valid?'':' / '+esc(t?.invalid_reason))+'</summary>'+blockerList(f).map(v=>'<p>'+esc(v.label)+': '+fmt(v.count,0)+'</p>').join('')+'</details>'].map(cell).join('')+'</tr>';
@@ -322,7 +324,7 @@ $('candidate-refresh').onclick=()=>loadCandidates();
 $('candidate-details').ontoggle=()=>{if($('candidate-details').open)loadCandidates();};
 $('candidate-export').onclick=()=>{
   if(!candidateData)return;
-  const d=candidateData,keys=['run','engine','symbol','candidate_id','hold_s','interaction','buffer_bp','stop_scale','labels','status','valid','net_usd','invalid_reason','evaluations','usable_inputs','predictions_above_costs','entry_signals','entries_queued','entry_fills','completed_trades','entries_cancelled','entries_rejected','top_blocker'];
+  const d=candidateData,keys=['run','engine','symbol','candidate_id','family','hold_s','interaction','buffer_bp','stop_scale','labels','status','valid','net_usd','invalid_reason','evaluations','usable_inputs','predictions_above_costs','entry_signals','entries_queued','entry_fills','completed_trades','entries_cancelled','entries_rejected','top_blocker'];
   const records=(d.candidate_audit||[]).map(c=>({...c,...c.training,...c.training?.funnel,run:d.run,engine:d.engine,symbol:d.symbol}));
   const csv=[keys.join(','),...records.map(row=>keys.map(k=>'"'+String(row[k]??'').replaceAll('"','""')+'"').join(','))].join('\n');
   const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));

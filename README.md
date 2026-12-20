@@ -57,13 +57,13 @@ See [the December 20 zero-trade audit](checks/zero-trade-2026-12-20.md) for the 
 
 ## Independent BTC and ETH research
 
-Open [Research benchmark](http://localhost:3001/#benchmark) to compare both research accounts and [Strategy research](http://localhost:3001/#research) for four separate engine/asset trials. `dual-research-5` trains distinct BTC and ETH models within each coordinator. BTC and ETH share collateral only within their own account. The reference account continues the original baseline; research accounts trade only approved research models, without a baseline fallback.
+Open [Research benchmark](http://localhost:3001/#benchmark) to compare both research accounts and [Strategy research](http://localhost:3001/#research) for four separate engine/asset trials. `dual-research-6` trains distinct BTC and ETH models within each coordinator. BTC and ETH share collateral only within their own account. The reference account continues the original baseline; research accounts trade only approved research models, without a baseline fallback.
 
 ### Two active research approaches
 
 Both are enabled on first installation. A single background worker coordinates separate engine/asset state; it does not put API calls on the market event loop. The LLM is one reusable agent implementation invoked with asset-specific knowledge and memory, rather than two services competing for an API budget.
 
-- **Deterministic:** reproducible candidate selection, numerical evaluation tools, and structured PostgreSQL experiment memory. Up to 12 slots favor positive prior training winners and neighboring configurations; a permutation fills the remaining 48-slot allocation. This code path never calls OpenAI and uses zero LLM tokens. Its policy is documented in [research/deterministic.md](research/deterministic.md).
+- **Deterministic:** reproducible candidate selection, numerical evaluation tools, and structured PostgreSQL experiment memory. Eighteen slots cover the new families and both horizons; up to 12 more slots favor positive prior training winners and neighboring configurations; a permutation fills the remaining 48-slot allocation. This code path never calls OpenAI and uses zero LLM tokens. Its policy is documented in [research/deterministic.md](research/deterministic.md).
 - **LLM agent:** OpenAI Responses function calling selects candidate configurations, calls `evaluate_candidates`, observes the numerical result, and can refine its selection or `finish_research`. [research/agent.md](research/agent.md) supplies the research instructions and candidate knowledge. Only these two bounded tools are exposed. The agent cannot place orders, run commands, change risk gates, choose a different test winner, or read future validation data.
 - **Comparable experiments:** the same chronological batch, candidate catalog, maximum 48 distinct configurations per checkpoint, numerical fitting, execution costs and validation gates apply to both. The LLM may choose fewer candidates. Each benchmark account receives the same live feed, with independent positions, cooldowns, drawdown halts and journals. Early previews cannot trade. Compare forward closed trades, P&L, drawdown and API-adjusted results over the same run; a quiet account is not a profitable strategy.
 
@@ -113,7 +113,7 @@ predicted movement in bp = sum(x[j] * (weight[j] + abs(x[interaction]) * interac
 
 Each fit uses ridge regression without an intercept, with a diagonal penalty of 0.02 times the number of labels. A label is the subsequent midpoint return in bp, capped at ±90 bp. Labels must finish inside training, with at most 1.5 seconds of overshoot, a fresh ending book and no gap longer than 2.5 seconds. Labels can overlap. They are not independent trades. At least 60 labels per horizon are required for a fit.
 
-The catalog contains 420 configurations per contract, combining fourteen formula families, five horizons (30, 90, 180, 300 and 900 seconds), three extra entry buffers (0, 2 and 5 bp) and two stop scales (0.5 and 1.0). Each coordinator selects at most 48 per checkpoint. This is a bounded search over generated combinations of existing measurements. No new C code is generated or executed. The API and dashboard show the training leader for each horizon, activity and profit qualification separately, and invalid replay counts. A quiet window can still yield no qualifying candidate.
+The catalog contains 456 configurations per contract: 420 existing microstructure configurations and 36 new trend, breakout and mean-reversion configurations. The new families each use 300- and 900-second horizons, three extra entry buffers (0, 2 and 5 bp) and two stop scales (0.5 and 1.0). Each coordinator selects at most 48 per checkpoint. This is a bounded search over generated combinations of existing measurements. No new C code is generated or executed. The API and dashboard show the training leader for each horizon, activity and profit qualification separately, and invalid replay counts. A quiet window can still yield no qualifying candidate.
 
 ### Selection and paper activation
 
@@ -121,9 +121,9 @@ The catalog contains 420 configurations per contract, combining fourteen formula
 2. Only the winner can reach the later tests. It needs at least 300 labels, the training activity requirement, and positive profit after the drawdown deduction. A 28,800-frame batch (about eight hours) spanning more than ten hours is rejected for poor coverage. Zero trading never qualifies as profitable evidence.
 3. The two subsequent blocks of 7,200 samples each are evaluated separately. In both, the winner must close at least four trades with activity in every quarter, remain below half the drawdown halt, and earn more than the better of zero and the baseline, plus 2 bp per trade on the maximum position value. The same requirements must pass with slippage increased by 1 bp per side and delay raised to at least 250 ms. Stress costs affect both the candidate's entry threshold and fills. The baseline comparison reuses its recorded decisions with stressed execution. No alternative winner is selected after seeing test results.
 4. A completed trial is saved before publication. A model is adopted only when its contract is flat with no order pending. A rejection stops new entries in that benchmark contract when flat. Each trial consumes a distinct batch. The next starts with the next available sample. An approved model expires three hours after its last test observation. Expiry prevents further model entries; open trades retain their original stop, target and time limit.
-5. Restarting still starts a new paper account, but compatible unfinished research is reconstructed from persisted frames across runs. Frames must match research version, indicator schema, all execution/risk settings and contract terms. A model cannot be promoted or remain active against different contract terms. Completed test blocks are not reused as training data in subsequent batches for that context. Legacy version-3 frames are retained for offline inspection but are not automatically eligible for version-4 promotion. Old results remain in PostgreSQL for audit.
+5. Restarting still starts a new paper account, but compatible unfinished research is reconstructed from persisted frames across runs. Frames must match research version, indicator schema, all execution/risk settings and contract terms. A model cannot be promoted or remain active against different contract terms. Completed test blocks are not reused as training data in subsequent batches for that context. Version-5 research contexts include the new family inputs. Earlier contexts remain available for audit but cannot supply live version-5 training or promotions. Old results remain in PostgreSQL for audit.
 
-Activity thresholds, two later test periods and execution stress reduce some failure modes, but they are not a statistical correction for searching a 420-candidate catalog. These are short paper experiments; longer forward validation is still needed before claiming an edge.
+Activity thresholds, two later test periods and execution stress reduce some failure modes, but they are not a statistical correction for searching a 456-candidate catalog. These are short paper experiments; longer forward validation is still needed before claiming an edge.
 
 The first version-4 offline evaluation used 21,165 legacy frames per asset, with
 longer features reconstructed from preceding sampled books. Its selected BTC
@@ -163,6 +163,20 @@ SELECT run, engine, symbol, to_timestamp(through_ms / 1000.0) AS last_sample,
        result->'training' AS training, result->'validation' AS validation
 FROM coordinator_trials ORDER BY through_ms DESC LIMIT 12;
 ```
+
+## Price-window strategy families
+
+The operator authorized broader strategy research after a training-only check of all 420 original candidates found no candidate meeting both activity and profit requirements. See [the coverage results](checks/zero-trade-coverage-2026-12-20.json). Manual paper fills do not satisfy the automated objective.
+
+- **Trend:** forecast-direction momentum of at least 0.2 of the trailing range and directional efficiency of at least 0.25.
+- **Breakout:** current midpoint beyond the high or low of the completed trailing window, with momentum in the forecast direction.
+- **Mean reversion:** midpoint at least 0.2 of the trailing range from the completed rolling mean, with a 15-second reversal toward that mean.
+
+Each family fits its own signed future-return regression per asset. Inputs use only completed price seconds plus the current quote; the current quote cannot change the historical boundary or rolling mean. Missing 5-/15-minute history blocks that horizon. New families require fresh executable quotes and costs but do not inherit the short-horizon baseline continuation projection or last-trade requirement. The original microstructure candidates retain their original eligibility rules.
+
+All families retain net-prediction-above-cost, range-versus-cost, funding, latency, sizing, margin, stop, target, drawdown and chronological promotion checks. An above-cost forecast that disagrees with the family's setup is blocked. No unqualified model trades in benchmark accounts. The existing minimum 12 training trades, activity in all four quarters, profit above drawdown, two later holdouts and stressed execution remain unchanged.
+
+The dashboard and candidate CSV identify each candidate's family. Research state also exposes per-family requested/evaluated/filled/profitable counts. Both coordinators keep the same 48-candidate budget. New version-5 price features require fresh compatible history; this deployment starts a new research batch. Full evaluation still requires 28,800 samples (roughly eight hours after warmup), and can still reject every candidate. Neither activity nor profitability is guaranteed.
 
 ## Data and baseline decisions
 

@@ -7,6 +7,7 @@
 static const char *const names[FACTORS]={"flow","depth","impulse","efficiency","depletion",
     "impact","absorption","peer_gap","recovery","momentum_5m","efficiency_5m",
     "momentum_15m","efficiency_15m"};
+static const char *const families[FAMILIES]={"microstructure","trend","breakout","mean_reversion"};
 static const int horizons[HORIZONS]={30,90,180,300,900};
 static double bounded(double x){return isfinite(x)?fmin(1,fmax(-1,x)):0;}
 static bool beats(Score,Score,const Limits *);
@@ -51,7 +52,8 @@ bool publish_study(Desk *d,int i,const Study *s){
            !beats(s->stress[1],s->stress_baseline[1],&d->cfg)||
            d->now-s->tested>=MODEL_TTL||
            s->rows!=BATCH_ROWS||m->anchor< -1||m->anchor>=FACTORS||
-           !valid_horizon(m->hold_s)||
+           !valid_horizon(m->hold_s)||m->family<0||m->family>=FAMILIES||
+           (m->family&&(m->anchor!=-1||m->hold_s<300))||
            !(m->buffer>=0&&m->buffer<=5&&m->stop_scale>=.5&&m->stop_scale<=1)) return false;
         for(int j=0;j<TERMS;j++) if(!isfinite(m->weight[j])) return false;
     }
@@ -83,6 +85,9 @@ bool capture_frame(const Desk *d,int i,Frame *f){
         .funding=p->ref.hourly_usd,.rate=p->ref.hourly_rate,.size=r->size,
         .cost=r->cost-fmax(0,r->side*p->ref.hourly_rate)*500,.range=s->range,
         .slow_range={s->slow_range[0],s->slow_range[1]},
+        .location={s->location[0],s->location[1]},.deviation={s->deviation[0],s->deviation[1]},
+        .breakout={s->breakout[0],s->breakout[1]},
+        .market_eligible=spread<=3&&d->now-p->book.stamp<=500&&r->size>0&&isfinite(r->cost),
         .baseline=s->baseline,.eligible=isfinite(r->net)&&spread<=3&&
             s->last_trade&&d->now-s->last_trade<=1800&&d->now-p->book.stamp<=500,
         .x={bounded(s->flow),bounded(s->depth),bounded(s->impulse/fmax(1,s->range)),
@@ -120,22 +125,44 @@ void restore_trailing_features(Frame *v,int k){
         f->x[10+2*h]=path>0?bounded((mid-last)/path):0;
     }
 }
+// New families use executable quote readiness and completed price windows.
+// The legacy continuation forecast is not an input-readiness requirement.
+static bool inputs(const Frame *f,const Model *m,double *x){
+    if(!m->family){memcpy(x,f->x,FACTORS*sizeof *x);return f->eligible;}
+    memset(x,0,FACTORS*sizeof *x);
+    int h=m->hold_s>=900?1:0;
+    if(!f->market_eligible)return false;
+    x[0]=f->x[0];x[1]=f->x[1];
+    x[2]=f->x[9+2*h];x[3]=f->x[10+2*h];
+    if(m->family==2){x[4]=f->location[h];x[5]=f->breakout[h];}
+    if(m->family==3){x[2]=-x[2];x[3]=-x[3];x[4]=-f->location[h];x[5]=-f->deviation[h];}
+    return true;
+}
+static bool setup(const Frame *f,const Model *m,int side){
+    int h=m->hold_s>=900?1:0;
+    if(m->family==1)return side*f->x[9+2*h]>=.2&&side*f->x[10+2*h]>=.25;
+    if(m->family==2)return side*f->breakout[h]>0&&side*f->x[9+2*h]>0;
+    if(m->family==3)return -side*f->deviation[h]>=.2&&side*f->x[2]>0;
+    return true;
+}
 static int decide(const Frame *f,const Model *m,Reading *r){
-    double y=forecast(m,f->x);
+    double x[FACTORS];bool eligible=inputs(f,m,x);
+    double y=forecast(m,x);
     int side=y>0?1:-1;
     double cost=f->cost+fmax(0,side*f->rate)*10000*m->hold_s/3600;
     double range=model_range(f,m);
     r->prediction=y;
     r->threshold=cost+m->buffer;
-    r->usable=f->eligible&&f->size>0;
+    r->usable=eligible&&f->size>0;
     r->above_cost=r->usable&&isfinite(y)&&fabs(y)>r->threshold;
     r->blocker=-1;
-    if(!f->eligible||!f->size) {r->gate="Waiting for fresh flow";r->blocker=OP_FLOW;}
+    if(!eligible||!f->size) {r->gate="Waiting for fresh flow";r->blocker=OP_FLOW;}
     else if(f->end-f->now<5000) {r->gate="Funding rollover";r->blocker=OP_FUNDING;}
-    else if(side*f->x[6]>=.8) {r->gate="Aggressive flow absorbed";r->blocker=OP_ABSORPTION;}
+    else if(!m->family&&side*f->x[6]>=.8) {r->gate="Aggressive flow absorbed";r->blocker=OP_ABSORPTION;}
     else if(m->hold_s>=300&&range<=0) {r->gate="Building horizon history";r->blocker=OP_HORIZON;}
     else if(range<cost||fmin(45,2*stop_for(m,range))<=cost) {r->gate="Range below costs";r->blocker=OP_RANGE;}
     else if(!isfinite(y)||fabs(y)<=r->threshold) {r->gate="Model below costs";r->blocker=OP_PREDICTION;}
+    else if(!setup(f,m,side)){r->gate="Waiting for family setup";r->blocker=OP_SETUP;}
     else{
         r->gate=side>0?"Model long":"Model short";
         return side;
@@ -163,7 +190,8 @@ static int fit(const Frame *v,int n,Model *m){
     double a[TERMS][TERMS+1]={0};
     int labels=0,end=0,gap=-1;
     for(int k=0;k<n;k++){
-        if(!v[k].eligible||(m->hold_s>=300&&model_range(&v[k],m)<=0)) continue;
+        double features[FACTORS];
+        if(!inputs(&v[k],m,features)||(m->hold_s>=300&&model_range(&v[k],m)<=0)) continue;
         Time target=v[k].now+m->hold_s*1000;
         while(end<n&&v[end].now<target){
             end++;
@@ -175,8 +203,8 @@ static int fit(const Frame *v,int n,Model *m){
                         (v[k].book.bid[0].px+v[k].book.ask[0].px)-1);
         double x[TERMS];
         for(int j=0;j<FACTORS;j++){
-            x[j]=v[k].x[j];
-            x[j+FACTORS]=m->anchor<0?0:x[j]*fabs(v[k].x[m->anchor]);
+            x[j]=features[j];
+            x[j+FACTORS]=m->anchor<0?0:x[j]*fabs(features[m->anchor]);
         }
         for(int j=0;j<dim;j++){
             for(int z=0;z<dim;z++) a[j][z]+=x[j]*x[z];
@@ -233,8 +261,8 @@ static Score simulate(const Frame *v,int n,const Instrument *c,Limits cfg,const 
         Reading *r=&p->s.current;
         *r=(Reading){.size=f->size,.model_id=m?v[0].now-1:0};
         p->s.direction=m?decide(f,m,r):f->baseline;
-        score.eligible+=f->eligible;
-        if(m&&f->eligible&&(!strcmp(r->gate,"Range below costs")||!strcmp(r->gate,"Model below costs")))
+        score.eligible+=m?r->usable:f->eligible;
+        if(m&&r->usable&&(!strcmp(r->gate,"Range below costs")||!strcmp(r->gate,"Model below costs")))
             score.cost_blocked++;
         p->s.hurdle=m?r->threshold-m->buffer:f->cost+fmax(0,f->baseline*f->rate)*500;
         bool signal=p->s.direction!=0;
@@ -294,19 +322,21 @@ void research_diagnosed(const Frame *v,int n,const Instrument *c,Limits cfg,cons
     double horizon_best[HORIZONS];
     for(int h=0;h<HORIZONS;h++) horizon_best[h]=-INFINITY;
     static const int buffers[]={0,2,5};
-    for(int h=0;h<HORIZONS;h++) for(int anchor=-1;anchor<FACTORS;anchor++){
-        int first=(h*(FACTORS+1)+anchor+1)*6;
+    for(int h=0;h<HORIZONS;h++) for(int group=0;group<FACTORS+1+(h>=3?3:0);group++){
+        int family=group>FACTORS?group-FACTORS:0;
+        int anchor=family?-1:group-1;
+        int first=family?LEGACY_CANDIDATES+(family-1)*12+(h-3)*6:(h*(FACTORS+1)+group)*6;
         bool requested=!selected;
         for(int k=0;selected&&k<6;k++) requested|=selected[first+k];
         if(!requested) continue;
-        Model candidate={.anchor=anchor,.hold_s=horizons[h]};
+        Model candidate={.anchor=anchor,.hold_s=horizons[h],.family=family};
         int labels=fit(v,train,&candidate);
         for(int j=0;j<3;j++) for(int z=0;z<2;z++){
             int id=first+j*2+z;
             if(selected&&!selected[id]) continue;
             CandidateAudit item={.id=id,.labels=labels,.evaluated=labels>=60};
             if(labels<60){
-                search_observe(&out->search,&item);search_observe(&out->horizon_search[h],&item);
+                search_observe(&out->search,&item);search_observe(&out->horizon_search[h],&item);search_observe(&out->family_search[family],&item);
                 if(audit)audit->items[audit->count++]=item;
                 continue;
             }
@@ -316,7 +346,7 @@ void research_diagnosed(const Frame *v,int n,const Instrument *c,Limits cfg,cons
             out->horizon_candidates[h]++;
             Score score=simulate(v,train,c,cfg,&candidate,0);
             item.score=score;
-            search_observe(&out->search,&item);search_observe(&out->horizon_search[h],&item);
+            search_observe(&out->search,&item);search_observe(&out->horizon_search[h],&item);search_observe(&out->family_search[family],&item);
             if(audit)audit->items[audit->count++]=item;
             if(!score.valid){out->horizon_invalid[h]++;continue;}
             double objective=score.net-cfg.deposit*score.drawdown/100;
@@ -387,9 +417,12 @@ Json *research_audit_json(const ResearchAudit *audit){
     Json *a=json_object_new_array();
     for(int k=0;k<audit->count;k++){
         const CandidateAudit *c=&audit->items[k];
-        Json *o=json_object_new_object();int family=(c->id%84)/6;
-        puti(o,"candidate_id",c->id);puti(o,"hold_s",horizons[c->id/84]);
-        putsj(o,"interaction",family?names[family-1]:"linear");
+        Json *o=json_object_new_object();int anchor=(c->id%84)/6;
+        int family=c->id<LEGACY_CANDIDATES?0:1+(c->id-LEGACY_CANDIDATES)/12;
+        int h=family?3+(c->id-LEGACY_CANDIDATES)%12/6:c->id/84;
+        puti(o,"candidate_id",c->id);puti(o,"hold_s",horizons[h]);
+        putsj(o,"family",families[family]);
+        putsj(o,"interaction",family?"linear":anchor?names[anchor-1]:"linear");
         static const int buffers[]={0,2,5};
         puti(o,"buffer_bp",buffers[(c->id%6)/2]);putn(o,"stop_scale",c->id%2?1:.5);
         puti(o,"labels",c->labels);putb(o,"evaluated",c->evaluated);
@@ -401,7 +434,7 @@ Json *research_audit_json(const ResearchAudit *audit){
 }
 Json *study_json(const Study *s){
     Json *o=json_object_new_object();
-    puti(o,"version",4);puti(o,"diagnostics_version",1);
+    puti(o,"version",5);puti(o,"diagnostics_version",1);
     json_object_object_add(o,"search",search_diagnostics_json(&s->search));
     puti(o,"updated",s->updated);puti(o,"through",s->through);
     puti(o,"split",s->split); puti(o,"tested",s->tested);
@@ -425,16 +458,27 @@ Json *study_json(const Study *s){
         json_object_array_add(search,row);
     }
     json_object_object_add(o,"horizons",search);
+    Json *groups=json_object_new_array();
+    for(int k=0;k<FAMILIES;k++){
+        Json *g=search_diagnostics_json(&s->family_search[k]);putsj(g,"family",families[k]);
+        json_object_array_add(groups,g);
+    }
+    json_object_object_add(o,"families",groups);
     putsj(o,"reason",s->reason?s->reason:"Collecting history");
     if(s->approved) puti(o,"expires",s->tested+MODEL_TTL);
     if(!s->model.hold_s) return o;
     const Model *m=&s->model;
+    puti(o,"family_id",m->family);putsj(o,"family",families[m->family]);
     puti(o,"hold_s",m->hold_s);putn(o,"buffer_bp",m->buffer);putn(o,"stop_scale",m->stop_scale);
     putsj(o,"interaction",m->anchor<0?"linear":names[m->anchor]);
+    putsj(o,"coefficient_basis",m->family?"family-specific normalized price/flow features":"legacy microstructure inputs");
     Json *weights=json_object_new_object(),*terms=json_object_new_object();
+    static const char *const basis[FACTORS]={"flow","depth","directional_momentum","directional_efficiency",
+        "range_location","family_driver","unused_6","unused_7","unused_8","unused_9","unused_10","unused_11","unused_12"};
     for(int j=0;j<FACTORS;j++){
-        putn(weights,names[j],m->weight[j]);
-        putn(terms,names[j],m->weight[j+FACTORS]);
+        const char *name=m->family?basis[j]:names[j];
+        putn(weights,name,m->weight[j]);
+        putn(terms,name,m->weight[j+FACTORS]);
     }
     json_object_object_add(o,"weights",weights);
     json_object_object_add(o,"interaction_weights",terms);
@@ -469,6 +513,12 @@ Json *frame_json(const Frame *f){
     putn(v,"size",f->size); putn(v,"cost",f->cost); putn(v,"range",f->range);
     putn(v,"range_5m",f->slow_range[0]);putn(v,"range_15m",f->slow_range[1]);
     puti(v,"baseline",f->baseline); putb(v,"eligible",f->eligible);
+    putb(v,"market_eligible",f->market_eligible);
+    for(int h=0;h<2;h++){
+        putn(v,h?"location_15m":"location_5m",f->location[h]);
+        putn(v,h?"deviation_15m":"deviation_5m",f->deviation[h]);
+        putn(v,h?"breakout_15m":"breakout_5m",f->breakout[h]);
+    }
     for(int j=0;j<FACTORS;j++) json_object_array_add(x,json_object_new_double(f->x[j]));
     json_object_object_add(v,"x",x);
     json_object_object_add(v,"bid",levels(f->book.bid,f->book.nb));
@@ -499,6 +549,14 @@ bool parse_frame(Json *v,Frame *f){
         .slow_range={field(v,"range_5m")?scalar(v,"range_5m"):0,
                      field(v,"range_15m")?scalar(v,"range_15m"):0},
         .baseline=json_object_get_int(field(v,"baseline")),.eligible=json_object_get_boolean(field(v,"eligible"))};
+    f->market_eligible=json_object_get_boolean(field(v,"market_eligible"));
+    const char *features[3][2]={{"location_5m","location_15m"},{"deviation_5m","deviation_15m"},{"breakout_5m","breakout_15m"}};
+    double *values[]={f->location,f->deviation,f->breakout};
+    for(int j=0;j<3;j++)for(int h=0;h<2;h++){
+        values[j][h]=field(v,features[j][h])?scalar(v,features[j][h]):0;
+        if(!isfinite(values[j][h])||fabs(values[j][h])>1||(f->market_eligible&&!field(v,features[j][h])))return false;
+    }
+    if(field(v,"market_eligible")&&!json_object_is_type(field(v,"market_eligible"),json_type_boolean))return false;
     Depth *b=&f->book;
     b->stamp=json_object_get_int64(field(v,"stamp"));
     b->nb=parse_levels(field(v,"bid"),b->bid,-1);
