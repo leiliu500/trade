@@ -27,7 +27,7 @@ typedef struct {
     double max_drawdown, daily_loss, max_depth_fraction;
     double min_move_bps, ai_confidence_min, memory_weight;
     bool ai_priority, tool_market_features, tool_skill_memory, tool_costs;
-    bool ai_event_driven;
+    bool ai_event_driven, deterministic_cost_gate;
     char ai_profile[32], supervisor_lesson[1024], policy_knowledge[2048];
 } Config;
 typedef struct {
@@ -35,6 +35,11 @@ typedef struct {
     double pulse_momentum_weight, pulse_pressure_weight, explore_size;
 } Knowledge;
 typedef struct { double qty_step, tick_size, contract_size; } Instrument;
+typedef struct {
+    double movement_bps, roundtrip_bps, required_bps, cost_coverage, price_confirmation_bps, book_support;
+    bool passes;
+    const char *reason;
+} EntryQuality;
 typedef struct {
     uint64_t time_ms, received_ms;
     uint64_t received_ns; /* Local monotonic receipt; never an exchange clock. */
@@ -164,9 +169,10 @@ int ai_schedule_due(const Config *c,const AISchedule *s,const Features *f,int po
 void ai_schedule_started(AISchedule *s,const Features *f,int position,uint64_t now_ns);
 unsigned ai_audit_drain(AIWorker *w,AIRequestAudit *out,unsigned cap);
 int deterministic_signal(const Engine *e,const Config *c,const Knowledge *k,const Tick *t,int *skill,double *score,double *scale);
+EntryQuality entry_quality(const Features *f,const Config *c,const Instrument *i,const Tick *t,int side,int skill);
 int audit_schema(PGconn *pg);
-json_object *opportunity_payload(const Engine *before,const Engine *after,const Config *c,const Knowledge *k,const Tick *t,const Advice *a,const Event *v);
-int audit_observation(PGconn *pg,const char *run,const char *lane,int64_t policy,const Engine *before,const Engine *after,const Config *c,const Knowledge *k,const Tick *t,const Advice *a,const Event *v);
+json_object *opportunity_payload(const Engine *before,const Engine *after,const Config *c,const Knowledge *k,const Instrument *i,const Tick *t,const Advice *a,const Event *v);
+int audit_observation(PGconn *pg,const char *run,const char *lane,int64_t policy,const Engine *before,const Engine *after,const Config *c,const Knowledge *k,const Instrument *i,const Tick *t,const Advice *a,const Event *v);
 int audit_requests(PGconn *pg,const char *run,const char *lane,int64_t policy,AIWorker *ai);
 int audit_write_observation(PGconn *pg,const char *run,const char *lane,int64_t policy,uint64_t time_ms,json_object *payload);
 int memory_open(Memory *m, const char *path, const char *source, const Config *c, Engine *e, char *err, size_t cap);

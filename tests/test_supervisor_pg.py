@@ -7,7 +7,7 @@ import psycopg2
 from psycopg2.extras import Json
 
 from supervisor.reviewer import run_cycle
-from supervisor.control import restore_baseline
+from supervisor.control import restore_baseline, trial_cost_gate
 from supervisor.experiments import build_report, RISK_KEYS
 from psycopg2.extras import RealDictCursor
 from server import encode
@@ -37,6 +37,24 @@ INSERT INTO policy_control(id,version) VALUES(1,0);
 
 
 class LifecycleTests(unittest.TestCase):
+    def test_operator_quality_trial_is_versioned_and_preserves_risk(self):
+        with self.conn,self.conn.cursor() as cur:
+            cur.execute("UPDATE fills SET entry_agent='deterministic',skill='pulse'")
+            cur.execute("UPDATE runtime SET payload=payload || %s",(Json(dict(effective_policy=self.policy)),))
+        version=trial_cost_gate(self.conn,0,lock_id=987234561)
+        with self.conn,self.conn.cursor() as cur:
+            cur.execute('SELECT payload FROM policy_versions WHERE id=%s',(version,));policy=cur.fetchone()[0]
+            self.assertTrue(policy['config']['deterministic_cost_gate'])
+            self.assertEqual(policy['knowledge'],self.policy['knowledge'])
+            cur.execute('SELECT payload FROM supervisor_state WHERE id=1');state=cur.fetchone()[0]
+            self.assertTrue(state['active']['deterministic_cost_trial'])
+            self.assertEqual(state['active']['parent_policy'],self.policy)
+        self.ack(version)
+        self.assertEqual(self.cycle()['status'],'evaluating')
+        self.add_trades(20,version,.2) # Positive AI trades alone cannot validate deterministic indicators.
+        self.assertEqual(self.cycle()['status'],'evaluating')
+        with self.assertRaises(ValueError):trial_cost_gate(self.conn,0,lock_id=987234561)
+
     def setUp(self):
         self.conn=psycopg2.connect(connect_timeout=5)
         self.conn.set_session(isolation_level='REPEATABLE READ')

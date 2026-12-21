@@ -207,6 +207,46 @@ static void test_adaptive_policy(void) {
     step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&a);CHECK(v.kind==1);CHECK(v.entry_agent==AGENT_AI);CHECK(v.side==-1);
     c.ai_confidence_min=.95;engine_init(&e,&c);step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&a);CHECK(v.entry_agent==AGENT_DETERMINISTIC);
 }
+static void test_deterministic_cost_gate(void) {
+    setup();c.deterministic_cost_gate=true;c.explore=false;
+    Engine e;engine_init(&e,&c);Tick t=tick(0,50000);t.bid_size=10;t.ask_size=.1;
+    step(&e,t,NULL);t=tick(1,50000);t.bid_size=10;t.ask_size=.1;
+    Event v=step(&e,t,NULL);CHECK(fabs(e.features.pulse)>k.pulse_threshold);
+    CHECK(v.kind==0);CHECK(!strcmp(v.reason,"deterministic_cost_gate"));
+    Features f={.mid=50000,.fast=49980,.slow=49880};
+    EntryQuality q=entry_quality(&f,&c,&instrument,&t,1,PULSE);
+    CHECK(q.passes);CHECK(q.roundtrip_bps>12);NEAR(q.required_bps-q.roundtrip_bps,2,1e-10);
+    double price=50006,exit_price=49994;
+    NEAR(q.roundtrip_bps,((price-exit_price)+c.fee_bps/10000*(price+exit_price))/price*10000+t.funding_hourly*c.max_hold_ms/3600000*10000,1e-8);
+    CHECK(!entry_quality(&f,&c,&instrument,&t,-1,PULSE).passes);
+    f.fast=50020;f.slow=50120;CHECK(entry_quality(&f,&c,&instrument,&t,-1,PULSE).passes);
+    f.fast=49980;f.slow=50100;CHECK(entry_quality(&f,&c,&instrument,&t,1,RECOIL).passes);
+    CHECK(!entry_quality(&f,&c,&instrument,&t,-1,RECOIL).passes);
+    CHECK(!entry_quality(&f,&c,&instrument,&t,1,EXPLORE).passes);
+    f.fast=50020;q=entry_quality(&f,&c,&instrument,&t,1,RECOIL);CHECK(!q.passes);CHECK(!strcmp(q.reason,"deterministic_price_confirmation"));
+    f.fast=49980;f.pressure=-.8;q=entry_quality(&f,&c,&instrument,&t,1,RECOIL);CHECK(!q.passes);CHECK(!strcmp(q.reason,"deterministic_book_headwind"));
+    f.pressure=0;CHECK(entry_quality(&f,&c,&instrument,&t,1,RECOIL).passes);
+    double original=entry_quality(&f,&c,&instrument,&t,1,RECOIL).required_bps;
+    c.fee_bps=20;CHECK(entry_quality(&f,&c,&instrument,&t,1,RECOIL).required_bps>original);
+    setup();c.explore=false;c.recoil=false;c.deterministic_cost_gate=true;engine_init(&e,&c);
+    bool entered=false;
+    for(unsigned n=0;n<30;n++){v=step(&e,tick(n,50000+20*n),NULL);entered|=v.kind==1;}
+    CHECK(entered); /* Actual directional movement can clear the hurdle. */
+    setup();e=opened();c.deterministic_cost_gate=true;v=step(&e,tick(3,50000),NULL);CHECK(v.kind==2);
+    setup();c.deterministic_cost_gate=true;c.ai=true;c.ai_priority=true;engine_init(&e,&c);
+    Advice a={.valid=true,.side=1,.confidence=.9,.observed_ms=tick(0,50000).time_ms,.expires_ms=tick(20,50000).time_ms};
+    step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&a);CHECK(v.kind==1&&v.entry_agent==AGENT_AI);
+    c.ai_priority=false;engine_init(&e,&c);step(&e,tick(0,50000),NULL);
+    v=step(&e,tick(1,50000),&a);CHECK(v.kind==0); /* No silent fallback after a rejected deterministic signal. */
+    config_defaults(&c);c.deterministic_cost_gate=true;
+    json_object *payload=policy_payload(&c,&k),*cfg=NULL;Config out;Knowledge out_k;char err[128];
+    json_object_object_get_ex(payload,"config",&cfg);
+    CHECK(policy_validate(json_object_to_json_string(payload),&c,&k,&out,&out_k,err,sizeof(err))==0&&out.deterministic_cost_gate);
+    json_object_object_del(cfg,"deterministic_cost_gate");json_object_object_del(cfg,"ai_event_driven");
+    CHECK(policy_validate(json_object_to_json_string(payload),&c,&k,&out,&out_k,err,sizeof(err))==0&&!out.deterministic_cost_gate&&!out.ai_event_driven);
+    json_object_object_del(cfg,"pulse");CHECK(policy_validate(json_object_to_json_string(payload),&c,&k,&out,&out_k,err,sizeof(err))!=0);
+    json_object_put(payload);
+}
 static void test_latency(void) {
     LatencyStats stats={0};CHECK(latency_json(&stats)==NULL);
     for(unsigned n=1;n<=200;n++)latency_record(&stats,(uint64_t)n*NS_MS,1000+n);
@@ -247,12 +287,12 @@ static void test_schedule_and_opportunities(void) {
     CHECK(ai_schedule_due(&c,&schedule,&f,0,base+65000*NS_MS)==2);
     setup();c.ai=true;Engine e;engine_init(&e,&c);step(&e,tick(0,50000),NULL);
     Engine before=e;Tick t=tick(1,50000);Advice a={.side=1,.confidence=.9,.valid=true,.observed_ms=t.time_ms,.expires_ms=t.time_ms+30000,.request_id=42};
-    Event v=step(&e,t,&a);json_object *o=opportunity_payload(&before,&e,&c,&k,&t,&a,&v),*value=NULL;
+    Event v=step(&e,t,&a);json_object *o=opportunity_payload(&before,&e,&c,&k,&instrument,&t,&a,&v),*value=NULL;
     CHECK(json_object_object_get_ex(o,"gate",&value));CHECK(!strcmp(json_object_get_string(value),"ai_aligned"));json_object_put(o);
     before=e;a.expires_ms=t.received_ms-1;v.kind=0;snprintf(v.reason,sizeof(v.reason),"hold");
-    o=opportunity_payload(&before,&e,&c,&k,&t,&a,&v);CHECK(json_object_object_get_ex(o,"gate",&value));CHECK(!strcmp(json_object_get_string(value),"position_open"));
+    o=opportunity_payload(&before,&e,&c,&k,&instrument,&t,&a,&v);CHECK(json_object_object_get_ex(o,"gate",&value));CHECK(!strcmp(json_object_get_string(value),"position_open"));
     CHECK(json_object_object_get_ex(o,"ai_state",&value));CHECK(!strcmp(json_object_get_string(value),"expired"));json_object_put(o);
-    a.valid=false;a.request_pending=true;o=opportunity_payload(&before,&e,&c,&k,&t,&a,&v);
+    a.valid=false;a.request_pending=true;o=opportunity_payload(&before,&e,&c,&k,&instrument,&t,&a,&v);
     CHECK(json_object_object_get_ex(o,"ai_state",&value));CHECK(!strcmp(json_object_get_string(value),"pending"));json_object_put(o);
     config_defaults(&c);knowledge_defaults(&k);json_object *payload=policy_payload(&c,&k),*cfg=NULL;Config out;Knowledge out_k;char err[128];
     json_object_object_get_ex(payload,"config",&cfg);json_object_object_del(cfg,"ai_event_driven");
@@ -263,5 +303,5 @@ static void test_schedule_and_opportunities(void) {
 int main(void) {
     CHECK(curl_global_init(CURL_GLOBAL_DEFAULT)==0);
     test_entries();test_accounting();test_bad_ticks();test_exits();test_ai();test_json_and_config();test_stream();test_memory();test_attribution();test_attribution_migration();test_costs_and_budget();test_adaptive_policy();test_latency();test_schedule_and_opportunities();
-    curl_global_cleanup();printf("PASS %u assertions: entries, toggles, costs, exits, risk, AI validation, data parsing, restart, atomic rollback\n",assertions);return 0;
+    test_deterministic_cost_gate();curl_global_cleanup();printf("PASS %u assertions: entries, toggles, costs, exits, risk, AI validation, data parsing, restart, atomic rollback\n",assertions);return 0;
 }

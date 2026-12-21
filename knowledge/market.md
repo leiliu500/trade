@@ -28,6 +28,14 @@ Balance is collateral plus realized cash flow. Equity includes unrealized P&L;
 notional/leverage reserves simulated margin. There is no exchange liquidation
 model, queue position, order latency simulation, or collateral conversion.
 
+For loss analysis, execution-price gross P&L already contains spread, slippage
+and tick rounding. Net subtracts the two fees and funding; do not subtract
+execution costs a second time. At configured 5 bps per-side fees and 1 bps
+per-side slippage, a flat-price round trip costs at least approximately 12 bps,
+plus spread/rounding and any funding debit. A normalized signal can be large
+while the absolute price move is too small to cover those costs. Neither past
+movement nor an order-book imbalance is a forecast of the next price move.
+
 Sources verified December 20, 2026:
 - https://docs.kraken.com/exchange/api-reference/unified-websocket
 - https://docs.kraken.com/exchange/api-reference/unified-ws/ticker

@@ -48,6 +48,27 @@ static double execution_price(const Tick *t,const Config *c,const Instrument *i,
     double px=side>0?t->ask*(1+c->slippage_bps/10000):t->bid*(1-c->slippage_bps/10000);
     return side>0?ceil(px/i->tick_size)*i->tick_size:floor(px/i->tick_size)*i->tick_size;
 }
+EntryQuality entry_quality(const Features *f,const Config *c,const Instrument *i,const Tick *t,int side,int skill) {
+    EntryQuality q={.reason="no_deterministic_signal"};
+    if((side!=1&&side!=-1)||f->mid<=0||i->tick_size<=0)return q;
+    double entry=execution_price(t,c,i,side),exit=execution_price(t,c,i,-side);
+    /* Same-quote round trip includes spread, adverse slippage, rounding and both fees.
+       Funding credits never justify an entry. This is a cost hurdle, not a forecast. */
+    q.roundtrip_bps=(-side*(exit-entry)+c->fee_bps/10000*(entry+exit))/entry*10000+
+        fmax(0,side*t->funding_hourly)*(double)c->max_hold_ms/3600000*10000;
+    q.required_bps=q.roundtrip_bps+2;
+    if(skill==PULSE)q.movement_bps=side*(f->fast-f->slow)/f->mid*10000;
+    else if(skill==RECOIL)q.movement_bps=-side*(f->mid-f->slow)/f->mid*10000;
+    q.cost_coverage=q.movement_bps/q.required_bps;
+    q.price_confirmation_bps=side*(f->mid-f->fast)/f->mid*10000;
+    q.book_support=side*f->pressure;
+    q.reason=(skill!=PULSE&&skill!=RECOIL)?"deterministic_exploration_disabled":
+        q.cost_coverage<1?"deterministic_cost_gate":
+        q.price_confirmation_bps<=0?"deterministic_price_confirmation":
+        q.book_support<-.35?"deterministic_book_headwind":"deterministic_quality_pass";
+    q.passes=!strcmp(q.reason,"deterministic_quality_pass");
+    return q;
+}
 static Event close_position(Engine *e,const Config *c,const Instrument *i,const Tick *t,const char *reason) {
     uint64_t execution_start=monotonic_ns();
     Event v=idle(reason,t->time_ms); v.kind=2; v.side=-e->side; v.skill=e->entry_skill;
@@ -124,6 +145,12 @@ Event engine_step(Engine *e, const Config *c, const Knowledge *k,
         else influence=AI_ALIGNED;
     }
     if(!side) return idle(c->ai&&!c->deterministic?"ai_waiting_or_hold":"no_signal",t->time_ms);
+    /* Apply after ownership selection: rejected deterministic proposals cannot silently
+       turn into AI entries. AI-priority and genuine AI-only proposals retain ownership. */
+    if(c->deterministic_cost_gate&&skill!=AI_SKILL) {
+        EntryQuality quality=entry_quality(&e->features,c,i,t,side,skill);
+        if(!quality.passes) {e->blocked++;return idle(quality.reason,t->time_ms);}
+    }
     uint64_t execution_start=monotonic_ns();
     SkillMemory *m=&e->skills[skill];
     double learned=m->trades?clamp((double)(m->wins+1)/(double)(m->trades+2)*2,.5,1.25):1;

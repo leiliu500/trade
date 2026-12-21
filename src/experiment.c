@@ -126,7 +126,7 @@ int main(int argc,char **argv) {
             if(event.kind==1&&event.entry_agent==AGENT_AI)lane->ai_entries++;
             if(event.kind==2) {double notional=before.qty*before.entry_price,bps=event.net/notional*10000;lane->notional+=notional;lane->sum_bps+=bps;lane->sum_bps2+=bps*bps;}
             double drawdown=lane->engine.peak-engine_equity(&lane->engine,tick.mark);lane->max_drawdown=fmax(lane->max_drawdown,drawdown);
-            if(audit_observation(pg,run,lane->name,parent,&before,&lane->engine,&effective,&k,&tick,&advice,&event)||save_fill(pg,id,lane->name,&event,&advice)||
+            if(audit_observation(pg,run,lane->name,parent,&before,&lane->engine,&effective,&k,&instrument,&tick,&advice,&event)||save_fill(pg,id,lane->name,&event,&advice)||
                audit_requests(pg,run,lane->name,parent,&lane->ai)||save_lane(pg,id,lane)) {status=1;break;}
         }
         const char *update[]={id,draining?"draining":"running"};

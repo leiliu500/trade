@@ -45,6 +45,23 @@ def summarize(trades):
                 time_exits=sum(t['reason']=='time_exit' for t in trades))
 
 
+def loss_diagnostics(trades):
+    """Explain realized trading outcomes without claiming predictive causality."""
+    def group(rows):
+        m=summarize(rows)
+        m['gross_bps']=m['gross']/m['notional']*10000 if m['notional'] else None
+        m['fee_bps']=m['fees']/m['notional']*10000 if m['notional'] else None
+        m['funding_bps']=m['funding']/m['notional']*10000 if m['notional'] else None
+        m['gross_positive_net_nonpositive']=sum(t['gross']>0 and t['net']<=0 for t in rows)
+        m['time_exit_fraction']=m['time_exits']/m['closed'] if m['closed'] else None
+        return m
+    det=[t for t in trades if t['agent']=='deterministic']
+    return dict(deterministic=group(det),
+                skills={skill:group([t for t in det if t['skill']==skill]) for skill in ('pulse','recoil','explore')},
+                exits={reason:group([t for t in det if t['reason']==reason]) for reason in sorted({t['reason'] for t in det})},
+                interpretation='Net = execution-price gross - both fees - funding. Gross already includes spread, slippage and tick rounding. This decomposition does not prove why prices moved or establish a profitable signal.')
+
+
 def evaluate_trial(baseline, trial, elapsed_ms):
     """Conservative paper promotion; sequential windows do not prove causality."""
     if trial['net'] <= -5:
@@ -112,6 +129,7 @@ def load_evidence(cur):
         audit['errors'].append('Recent trade pairing mismatch')
     recent = trades[-40:]
     evidence = dict(audit=audit, recent=summarize(recent),
+                    loss_diagnostics=loss_diagnostics(recent),
                     agents={agent: summarize([t for t in recent if t['agent']==agent]) for agent in ('deterministic', 'ai')},
                     skills={skill: summarize([t for t in recent if t['skill']==skill]) for skill in ('pulse', 'recoil', 'explore', 'ai')},
                     source=identity, market={key: runtime.get(key) for key in ('spread_bps','pulse','recoil','pressure','funding_hourly')},

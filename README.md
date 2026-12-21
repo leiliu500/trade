@@ -316,3 +316,51 @@ persistence, logging, and scheduling. WebSocket ticker updates occur on trade
 events; REST is retained for instrument metadata and periodic funding reference.
 Paper fills model spread, fees, slippage, and approximate funding, but not queue
 position, partial exits, or exchange liquidation.
+
+## Deterministic diagnosis and quality indicators
+
+The dashboard's **Deterministic loss diagnosis** separates execution-price gross
+P&L, both fees, funding, skill results and timed exits in the latest review window.
+The reviewer consumes the same reconciled evidence. Historical execution costs
+are already embedded in gross P&L and are not deducted twice.
+
+The optional `deterministic_cost_gate` combines **cost coverage**, **price
+confirmation**, and **book support**. Exact formulas and entry decisions are in
+[`skills/deterministic.md`](skills/deterministic.md). These observed indicators
+are hypotheses; they do not forecast profit. Each tick records their values and
+the rejected/passed condition. Legacy policies retain their previous behavior.
+
+Read-only audit and replay tools:
+
+```sh
+docker-compose run --rm --no-deps -T dashboard python3 -m supervisor.diagnose > /tmp/deterministic-audit.json
+python3 tools/replay_deterministic.py /tmp/deterministic-audit.json > /tmp/deterministic-replay.json
+```
+
+The replay uses the actual C engine in isolated containers with networking off,
+no API credentials, and temporary SQLite accounts. It compares the fixed hypothesis
+on the full quote interval and two chronological halves without searching for
+parameters. Both lanes start flat with empty skill memory, AI disabled and the
+same fixed policy. It does not reproduce the original mixed-agent account.
+Open ending positions remain marked to market. Old audit rows without market
+status fields are explicitly counted as inferred; invalid or long-gap windows
+are rejected. The JSON report fingerprints the input and does not claim profit
+validation from retrospective loss avoidance.
+
+A requested operator trial uses the existing versioned, flat-application,
+loss-budget and rollback controls. Stop the reviewer first so its writer lock
+cannot race the request; replace `N` with the current applied policy version:
+
+```sh
+docker-compose stop supervisor
+docker-compose run --rm --no-deps supervisor python3 -m supervisor.control trial-deterministic-cost-gate --expected-version N
+docker-compose up -d --no-deps supervisor
+```
+
+This operator command records any superseded trial, changes one policy switch,
+preserves all account history and risk budgets, and starts a new paper trial.
+It rejects stale/unhealthy data, pending policy requests, or fewer than twenty
+recent deterministic trades with an aggregate loss. Retention additionally
+requires at least twenty deterministic trades with positive net returns and an
+uncertainty buffer; AI-only profits or no trading cannot validate the indicators.
+The three fixed internal thresholds are not exposed for autonomous optimization.

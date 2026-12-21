@@ -2,7 +2,7 @@ import copy
 import unittest
 from unittest.mock import patch
 
-from supervisor.metrics import accounting_audit, evaluate_trial, paired_trades, summarize
+from supervisor.metrics import accounting_audit, evaluate_trial, paired_trades, summarize, loss_diagnostics
 from supervisor.policy import validate, validate_review
 from supervisor.reviewer import request_review
 from supervisor.latency import record
@@ -11,7 +11,7 @@ from supervisor.experiments import verdict, proposal, RISK_KEYS
 
 def baseline_policy():
     return dict(config=dict(deterministic=True, ai=True, pulse=True, recoil=True, explore=True,
-                            ai_priority=False, tool_market_features=True, tool_skill_memory=True, tool_costs=True, ai_event_driven=False,
+                            ai_priority=False, tool_market_features=True, tool_skill_memory=True, tool_costs=True, ai_event_driven=False, deterministic_cost_gate=False,
                             explore_ms=15000, cooldown_ms=5000, max_hold_ms=60000, min_move_bps=0,
                             ai_confidence_min=.55, memory_weight=1, ai_profile='balanced'),
                 knowledge=dict(pulse_threshold=.25, recoil_threshold=.65, fast_ms=2000, slow_ms=15000,
@@ -36,6 +36,11 @@ class LatencyTests(unittest.TestCase):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_legacy_cost_gate_defaults_off_and_counts_as_a_change(self):
+        legacy=baseline_policy();del legacy['config']['deterministic_cost_gate']
+        self.assertFalse(validate(legacy)['config']['deterministic_cost_gate'])
+        candidate=validate(legacy);candidate['config']['deterministic_cost_gate']=True
+        validate_review(dict(action='trial',summary='cost coverage',policy=candidate),legacy)
     def test_schedule_changes_require_experimental_evidence(self):
         current=baseline_policy();candidate=copy.deepcopy(current);candidate['config']['ai_event_driven']=True
         review=dict(action='trial',summary='faster',policy=candidate)
@@ -103,6 +108,15 @@ class ExperimentTests(unittest.TestCase):
 
 
 class MetricsTests(unittest.TestCase):
+    def test_cost_decomposition_does_not_double_count_execution_costs(self):
+        trades=[dict(agent='deterministic',skill='pulse',net=-.12,gross=-.02,fees=.1,funding=0,notional=100,hold_ms=60000,reason='time_exit'),
+                dict(agent='deterministic',skill='recoil',net=-.06,gross=.05,fees=.1,funding=.01,notional=100,hold_ms=60000,reason='time_exit')]
+        report=loss_diagnostics(trades);m=report['deterministic']
+        self.assertAlmostEqual(m['net'],m['gross']-m['fees']-m['funding'])
+        self.assertAlmostEqual(m['fee_bps'],10)
+        self.assertEqual(m['gross_positive_net_nonpositive'],1)
+        self.assertEqual(m['time_exit_fraction'],1)
+        self.assertEqual(report['skills']['explore']['closed'],0)
     def test_roundtrip_fees_funding_and_owner(self):
         opened=dict(id=1,time_ms=1000,kind='open',side=1,entry_agent='ai',skill='ai',policy_version=3,price=100,qty=2,fee=.1,net=0,reason='agent_entry')
         closed=dict(opened,id=2,time_ms=61000,kind='close',side=-1,price=101,fee=.101,net=1.789,reason='time_exit')

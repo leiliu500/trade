@@ -5,6 +5,7 @@ const n = (value, digits=2) => finite(value) ? value.toLocaleString('en-US', {mi
 const money = (value, digits=2) => finite(value) ? `${value<0?'−':''}$${n(Math.abs(value),digits)}` : '—';
 const signed = (value, digits=4) => finite(value) ? `${value>0?'+':value<0?'−':''}$${n(Math.abs(value),digits)}` : '—';
 const percent = (value, digits=2) => finite(value) ? `${n(value,digits)}%` : '—';
+const bps = value => finite(value) ? `${n(value,2)} bps` : '—';
 const human = value => String(value ?? '—').replaceAll('_',' ').replace(/\b\w/g,c=>c.toUpperCase());
 const utc = value => finite(value) ? new Date(value).toLocaleTimeString('en-GB',{timeZone:'UTC',hour12:false}) : '—';
 const duration = ms => !finite(ms)||ms<0 ? '—' : ms<1000 ? '<1s' : ms<60000 ? `${Math.floor(ms/1000)}s` : `${Math.floor(ms/60000)}m ${Math.floor(ms%60000/1000)}s`;
@@ -59,7 +60,7 @@ function render(data){
   badge('risk-status',a.halted?'HALTED':!finite(r.daily_loss)?'AWAITING TELEMETRY':daily!==null&&daily>=r.daily_loss*100?'DAILY LIMIT':'WITHIN LIMITS',a.halted?'bad':!finite(r.daily_loss)?'muted':daily!==null&&daily>=r.daily_loss*100?'warn':'good');
   badge('tick-count',`${n(r.ticks,0)} TICKS`);
   text('trade-summary',`${n(a.entries,0)} entries · ${n(a.exits,0)} exits`);
-  renderChart();renderFills();renderDecisions();renderPerformance();renderSupervisor();renderAgentLatency();renderOpportunities();
+  renderChart();renderFills();renderDecisions();renderPerformance();renderSupervisor();renderAgentLatency();renderOpportunities();renderLossDiagnostics();
 }
 
 function refreshStatus(){
@@ -186,6 +187,17 @@ function renderOpportunities(){
   for(const row of audit.requests||[]){const item=document.createElement('p'),p=row.payload;item.textContent=`AI request ${utc(p.started_ms)} → ${utc(row.completed_ms)} UTC · ${timingValue(p.duration_ms)} · ${human(p.trigger)} · ${p.valid?'valid response':'failed'} · ${n(p.input_tokens,0)} input / ${n(p.output_tokens,0)} output tokens · ${finite(p.estimated_api_usd)?money(p.estimated_api_usd,6):'cost unknown'}`;requests.append(item);}
 }
 
+function renderLossDiagnostics(){
+  const d=snapshot.supervisor?.state?.loss_diagnostics,c=snapshot.runtime?.effective_policy?.config||{},p=snapshot.opportunity_audit?.recent?.[0]?.payload||{};
+  badge('cost-gate-status',c.deterministic_cost_gate?'QUALITY FILTER ON':'QUALITY FILTER OFF',c.deterministic_cost_gate?'good':'muted');
+  const target=$('loss-breakdown');target.replaceChildren();
+  if(d){const m=d.deterministic;
+    for(const [label,value] of [['Closed / winners',`${n(m.closed,0)} / ${n(m.wins,0)}`],['Gross before fees and funding',`${signed(m.gross)} · ${bps(m.gross_bps)}`],['Entry + exit fees',`${money(m.fees,4)} · ${bps(m.fee_bps)}`],['Funding paid (negative = received)',money(m.funding,6)],['Net after trading costs',`${signed(m.net)} · ${bps(m.net_bps)}`],['Time exits',`${n(m.time_exits,0)} / ${n(m.closed,0)}`],...Object.entries(d.skills).map(([skill,x])=>[`${human(skill)} skill`,`${n(x.closed,0)} closed · ${signed(x.net)}`])]){
+      const item=document.createElement('div');item.className='opportunity-group';const title=document.createElement('strong'),detail=document.createElement('span');title.textContent=label;detail.textContent=value;item.append(title,detail);target.append(item);
+    }
+  }else {const empty=document.createElement('p');empty.className='empty';empty.textContent='Waiting for a reconciled cost breakdown.';target.append(empty);}
+  text('cost-gate-detail',`Decision rule: cost coverage ≥ 1×, directional price confirmation > 0 bps, and book support ≥ −0.35. Exploration cannot pass.${finite(p.det_movement_bps)?` Latest raw ${human(p.det_skill)} proposal: cost coverage ${n(p.det_cost_coverage,2)}× (${bps(p.det_movement_bps)} movement / ${bps(p.det_required_bps)} hurdle); price confirmation ${bps(p.det_price_confirmation_bps)}; book support ${n(p.det_book_support,2)}. Decision: ${human(p.det_quality_reason)}.`:''} These indicators measure observed conditions, not expected profit.`);
+}
 function renderSupervisorStatus(){
   const s=snapshot?.supervisor,state=s?.state||{};
   const stale=!s?.updated_at||now()-Date.parse(s.updated_at)>120000;
@@ -199,7 +211,6 @@ function renderSupervisor(){
   text('review-audit',state.audit?state.audit.ok?`Passed · ${n(state.audit.closed,0)} closed`:'FAILED · updates paused':'Awaiting audit');
   text('review-version',`v${snapshot.runtime?.policy_version||0}${s.requested_policy&&s.requested_policy.id!==snapshot.runtime?.policy_version?` · v${s.requested_policy.id} pending`:''}`);
   const baseline=active?.baseline,trial=active?state.trial:state.last_trial;
-  const bps=value=>finite(value)?`${n(value,2)} bps`:'—';
   text('review-baseline',bps(baseline?.net_bps));
   text('review-trial',trial?`${bps(trial.net_bps)} · ${signed(trial.net)}`:'No trial yet');
   text('review-sample',trial?`${n(trial.closed,0)} closed · minimum 20`:'Awaiting trial');

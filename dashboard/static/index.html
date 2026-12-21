@@ -68,6 +68,12 @@
       <div id="agent-performance" class="performance-cards"><p class="empty">Waiting for agent performance.</p></div>
       <div class="attribution-note">Exit decisions currently use the <strong>Deterministic Agent’s exit rules</strong> for both agents’ positions. These remain active when deterministic entries are disabled. AI advice alone is not counted as an AI entry.</div>
     </section>
+    <section id="loss-diagnostics" class="panel learning-panel">
+      <div class="panel-head"><div><h3>Deterministic loss diagnosis</h3><p>Deterministic trades within the reviewer's latest 40 completed trades</p></div><span id="cost-gate-status" class="badge muted">WAITING</span></div>
+      <div id="loss-breakdown" class="opportunity-groups"><p class="empty">Waiting for a reconciled cost breakdown.</p></div>
+      <p id="cost-gate-detail" class="attribution-note"></p>
+      <p class="attribution-note">Net = execution-price gross − entry and exit fees − funding. Gross already includes spread, slippage, and tick rounding. A cost filter may reduce trading losses by taking fewer trades; that alone does not establish profitable signals.</p>
+    </section>
     <section id="learning" class="panel learning-panel" aria-label="Performance review agent">
       <div class="panel-head"><div><h3>Performance review agent</h3><p>Audit → review → paper trial → retain or roll back</p></div><span id="review-status" class="badge muted">WAITING</span></div>
       <p id="review-summary" class="review-summary">Waiting for the first performance review.</p>

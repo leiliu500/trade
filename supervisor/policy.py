@@ -3,7 +3,7 @@ import copy
 import math
 
 BOOLS = ('deterministic', 'ai', 'pulse', 'recoil', 'explore', 'ai_priority',
-         'tool_market_features', 'tool_skill_memory', 'tool_costs', 'ai_event_driven')
+         'tool_market_features', 'tool_skill_memory', 'tool_costs', 'ai_event_driven', 'deterministic_cost_gate')
 INTS = {'explore_ms': (15000, 300000), 'cooldown_ms': (1000, 120000), 'max_hold_ms': (30000, 600000)}
 NUMBERS = {'min_move_bps': (0, 30), 'ai_confidence_min': (.55, .95), 'memory_weight': (0, 1)}
 KNOWLEDGE = {'pulse_threshold': (.1, .95), 'recoil_threshold': (.1, .95), 'fast_ms': (500, 10000),
@@ -37,7 +37,9 @@ def validate(policy):
         raise ValueError('Invalid policy fields')
     policy=copy.deepcopy(policy)
     c, k = policy['config'], policy['knowledge']
-    if isinstance(c,dict):c.setdefault('ai_event_driven',False)
+    if isinstance(c,dict):
+        c.setdefault('ai_event_driven',False)
+        c.setdefault('deterministic_cost_gate',False)
     if not isinstance(c, dict) or set(c) != set(BOOLS) | set(INTS) | set(NUMBERS) | {'ai_profile'}:
         raise ValueError('Invalid configuration fields')
     if not isinstance(k, dict) or set(k) != set(KNOWLEDGE):
@@ -66,7 +68,9 @@ def validate_review(response, current, allow_schedule_change=False):
         raise ValueError('Invalid review fields')
     if response['action'] not in ('hold', 'trial') or not isinstance(response['summary'], str) or len(response['summary']) > 1000:
         raise ValueError('Invalid review')
-    validate(response['policy'])
+    response=copy.deepcopy(response)
+    response['policy']=validate(response['policy'])
+    current=validate(current)
     if response['policy']['config'].get('ai_event_driven',False)!=current['config'].get('ai_event_driven',False) and not allow_schedule_change:
         raise ValueError('AI scheduling changes require a verified paired experiment')
     if response['action'] == 'trial':

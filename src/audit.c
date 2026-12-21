@@ -15,7 +15,7 @@ int audit_schema(PGconn *pg) {
         "CREATE INDEX IF NOT EXISTS schedule_fills_run ON schedule_fills(run_id,lane,id);");
     bool ok=PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);return ok?0:-1;
 }
-json_object *opportunity_payload(const Engine *before,const Engine *after,const Config *c,const Knowledge *k,const Tick *t,const Advice *a,const Event *v) {
+json_object *opportunity_payload(const Engine *before,const Engine *after,const Config *c,const Knowledge *k,const Instrument *i,const Tick *t,const Advice *a,const Event *v) {
     Engine preview=*before;preview.features=after->features;preview.started_ms=after->started_ms;
     int skill;double score,scale;int det=deterministic_signal(&preview,c,k,t,&skill,&score,&scale);
     const char *ai_state=!c->ai?"disabled":a->lookup_busy?"lookup_busy":!a->valid?(a->request_pending?"pending":"unavailable"):
@@ -30,6 +30,18 @@ json_object *opportunity_payload(const Engine *before,const Engine *after,const 
 #define S(key,value) json_object_object_add(o,key,json_object_new_string(value))
     I("received_ms",t->received_ms);N("bid",t->bid);N("ask",t->ask);N("bid_size",t->bid_size);N("ask_size",t->ask_size);
     N("mark",t->mark);N("funding_hourly",t->funding_hourly);N("pulse",after->features.pulse);N("recoil",after->features.recoil);N("pressure",after->features.pressure);
+    N("fast",after->features.fast);N("slow",after->features.slow);N("vol",after->features.vol);
+    N("qty_step",i->qty_step);N("tick_size",i->tick_size);
+    json_object_object_add(o,"suspended",json_object_new_boolean(t->suspended));
+    json_object_object_add(o,"post_only",json_object_new_boolean(t->post_only));
+    EntryQuality q=entry_quality(&after->features,c,i,t,det,skill);
+    if(det) {
+        N("det_movement_bps",q.movement_bps);N("det_roundtrip_bps",q.roundtrip_bps);N("det_required_bps",q.required_bps);
+        N("det_cost_coverage",q.cost_coverage);N("det_price_confirmation_bps",q.price_confirmation_bps);N("det_book_support",q.book_support);
+    }
+    S("det_quality_reason",q.reason);
+    json_object_object_add(o,"det_cost_passes",json_object_new_boolean(det&&q.passes));
+    json_object_object_add(o,"det_cost_gate_enabled",json_object_new_boolean(c->deterministic_cost_gate));
     I("det_side",det);S("det_skill",skill_name(skill));I("position_before",before->side);I("position_after",after->side);
     I("ai_request_id",a->request_id);I("ai_input_ms",a->observed_ms);I("ai_started_ms",a->request_started_ms);I("ai_completed_ms",a->completed_ms);
     if(a->observed_ms&&t->received_ms>=a->observed_ms)I("ai_age_ms",t->received_ms-a->observed_ms);else json_object_object_add(o,"ai_age_ms",NULL);
@@ -47,8 +59,8 @@ int audit_write_observation(PGconn *pg,const char *run,const char *lane,int64_t 
     PGresult *r=PQexecParams(pg,"INSERT INTO opportunity_observations(run_id,lane,policy_version,time_ms,payload) VALUES($1,$2,$3,$4,$5::jsonb)",5,NULL,values,NULL,NULL,0);
     bool ok=PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);return ok?0:-1;
 }
-int audit_observation(PGconn *pg,const char *run,const char *lane,int64_t policy,const Engine *before,const Engine *after,const Config *c,const Knowledge *k,const Tick *t,const Advice *a,const Event *v) {
-    json_object *o=opportunity_payload(before,after,c,k,t,a,v);int rc=audit_write_observation(pg,run,lane,policy,t->time_ms,o);json_object_put(o);return rc;
+int audit_observation(PGconn *pg,const char *run,const char *lane,int64_t policy,const Engine *before,const Engine *after,const Config *c,const Knowledge *k,const Instrument *i,const Tick *t,const Advice *a,const Event *v) {
+    json_object *o=opportunity_payload(before,after,c,k,i,t,a,v);int rc=audit_write_observation(pg,run,lane,policy,t->time_ms,o);json_object_put(o);return rc;
 }
 int audit_requests(PGconn *pg,const char *run,const char *lane,int64_t policy,AIWorker *ai) {
     AIRequestAudit records[AI_AUDIT_QUEUE];unsigned count=ai_audit_drain(ai,records,AI_AUDIT_QUEUE);

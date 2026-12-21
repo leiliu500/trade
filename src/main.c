@@ -170,7 +170,7 @@ int main(int argc,char **argv) {
         uint64_t start=monotonic_ns();Event v=engine_step(&e,&decision_config,&k,&instrument,&t,&advice);decision_ns=monotonic_ns()-start;v.decision_ns=decision_ns;v.policy_version=policy_version;
         latency_record(&latencies.decision,decision_ns>=v.execution_ns?decision_ns-v.execution_ns:0,realtime_ms());
         if(!supervised_ready&&!e.side&&!v.kind&&!strcmp(v.reason,"agents_disabled"))snprintf(v.reason,sizeof(v.reason),"supervisor_unavailable");
-        if(memory.pg&&valid) {v.audit=opportunity_payload(&before,&e,&decision_config,&k,&t,&advice,&v);v.audit_run=audit_run;}
+        if(memory.pg&&valid) {v.audit=opportunity_payload(&before,&e,&decision_config,&k,&instrument,&t,&advice,&v);v.audit_run=audit_run;}
         start=monotonic_ns();
         int saved=memory_save(&memory,&e,&t,&v);if(v.audit)json_object_put(v.audit);v.audit=NULL;
         if(saved) {fprintf(stderr,"durable commit failed; stopped, uncommitted state will not be reused\n");status=1;break;}

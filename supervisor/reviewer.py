@@ -36,6 +36,17 @@ Preserve ai_event_driven. Only the system may change scheduling after a verified
 tool_costs MUST remain true. At least one entry agent with an entry skill must remain enabled.
 Knowledge momentum+pressure weights must sum to 1 and slow_ms >= 2*fast_ms.
 min_move_bps is observed deviation from the slow average, NOT a forecast or expected profit.
+deterministic_cost_gate requires directional price movement beyond the same-quote round-trip
+cost plus 2 bps: fast/slow separation for pulse, distance to slow anchor for recoil.
+It also requires price to be beyond the fast average in the entry direction, and
+directional book pressure >= -0.35 (no strong opposing pressure). These are observed
+price confirmation and book support indicators, not forecasts or calibrated probabilities.
+It blocks exploration and pressure-only entries, but does not predict future returns. It applies
+only to deterministic-owned entries; shared risk exits and AI-owned entries are unchanged.
+Use loss_diagnostics to distinguish negative execution-price gross returns from fee drag.
+Execution-price gross already includes spread/slippage; never subtract those a second time.
+Fewer trades or zero trades are not evidence of profitable alpha. Do not call a size change
+an improvement unless normalized returns improve too.
 memory_weight interpolates the existing win-rate SIZE multiplier toward 1; lower values reduce
 the effect of historical win rate on sizing. It does NOT change learning speed or signal ownership.
 net_bps is total net divided by total entry notional; mean_trade_bps is the equally weighted mean.
@@ -140,6 +151,12 @@ def monitor(cur, state, trades, runtime, now_ms):
         trial['api_cost_complete']=cost_complete
     state['trial'] = trial
     outcome, message = evaluate_trial(active['baseline'], trial, now_ms-active['applied_ms'])
+    if active.get('deterministic_cost_trial'):
+        det=summarize([t for t in trades if t['version']==active['version'] and t['agent']=='deterministic'])
+        trial['deterministic']=det
+        established=(det['closed']>=20 and det['net']>0 and det['mean_trade_bps']-2*(det['standard_error_bps'] or 0)>0)
+        if outcome=='retained' and not established:
+            outcome,message=('rollback','Cost-filter trial ended without positive deterministic evidence') if now_ms-active['applied_ms']>=7200000 else ('evaluating','Need twenty positive-on-aggregate deterministic trades and an uncertainty buffer; AI results or inactivity cannot validate this filter')
     if outcome=='retained' and not cost_complete:
         outcome,message=('rollback','API cost records remained incomplete at the trial deadline') if now_ms-active['applied_ms']>=7200000 else ('evaluating','Waiting for complete API cost records before retaining the faster schedule')
     if runtime.get('policy_version') not in (active['version'], active['parent_version']):
@@ -164,6 +181,7 @@ def run_cycle(conn, reviewer=request_review):
         schedule_report=build_report(cur,runtime)
         state['schedule_experiment']=dict(id=schedule_report['id'],status=schedule_report['status'],assessment=schedule_report['assessment']) if schedule_report else None
         state.update(model=MODEL, mode='paper', audit=evidence['audit'], recent=evidence['recent'],
+                     loss_diagnostics=evidence['loss_diagnostics'],
                      observed_ms=now_ms, active_policy_version=runtime.get('policy_version', 0),
                      review_interval_ms=REVIEW_INTERVAL_MS, min_trial_trades=20)
         current = runtime.get('effective_policy')
@@ -223,6 +241,7 @@ def run_cycle(conn, reviewer=request_review):
                         state.update(status='awaiting_application', last_change_ms=now_ms,
                                      active=dict(version=version, review_id=review_id, parent_version=runtime.get('policy_version', 0),
                                                  parent_policy=current, baseline=evidence['recent'], created_ms=now_ms,
+                                                 deterministic_cost_trial=bool(review['policy']['config'].get('deterministic_cost_gate') and not current['config'].get('deterministic_cost_gate')),
                                                  schedule_experiment_id=schedule_report['id'] if scheduled else None), trial=summarize([]))
                 except Exception as error:
                     if request_elapsed is None:request_elapsed=(time.perf_counter_ns()-request_started)/1e6
