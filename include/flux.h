@@ -11,7 +11,8 @@
 #define LANES 3
 #define EVENTS 4096
 #define LAT_BUCKETS 32
-#define STATE_VERSION 8
+#define STATE_VERSION 9
+#define POLICIES 3
 #define EDGE_WINDOW 64
 #define OBSERVATIONS 64
 #define AI_TRIAL_TTL_MS 86400000ULL
@@ -58,6 +59,8 @@ typedef struct {
   uint64_t policy_version, trial_id;
   double expected_net_bps, cost_bps;
   bool exploration;
+  unsigned policy_id;
+  double entry_signal, volume_flow, persistent_pressure;
 } Event;
 typedef struct {
   Config cfg;
@@ -128,6 +131,48 @@ typedef struct {
   char status[128], learning[160];
 
   Research research;
+} EngineV8;
+typedef struct {
+  double signed_fast, total_fast, signed_slow, total_slow;
+  double volume_flow, slow_flow, pressure;
+  uint64_t trade_ms, quote_ms, quotes;
+} AssetFeatures;
+typedef struct {
+  unsigned incumbent, candidate, phase, previous_incumbent;
+  bool initialized;
+  Evaluation discovery_candidate, discovery_control, incumbent_outcomes;
+  uint64_t rejected[POLICIES], promoted[POLICIES];
+} PolicyTrial;
+typedef struct {
+  unsigned policy;
+  bool tracked;
+  double signal, flow, pressure;
+} ExecutionMeta;
+typedef struct {
+  EdgeBucket all, bucket[2][3];
+  uint64_t last_entry_ms, last_exit_ms;
+} ExecutionCalibration;
+typedef struct {
+  uint64_t started_ms, last_entry_ms[2];
+  AssetFeatures feature[MARKETS];
+  PolicyTrial trial[AGENTS][MARKETS];
+  ExecutionMeta meta[AGENTS][LANES][MARKETS];
+  ExecutionCalibration calibration[MARKETS][AGENTS][POLICIES];
+  unsigned ai_basis[MARKETS][LANES][3];
+} PolicyResearch;
+typedef struct {
+  Config cfg;
+  Market market[MARKETS];
+  Agent agent[AGENTS];
+  uint64_t now_ms, started_ms, ticks, invalid, duplicates, reconnects, promotions, rollbacks,
+      epoch_ms, latency[LAT_BUCKETS], latency_max_ns, latency_total_ns;
+  double equity, peak, max_dd, ai_weights[MARKETS][3];
+  uint64_t ai_expires_ms, ai_revision;
+  bool halted, connected;
+  char status[128], learning[160];
+
+  Research research;
+  PolicyResearch policy;
 } Engine;
 typedef struct {
   Event items[EVENTS];
@@ -146,6 +191,8 @@ typedef struct {
   double proposed_weights[MARKETS][3];
   uint64_t proposal_ms, ai_calls, ai_errors, ai_tokens;
   bool proposal_ready, recording;
+  unsigned proposal_mask;
+  uint64_t asset_proposal_ms[MARKETS];
   bool ai_enabled;
   int memory_status; /* 0 pending, 1 complete, -1 failed */
   uint64_t memory_errors, memory_checked_ms, memory_trades, memory_assets;
@@ -159,17 +206,30 @@ uint64_t histogram_percentile(const Histogram *h, unsigned percent);
 void research_init(Engine *e);
 void research_mark(Engine *e);
 void research_tick(Engine *e, int market);
-void research_observe(Engine *e, int market);
 void research_close(Engine *e, int a, int l, int m, double net, double notional);
 void research_maintenance(Engine *e);
 bool research_stage_ai(Engine *e, double weights[MARKETS][3], uint64_t at);
 bool research_ai_busy(const Engine *e);
+bool research_stage_ai_asset(Engine *e, const double weights[3], int m, uint64_t at);
+json_object *ai_asset_input(const Engine *e, const json_object *memory, int m);
+bool ai_validate_asset(json_object *o, double weights[3]);
 bool research_can_enter(const Engine *e, int a, int l, int m);
 bool research_edge(const Engine *e, int a, int m, double signal, double *mean, double *lower,
                    unsigned *samples);
+bool research_policy_edge(const Engine *e, int a, int m, unsigned policy, double signal, double *mean, double *lower, unsigned *samples);
 double research_notional(const Engine *e, int a, int m, double signal, bool *exploration);
 bool engine_restore_blob(Engine *e, int version, const void *data, size_t size, const Config *cfg);
 uint64_t engine_horizon(const Engine *e, int m);
+void policy_init(Engine *e);
+void policy_trade(Engine *e, int m, double qty, int side, uint64_t at);
+void policy_quote(Engine *e, int m);
+const char *policy_name(unsigned policy);
+unsigned policy_lane(const Engine *e, int a, int l, int m);
+double policy_signal(const Engine *e, int a, int m, unsigned policy);
+double engine_signal(const Engine *e, int a, int l, int m);
+uint64_t policy_horizon(const Engine *e, int a, int l, int m);
+void policy_record_close(Engine *e, int a, int l, int m, double net, double notional,
+                         const char *reason);
 bool config_load(Config *c, const char *path);
 void engine_init(Engine *e, const Config *c, uint64_t now);
 void engine_quote(Engine *e, int m, double bid, double ask, double bq, double aq,

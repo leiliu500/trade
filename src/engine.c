@@ -17,7 +17,6 @@ uint64_t mono_ns(void) {
   clock_gettime(CLOCK_MONOTONIC, &t);
   return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
-static double clamp(double x, double lo, double hi) { return fmax(lo, fmin(hi, x)); }
 void config_default(Config *c) { *c = (Config){10000, 500, 5, 1, 15, 2, 20000, 10000, 900000, 75}; }
 void engine_init(Engine *e, const Config *c, uint64_t now) {
   memset(e, 0, sizeof(*e));
@@ -30,6 +29,8 @@ void engine_init(Engine *e, const Config *c, uint64_t now) {
     for (int l = 0; l < LANES; l++)
       e->agent[a].lane[l].threshold = l == 1 ? .18 : l == 2 ? .34 : .26;
   research_init(e);
+  policy_init(e);
+  research_maintenance(e);
 }
 void engine_event(Engine *e, int a, int l, int m, const char *kind, const char *why, int side,
                   double price, double qty, double net, double fee) {
@@ -59,6 +60,11 @@ void engine_event(Engine *e, int a, int l, int m, const char *kind, const char *
     v->expected_net_bps = info->expected_net_bps;
     v->cost_bps = info->cost_bps;
     v->exploration = info->exploration;
+    const ExecutionMeta *meta = &e->policy.meta[a][l][m];
+    v->policy_id = trade ? (meta->tracked ? meta->policy : 0) : e->policy.trial[a][m].candidate;
+    v->entry_signal = meta->signal;
+    v->volume_flow = meta->flow;
+    v->persistent_pressure = meta->pressure;
   }
   snprintf(v->kind, sizeof(v->kind), "%s", kind);
   snprintf(v->reason, sizeof(v->reason), "%s", why);
@@ -136,9 +142,11 @@ static void close_pos(Engine *e, int a, int l, int m, const char *why) {
     s->max_dd = fmax(s->max_dd, s->peak - s->net);
   }
   research_close(e, a, l, m, net, p->entry * p->qty);
+  policy_record_close(e, a, l, m, net, p->entry * p->qty, why);
   engine_event(e, a, l, m, "exit", why, p->side, price, p->qty, net, fee);
   *p = (Position){.last_close_ms = e->now_ms};
   memset(info, 0, sizeof(*info));
+  memset(&e->policy.meta[a][l][m], 0, sizeof(ExecutionMeta));
 }
 void engine_close_all(Engine *e, const char *why) {
   for (int a = 0; a < AGENTS; a++)
@@ -162,36 +170,6 @@ static double exposure(const Engine *e) {
         n += e->cfg.notional;
     }
   return n;
-}
-/* Each asset has its own feature transformation and policy response. */
-static double signal_for(const Engine *e, int a, int l, int m) {
-  const Market *k = &e->market[m];
-  double vol = fmax(1, sqrt(k->variance)), trend = (k->fast - k->slow) / k->mid * 10000, s[3];
-  if (m == 0) { /* BTC: persistent trend confirmed by inventory pressure. */
-    s[0] = tanh(trend / (vol * 2.5) + k->flow * .45 + k->pressure * .15);
-    s[1] = tanh(k->pressure * 1.1 + k->flow * .5 - trend / (vol * 10));
-    s[2] = tanh(-k->stretch / (vol * 4) + k->pressure * .3);
-  } else if (m == 1) { /* ETH: residual against BTC, with independent fallback. */
-    const Market *btc = &e->market[0];
-    double btc_trend = btc->valid && btc->mid > 0 ? (btc->fast - btc->slow) / btc->mid * 10000 : 0;
-    double residual = trend - .7 * btc_trend;
-    s[0] = tanh((trend + .4 * residual) / (vol * 3) + k->flow * .3);
-    s[1] = tanh(k->pressure * .8 + k->flow * .8 - residual / (vol * 9));
-    s[2] = tanh(-(k->stretch - .5 * btc_trend) / (vol * 4.5) + k->pressure * .2);
-  } else { /* SOL: faster flow response; fade only stretched/exhausted moves. */
-    s[0] = tanh(trend / (vol * 3.5) + k->flow * .7);
-    s[1] = tanh(k->pressure * .7 + k->flow * 1.1 - k->impulse / (vol * 4));
-    s[2] = tanh(-k->stretch / (vol * 5) * (1 - fabs(k->flow) * .7) + k->pressure * .4);
-  }
-  if (a < 3)
-    return s[a];
-  const AiTrial *ai = &e->research.ai[m];
-  const double *weights = l == 0 ? e->ai_weights[m] : l == 1 ? ai->candidate : ai->control;
-  if (l == 0 && ai->valid_until_ms <= e->now_ms)
-    return 0;
-  if (l > 0 && !ai->active)
-    return 0;
-  return clamp(weights[0] * s[0] + weights[1] * s[1] + weights[2] * s[2], -1, 1);
 }
 static void lane_step(Engine *e, int a, int l, int m, double signal) {
   Agent *ag = &e->agent[a];
@@ -223,9 +201,10 @@ static void lane_step(Engine *e, int a, int l, int m, double signal) {
       close_pos(e, a, l, m, "protective_stop");
     else if (move >= p->target_bps)
       close_pos(e, a, l, m, "profit_target");
-    else if (e->now_ms - p->opened_ms >= engine_horizon(e, m))
+    else if (e->now_ms - p->opened_ms >= policy_horizon(e, a, l, m))
       close_pos(e, a, l, m, "time_exit");
-    else if (e->now_ms - p->opened_ms > (m == 2 ? 90000u : 180000u) && signal * p->side < -.65 &&
+    else if (policy_lane(e, a, l, m) != 2 &&
+             e->now_ms - p->opened_ms > (m == 2 ? 90000u : 180000u) && signal * p->side < -.65 &&
              move < -fmax(8, sqrt(k->variance) * 2))
       close_pos(e, a, l, m, "signal_reversal");
     return;
@@ -259,6 +238,9 @@ static void lane_step(Engine *e, int a, int l, int m, double signal) {
                     .signal = signal,
                     .stop_bps = fmax(m == 2 ? 24 : 18, vol * (m == 0 ? 3 : 4)),
                     .target_bps = fmax(m == 2 ? 38 : 30, vol * (m == 0 ? 5 : 6))};
+    if (policy_lane(e, a, l, m) == 2)
+      p->target_bps *= 1.5;
+    e->policy.last_entry_ms[l != 0] = e->now_ms;
     v->stats.entries++;
     v->stats.fees += fee;
     v->stats.net -= fee;
@@ -339,15 +321,21 @@ static void lane_step(Engine *e, int a, int l, int m, double signal) {
       strcpy(ag->reason, "Gross exposure limit");
     return;
   }
+  unsigned policy = policy_lane(e, a, l, m);
+  e->policy.meta[a][l][m] = (ExecutionMeta){.policy = policy,
+                                            .tracked = true,
+                                            .signal = signal,
+                                            .flow = e->policy.feature[m].volume_flow,
+                                            .pressure = e->policy.feature[m].pressure};
   double expected, lower;
   unsigned samples;
-  research_edge(e, a, m, signal, &expected, &lower, &samples);
+  research_policy_edge(e,a,m,a==3?(l==1?1:0):policy,signal,&expected,&lower,&samples);
   *info = (PositionInfo){.policy_version = trial->version[l],
                          .trial_id = trial->id,
                          .intent_ms = e->now_ms,
                          .expected_net_bps = expected,
                          .cost_bps = 2 * c->fee_bps + 2 * c->slip_bps + spread +
-                                     (double)engine_horizon(e, m) / 3600000,
+                                     (double)policy_horizon(e, a, l, m) / 3600000,
                          .notional = notional,
                          .exploration = exploration};
   p->pending = signal > 0 ? 1 : -1;
@@ -416,14 +404,14 @@ void engine_quote(Engine *e, int m, double bid, double ask, double bq, double aq
   k->samples++;
   k->valid = true;
   e->ticks++;
+  policy_quote(e, m);
   mark(e);
   for (int a = 0; a < AGENTS; a++)
-    e->agent[a].last_signal[m] = signal_for(e, a, 0, m);
-  research_observe(e, m);
+    e->agent[a].last_signal[m] = engine_signal(e, a, 0, m);
   research_tick(e, m);
   for (int a = 0; a < AGENTS; a++)
     for (int l = 0; l < LANES; l++)
-      lane_step(e, a, l, m, signal_for(e, a, l, m));
+      lane_step(e, a, l, m, engine_signal(e, a, l, m));
   mark(e);
   uint64_t ns = mono_ns() - start;
   unsigned b = 0;
@@ -445,9 +433,12 @@ void engine_trade(Engine *e, int m, double qty, int side, uint64_t id, uint64_t 
   }
   k->trade_id = id;
   k->flow = .85 * k->flow + .15 * side;
+  policy_trade(e, m, qty, side, at);
 }
 void engine_disconnect(Engine *e) {
   memset(e->research.observations, 0, sizeof(e->research.observations));
+  for (int m = 0; m < MARKETS; m++)
+    memset(&e->policy.feature[m], 0, sizeof(AssetFeatures));
   e->connected = false;
   e->reconnects++;
   for (int m = 0; m < MARKETS; m++)

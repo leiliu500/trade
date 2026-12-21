@@ -3,7 +3,7 @@ CPPFLAGS += -Iinclude $(shell pkg-config --cflags json-c libpq libcurl)
 CFLAGS ?= -O3 -g
 CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700
 LDLIBS += $(shell pkg-config --libs json-c libpq libcurl) -lm -lpthread
-CORE = src/engine.c src/state.c src/feed.c src/ai.c src/record.c src/research.c src/checkpoint.c
+CORE = src/engine.c src/state.c src/feed.c src/ai.c src/record.c src/research.c src/checkpoint.c src/policy.c
 .PHONY: all test sanitize bench clean
 all: build/flux build/test-pg
 build:

@@ -1,0 +1,17 @@
+{
+  "migration": {
+    "schema_version": 9,
+    "started_ms": 1797835713139.0,
+    "equity": 9909.712163948467,
+    "net": -90.2878360515333,
+    "exploration_losses": 25.19745627975634,
+    "policy_started_ms": 1797893991137
+  },
+  "isolated_ai_test": {
+    "ai_calls": 3,
+    "ai_errors": 0,
+    "ai_staged": 3,
+    "ai_revision": 0.0,
+    "ready": true
+  }
+}

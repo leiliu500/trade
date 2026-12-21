@@ -74,12 +74,24 @@ json_object *event_json(const Event *v) {
   NUM(o, "estimated_net_bps", v->expected_net_bps);
   NUM(o, "estimated_cost_bps", v->cost_bps);
   BOOL(o, "exploration", v->exploration);
+  INT(o, "policy_id", v->policy_id);
+  NUM(o, "entry_signal", v->entry_signal);
+  NUM(o, "volume_flow", v->volume_flow);
+  NUM(o, "persistent_pressure", v->persistent_pressure);
   return o;
 }
 json_object *engine_json(const Engine *e) {
   json_object *o = json_object_new_object(), *markets = json_object_new_array(),
               *agents = json_object_new_array(), *positions = json_object_new_array();
   INT(o, "schema_version", STATE_VERSION);
+  INT(o, "policy_started_ms", e->policy.started_ms);
+  INT(o, "last_champion_entry_ms", e->policy.last_entry_ms[0]);
+  INT(o, "last_shadow_entry_ms", e->policy.last_entry_ms[1]);
+  BOOL(o, "exploration_exhausted", e->research.exploration_losses >= e->cfg.capital * .0025);
+  STR(o, "calibration_source",
+      "Actual closed shadow fills and policy exits; no horizon-return sizing");
+  STR(o, "asset_isolation",
+      "Independent market signals, calibration, trials and AI context; shared portfolio risk");
   INT(o, "research_started_ms", e->research.started_ms);
   NUM(o, "exploration_losses", e->research.exploration_losses);
   NUM(o, "exploration_loss_budget", e->cfg.capital * .0025);
@@ -124,7 +136,7 @@ json_object *engine_json(const Engine *e) {
   NUM(o, "ai_revision", e->ai_revision);
   NUM(o, "ai_expires_ms", e->ai_expires_ms);
   const char *indicators[] = {"Liquidity-weighted impulse / absorption",
-                              "BTC-relative impulse / elastic residual",
+                              "ETH-only impulse / local elasticity",
                               "Flow exhaustion / volatility-normalized reversal"};
   for (int m = 0; m < MARKETS; m++) {
     const Market *k = &e->market[m];
@@ -134,6 +146,9 @@ json_object *engine_json(const Engine *e) {
     NUM(v, "mid", k->mid);
     NUM(v, "spread_bps", k->mid ? (k->ask - k->bid) / k->mid * 10000 : 0);
     NUM(v, "flow", k->flow);
+    NUM(v, "volume_flow", e->policy.feature[m].volume_flow);
+    NUM(v, "slow_volume_flow", e->policy.feature[m].slow_flow);
+    NUM(v, "persistent_pressure", e->policy.feature[m].pressure);
     NUM(v, "pressure", k->pressure);
     NUM(v, "stretch_bps", k->stretch);
     NUM(v, "volatility_bps", sqrt(k->variance));
@@ -199,6 +214,8 @@ json_object *engine_json(const Engine *e) {
         NUM(x, "target_bps", p->target_bps);
         const PositionInfo *info = &e->research.position[a][l][m];
         INT(x, "policy_version", info->policy_version);
+        INT(x, "policy_id", policy_lane(e, a, l, m));
+        STR(x, "policy_name", a == 3 ? "Asset AI mixture" : policy_name(policy_lane(e, a, l, m)));
         INT(x, "trial_id", info->trial_id);
         BOOL(x, "exploration", info->exploration);
         BOOL(x, "legacy", info->policy_version == 0);
@@ -222,11 +239,29 @@ json_object *engine_json(const Engine *e) {
       INT(trial, "trial_id", t->id);
       INT(trial, "started_ms", t->started_ms);
       BOOL(trial, "settling", t->settling);
+      const PolicyTrial *pt = &e->policy.trial[a][m];
+      INT(trial, "incumbent_policy", pt->incumbent);
+      INT(trial, "candidate_policy", pt->candidate);
+      STR(trial, "incumbent_name", a == 3 ? "Approved asset weights" : policy_name(pt->incumbent));
+      STR(trial, "candidate_name", a == 3 ? "Proposed asset weights" : policy_name(pt->candidate));
+      STR(trial, "phase",
+          !pt->initialized ? "settling legacy positions"
+          : pt->phase      ? "validation"
+                           : "discovery");
+      INT(trial, "discovery_closed", pt->discovery_candidate.n);
+      NUM(trial, "discovery_net", pt->discovery_candidate.net);
       for (int l = 0; l < LANES; l++) {
         const Evaluation *ev = &t->eval[l];
         json_object *variant = stats_json(&t->stats[l]);
         INT(variant, "policy_version", t->version[l]);
         NUM(variant, "threshold", t->threshold[l]);
+        unsigned policy = a==3 ? (l==1?1:0) : l==1 ? pt->candidate : pt->incumbent;
+        double mean,lower;unsigned samples;
+        bool calibrated=research_policy_edge(e,a,m,policy,e->agent[a].last_signal[m],&mean,&lower,&samples);
+        INT(variant,"execution_samples",samples);
+        NUM(variant,"execution_mean_bps",mean);
+        NUM(variant,"execution_lower_bps",lower);
+        BOOL(variant,"execution_calibrated",calibrated);
         INT(variant, "trial_closed", ev->n);
         NUM(variant, "trial_net", ev->net);
         NUM(variant, "trial_mean_bps", ev->n ? ev->bps / ev->n : 0);
@@ -248,25 +283,30 @@ json_object *engine_json(const Engine *e) {
 }
 void runtime_publish(Engine *e) {
   pthread_mutex_lock(&runtime.mu);
-  if (runtime.proposal_ready) {
-    if (research_stage_ai(e, runtime.proposed_weights, runtime.proposal_ms)) {
-      runtime.proposal_ready = false;
-      snprintf(runtime.ai_status, sizeof(runtime.ai_status),
-               "Proposal in per-asset shadow trials; active weights unchanged");
-    } else if (e->now_ms >= runtime.proposal_ms && e->now_ms - runtime.proposal_ms > 1200000) {
-      runtime.proposal_ready = false;
-      snprintf(runtime.ai_status, sizeof(runtime.ai_status),
-               "Unstaged proposal expired; next review will retry");
-    } else if (!research_ai_busy(e)) {
-      for (int m = 0; m < MARKETS; m++)
-        e->research.trial[3][m].settling = true;
-      snprintf(runtime.ai_status, sizeof(runtime.ai_status),
-               "Proposal waiting for AI positions to settle before shadow trial");
-    }
-  }
-  if (!runtime.proposal_ready && !research_ai_busy(e))
+  if (runtime.proposal_ready && !runtime.proposal_mask) {
+    runtime.proposal_mask = (1u << MARKETS) - 1;
     for (int m = 0; m < MARKETS; m++)
+      runtime.asset_proposal_ms[m] = runtime.proposal_ms;
+  }
+  for (int m = 0; m < MARKETS; m++) {
+    unsigned bit = 1u << m;
+    if (runtime.proposal_mask & bit) {
+      uint64_t at = runtime.asset_proposal_ms[m];
+      if (research_stage_ai_asset(e, runtime.proposed_weights[m], m, at)) {
+        runtime.proposal_mask &= ~bit;
+        snprintf(runtime.ai_status, sizeof(runtime.ai_status),
+                 "%s proposal in independent shadow evaluation", symbols[m]);
+      } else if (e->now_ms >= at && e->now_ms - at > 1200000) {
+        runtime.proposal_mask &= ~bit;
+        snprintf(runtime.ai_status, sizeof(runtime.ai_status), "%s unstaged proposal expired",
+                 symbols[m]);
+      } else if (!e->research.ai[m].active)
+        e->research.trial[3][m].settling = true;
+    }
+    if (!(runtime.proposal_mask & bit) && !e->research.ai[m].active)
       e->research.trial[3][m].settling = false;
+  }
+  runtime.proposal_ready = runtime.proposal_mask != 0;
   runtime.snapshot = *e;
   runtime.snapshot_event_head = atomic_load_explicit(&runtime.events.head, memory_order_acquire);
   runtime.ready = true;

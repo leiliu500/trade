@@ -61,7 +61,7 @@ void research_init(Engine *e) {
     }
 }
 bool research_can_enter(const Engine *e, int a, int l, int m) {
-  if (e->research.trial[a][m].settling)
+  if (!e->policy.trial[a][m].initialized || e->research.trial[a][m].settling)
     return false;
   if (a != 3)
     return true;
@@ -73,6 +73,39 @@ bool research_ai_busy(const Engine *e) {
     if (e->research.ai[m].active)
       return true;
   return false;
+}
+bool research_stage_ai_asset(Engine *e, const double weights[3], int m, uint64_t at) {
+  if (m < 0 || m >= MARKETS || at > e->now_ms || e->now_ms - at > 1200000 ||
+      e->research.ai[m].active || !asset_flat(e, 3, m) || !e->policy.trial[3][m].initialized)
+    return false;
+  double sum = 0;
+  for (int i = 0; i < 3; i++) {
+    if (!isfinite(weights[i]) || weights[i] < 0 || weights[i] > 1)
+      return false;
+    sum += weights[i];
+  }
+  if (fabs(sum - 1) > .001)
+    return false;
+  AiTrial *ai = &e->research.ai[m];
+  AssetTrial *t = &e->research.trial[3][m];
+  memcpy(ai->candidate, weights, sizeof(ai->candidate));
+  sum = e->ai_weights[m][0] + e->ai_weights[m][1] + e->ai_weights[m][2];
+  const double fallback[] = {.45, .30, .25};
+  memcpy(ai->control, fabs(sum - 1) < .001 ? e->ai_weights[m] : fallback, sizeof(ai->control));
+  ai->active = true;
+  ai->expires_ms = e->now_ms + AI_TRIAL_TTL_MS;
+  t->threshold[1] = t->threshold[2] = t->threshold[0];
+  reset_trial(e, 3, m);
+  e->policy.trial[3][m].phase = 0;
+  memset(&e->policy.calibration[m][3][1], 0, sizeof(ExecutionCalibration));
+  for (int i = 0; i < 3; i++) {
+    e->policy.ai_basis[m][1][i] = e->policy.trial[i][m].incumbent;
+    e->policy.ai_basis[m][2][i] = e->policy.ai_basis[m][0][i];
+  }
+  engine_event(e, 3, 1, m, "ai_candidate",
+               "Independent asset AI proposal staged against frozen control", 0, 0, 0, 0, 0);
+  e->research.staged_ai++;
+  return true;
 }
 bool research_stage_ai(Engine *e, double weights[MARKETS][3], uint64_t at) {
   if (at > e->now_ms || e->now_ms - at > 1200000 || research_ai_busy(e))
@@ -87,21 +120,9 @@ bool research_stage_ai(Engine *e, double weights[MARKETS][3], uint64_t at) {
     if (fabs(sum - 1) > .001 || !asset_flat(e, 3, m))
       return false;
   }
-  for (int m = 0; m < MARKETS; m++) {
-    AiTrial *ai = &e->research.ai[m];
-    AssetTrial *t = &e->research.trial[3][m];
-    memcpy(ai->candidate, weights[m], sizeof(ai->candidate));
-    double sum = e->ai_weights[m][0] + e->ai_weights[m][1] + e->ai_weights[m][2];
-    const double fallback[] = {.45, .30, .25};
-    memcpy(ai->control, fabs(sum - 1) < .001 ? e->ai_weights[m] : fallback, sizeof(ai->control));
-    ai->active = true;
-    ai->expires_ms = e->now_ms + AI_TRIAL_TTL_MS;
-    t->threshold[1] = t->threshold[2] = t->threshold[0];
-    reset_trial(e, 3, m);
-    engine_event(e, 3, 1, m, "ai_candidate",
-                 "Bounded AI proposal staged against frozen shadow control", 0, 0, 0, 0, 0);
-  }
-  e->research.staged_ai++;
+  for (int m = 0; m < MARKETS; m++)
+    if (!research_stage_ai_asset(e, weights[m], m, at))
+      return false;
   return true;
 }
 static double open_mark(const Engine *e, int a, int l, int m) {
@@ -131,6 +152,13 @@ void research_close(Engine *e, int a, int l, int m, double net, double notional)
   AssetTrial *t = &e->research.trial[a][m];
   if (l == 0 && info->exploration)
     e->research.exploration_losses += fmax(0, -net);
+  PolicyTrial *policy = &e->policy.trial[a][m];
+  if (a < 3 && l == 0 && policy->incumbent && e->policy.meta[a][l][m].tracked &&
+      e->policy.meta[a][l][m].policy == policy->incumbent && notional > 0) {
+    policy->incumbent_outcomes.n++;
+    policy->incumbent_outcomes.net += net;
+    policy->incumbent_outcomes.bps += net / notional * 10000;
+  }
   if (info->trial_id == t->id && info->policy_version && notional > 0) {
     Evaluation *v = &t->eval[l];
     double bps = net / notional * 10000;
@@ -144,90 +172,135 @@ void research_close(Engine *e, int a, int l, int m, double net, double notional)
 }
 static double average(const Evaluation *v) { return v->n ? v->bps / v->n : 0; }
 static bool better(const Engine *e, const Evaluation *v, const Evaluation *base) {
-  if (v->n < 30 || v->net <= 0 || v->max_dd > e->cfg.capital * .005)
+  if (v->n < 30 || v->net <= 0 || v->max_dd > e->cfg.capital * .005 || (base->n && base->n < 10))
     return false;
   double mean = average(v), variance = fmax(0, (v->bps_sq - v->n * mean * mean) / (v->n - 1));
-  return mean - 2 * sqrt(variance / v->n) > fmax(0, average(base));
+  double control = average(base),
+         control_variance =
+             base->n > 1
+                 ? fmax(0, (base->bps_sq - base->n * control * control) / (base->n - 1)) / base->n
+                 : 0;
+  return mean - 2 * sqrt(variance / v->n + control_variance) > fmax(2, control + 2);
 }
 void research_maintenance(Engine *e) {
   for (int a = 0; a < AGENTS; a++)
     for (int m = 0; m < MARKETS; m++) {
       AssetTrial *t = &e->research.trial[a][m];
-      bool ai = a == 3,
-           expired = ai && e->research.ai[m].active && e->now_ms >= e->research.ai[m].expires_ms;
+      PolicyTrial *p = &e->policy.trial[a][m];
+      if (!p->initialized) {
+        if (!asset_flat(e, a, m))
+          continue;
+        p->initialized = true;
+        t->threshold[1] = t->threshold[2] = t->threshold[0];
+        reset_trial(e, a, m);
+      }
+      bool ai = a == 3;
+      if (!ai && p->incumbent &&
+          (p->incumbent_outcomes.net < -e->cfg.capital * .002 ||
+           (p->incumbent_outcomes.n >= 30 && average(&p->incumbent_outcomes) < -2))) {
+        t->settling = true;
+        if (!asset_flat(e, a, m))
+          continue;
+        p->incumbent = p->previous_incumbent;
+        p->previous_incumbent = 0;
+        p->candidate = p->incumbent == 1 ? 2 : 1;
+        p->phase = 0;
+        memset(&p->incumbent_outcomes, 0, sizeof(p->incumbent_outcomes));
+        memset(&e->policy.calibration[m][a][p->candidate], 0, sizeof(ExecutionCalibration));
+        e->rollbacks++;
+        engine_event(e, a, 0, m, "rollback",
+                     "Promoted asset policy exceeded its champion execution-loss limit", 0, 0, 0, 0,
+                     0);
+        reset_trial(e, a, m);
+        continue;
+      }
       if (ai && !e->research.ai[m].active)
         continue;
+      bool expired = ai ? e->now_ms >= e->research.ai[m].expires_ms
+                        : e->now_ms >= t->started_ms && e->now_ms - t->started_ms >= 172800000;
       bool enough = e->now_ms >= t->started_ms && e->now_ms - t->started_ms >= 3600000 &&
-                    (ai ? t->eval[1].n >= 30 : (t->eval[1].n >= 30 || t->eval[2].n >= 30));
+                    t->eval[1].n >= 30 && (t->eval[2].n >= 10 || !t->eval[2].n);
       if (!enough && !expired)
         continue;
       t->settling = true;
       if (!asset_flat(e, a, m))
         continue;
-      if (ai) {
-        if (!expired && better(e, &t->eval[1], &t->eval[2])) {
+      bool qualifies = !expired && better(e, &t->eval[1], &t->eval[2]);
+      if (qualifies && p->phase == 0) {
+        p->discovery_candidate = t->eval[1];
+        p->discovery_control = t->eval[2];
+        p->phase = 1;
+        engine_event(e, a, 1, m, "validation_started",
+                     "Candidate advanced to a separate prospective validation window", 0, 0, 0,
+                     t->eval[1].net, 0);
+        reset_trial(e, a, m);
+        continue;
+      }
+      if (qualifies && p->phase == 1) {
+        if (ai) {
           memcpy(e->ai_weights[m], e->research.ai[m].candidate, sizeof(e->ai_weights[m]));
+          memcpy(e->policy.ai_basis[m][0], e->policy.ai_basis[m][1],
+                 sizeof(e->policy.ai_basis[m][0]));
+          e->policy.calibration[m][3][0] = e->policy.calibration[m][3][1];
           e->research.ai[m].valid_until_ms = e->now_ms + AI_TRIAL_TTL_MS;
-          memset(e->research.edge[m][3], 0, sizeof(e->research.edge[m][3]));
           e->ai_expires_ms = e->research.ai[m].valid_until_ms;
           e->ai_revision++;
-          e->promotions++;
-          engine_event(e, a, 1, m, "ai_promotion",
-                       "Positive prospective candidate beat frozen control after costs", 0, 0, 0,
-                       t->eval[1].net, 0);
         } else {
-          e->research.rejected_ai++;
-          engine_event(e, a, 1, m, "ai_rejected",
-                       expired ? "AI trial expired before qualifying"
-                               : "AI trial did not establish positive net edge",
-                       0, 0, 0, t->eval[1].net, 0);
+          p->previous_incumbent = p->incumbent;
+          p->incumbent = p->candidate;
+          memset(&p->incumbent_outcomes, 0, sizeof(p->incumbent_outcomes));
+          p->promoted[p->candidate]++;
         }
-        e->research.ai[m].active = false;
+        e->promotions++;
+        engine_event(e, a, 1, m, ai ? "ai_promotion" : "promotion",
+                     "Candidate passed discovery and separate cost-adjusted execution validation",
+                     0, 0, 0, t->eval[1].net, 0);
       } else {
-        int best = 0;
-        for (int l = 1; l < LANES; l++)
-          if (better(e, &t->eval[l], &t->eval[best]))
-            best = l;
-        if (best) {
-          t->threshold[0] = t->threshold[best];
-          e->promotions++;
-          engine_event(e, a, best, m, "promotion",
-                       "Asset-specific threshold passed prospective cost-adjusted trial", 0, 0, 0,
-                       t->eval[best].net, 0);
-        } else if (t->eval[0].net < -e->cfg.capital * .002 && fabs(t->threshold[0] - .26) > .001) {
-          t->threshold[0] = .26;
-          e->rollbacks++;
-          engine_event(e, a, 0, m, "rollback", "Asset policy exceeded its evaluation loss budget",
-                       0, 0, 0, t->eval[0].net, 0);
-        } else
-          engine_event(e, a, 0, m, "trial_complete", "No candidate qualified; incumbent retained",
-                       0, 0, 0, t->eval[0].net, 0);
-        t->threshold[1] = fmax(.12, t->threshold[0] - .08);
-        t->threshold[2] = fmin(.5, t->threshold[0] + .08);
+        p->rejected[p->candidate]++;
+        if (ai)
+          e->research.rejected_ai++;
+        engine_event(e, a, 1, m, ai ? "ai_rejected" : "trial_complete",
+                     expired ? "Trial expired; incumbent retained"
+                             : "Candidate failed positive net execution validation",
+                     0, 0, 0, t->eval[1].net, 0);
       }
+      if (ai)
+        e->research.ai[m].active = false;
+      else {
+        p->candidate = p->candidate == 1 ? 2 : 1;
+        if (p->candidate == p->incumbent)
+          p->candidate = p->incumbent == 1 ? 2 : 1;
+        memset(&e->policy.calibration[m][a][p->candidate], 0, sizeof(ExecutionCalibration));
+      }
+      p->phase = 0;
+      t->threshold[1] = t->threshold[2] = t->threshold[0];
       snprintf(e->learning, sizeof(e->learning),
-               "Evaluated %s / %s; window statistics reset, history retained", agent_names[a],
-               symbols[m]);
+               "Evaluated %s / %s; actual execution evidence retained", agent_names[a], symbols[m]);
       reset_trial(e, a, m);
     }
 }
-bool research_edge(const Engine *e, int a, int m, double signal, double *mean, double *lower,
+bool research_policy_edge(const Engine *e, int a, int m, unsigned policy, double signal, double *mean, double *lower,
                    unsigned *samples) {
-  const EdgeBucket *b = &e->research.edge[m][a][signal > 0 ? 1 : 0][strength(signal)];
+  const ExecutionCalibration *c = &e->policy.calibration[m][a][policy];
+  const EdgeBucket *specific = &c->bucket[signal > 0][strength(signal)];
+  const EdgeBucket *b = specific->count >= 30 ? specific : &c->all;
   *samples = b->count;
   *mean = b->count ? b->sum / b->count : 0;
   *lower = *mean;
   if (b->count > 1) {
     double variance = fmax(0, (b->sum_sq - b->sum * b->sum / b->count) / (b->count - 1));
-    *lower = *mean - sqrt(variance / b->count);
+    *lower = *mean - 2 * sqrt(variance / b->count);
   }
-  return b->count >= 30;
+  return b->count >= 30 && c->last_exit_ms <= e->now_ms && e->now_ms - c->last_exit_ms <= 86400000;
+}
+bool research_edge(const Engine *e, int a, int m, double signal, double *mean, double *lower, unsigned *samples) {
+  return research_policy_edge(e,a,m,a==3?0:e->policy.trial[a][m].incumbent,signal,mean,lower,samples);
 }
 double research_notional(const Engine *e, int a, int m, double signal, bool *exploration) {
   double mean, lower;
   unsigned samples;
   bool calibrated = research_edge(e, a, m, signal, &mean, &lower, &samples);
-  *exploration = !calibrated || lower <= 0;
+  *exploration = !calibrated || lower <= 2;
   if (!*exploration)
     return e->cfg.notional;
   if (e->research.exploration_losses >= e->cfg.capital * .0025)
@@ -265,59 +338,4 @@ void research_tick(Engine *e, int m) {
       r->selected_agent[m] = a;
     }
   }
-}
-void research_observe(Engine *e, int m) {
-  Research *r = &e->research;
-  Market *k = &e->market[m];
-  uint64_t horizon = engine_horizon(e, m);
-  for (int i = 0; i < OBSERVATIONS; i++) {
-    Observation *o = &r->observations[m][i];
-    if (!o->start_ms || e->now_ms < o->due_ms)
-      continue;
-    if (e->now_ms - o->due_ms <= 5000)
-      for (int a = 0; a < AGENTS; a++) {
-        if (!o->version[a] || fabs(o->signal[a]) < .12)
-          continue;
-        if (a == 3 && o->version[a] != r->trial[a][m].version[0])
-          continue;
-        EdgeBucket *b = &r->edge[m][a][o->signal[a] > 0 ? 1 : 0][strength(o->signal[a])];
-        if (b->last_observation_ms && (o->start_ms <= b->last_observation_ms ||
-                                       o->start_ms - b->last_observation_ms < horizon))
-          continue;
-        int side = o->signal[a] > 0 ? 1 : -1;
-        double entry = (side > 0 ? o->ask : o->bid) * (1 + side * e->cfg.slip_bps / 10000);
-        double exit = (side > 0 ? k->bid : k->ask) * (1 - side * e->cfg.slip_bps / 10000);
-        double net =
-            (side * (exit - entry) - e->cfg.fee_bps / 10000 * (entry + exit)) / entry * 10000;
-        net -= (double)horizon / 3600000; /* Conservative 1 bps/hour funding debit. */
-        if (b->count == EDGE_WINDOW) {
-          double old = b->values[b->next];
-          b->sum -= old;
-          b->sum_sq -= old * old;
-        } else
-          b->count++;
-        b->values[b->next] = net;
-        b->next = (b->next + 1) % EDGE_WINDOW;
-        b->sum += net;
-        b->sum_sq += net * net;
-        b->last_observation_ms = o->start_ms;
-      }
-    memset(o, 0, sizeof(*o));
-  }
-  if (r->last_observation_ms[m] && e->now_ms - r->last_observation_ms[m] < 30000)
-    return;
-  for (int i = 0; i < OBSERVATIONS; i++)
-    if (!r->observations[m][i].start_ms) {
-      Observation *o = &r->observations[m][i];
-      o->start_ms = e->now_ms;
-      o->due_ms = e->now_ms + horizon;
-      o->bid = k->bid;
-      o->ask = k->ask;
-      for (int a = 0; a < AGENTS; a++) {
-        o->signal[a] = e->agent[a].last_signal[m];
-        o->version[a] = a == 3 && !research_can_enter(e, a, 0, m) ? 0 : r->trial[a][m].version[0];
-      }
-      r->last_observation_ms[m] = e->now_ms;
-      break;
-    }
 }

@@ -67,9 +67,13 @@ bool ai_read_memory(PGconn *db, json_object **out) {
   const char *names[] = {"completed_trades", "previous_reviews", "performance_by_asset"};
   /* JSONB numeric equality accepts both historic 0.0 and new integer 0. */
   const char *queries[] = {
-      "SELECT payload FROM flux_events WHERE payload @> '{\"kind\":\"exit\",\"lane\":0}'::jsonb "
-      "ORDER BY id DESC LIMIT 24",
-      "SELECT payload FROM flux_reviews ORDER BY id DESC LIMIT 3",
+      "SELECT payload FROM (SELECT payload,id,row_number() OVER (PARTITION BY payload->>'symbol' "
+      "ORDER BY id DESC) rn "
+      "FROM flux_events WHERE payload @> '{\"kind\":\"exit\",\"lane\":0}'::jsonb) ranked WHERE "
+      "rn<=24 ORDER BY id DESC",
+      "SELECT payload FROM (SELECT payload,id,row_number() OVER (PARTITION BY payload->>'symbol' "
+      "ORDER BY id DESC) rn "
+      "FROM flux_reviews) ranked WHERE rn<=3 ORDER BY id DESC",
       "SELECT "
       "jsonb_build_object('agent',payload->>'agent','symbol',payload->>'symbol','closed',count(*),'"
       "net',sum((payload->>'net')::double precision)) FROM flux_events WHERE payload @> "
@@ -166,6 +170,66 @@ static const char *output_text(json_object *root) {
   }
   return NULL;
 }
+bool ai_validate_asset(json_object *o, double weights[3]) {
+  json_object *array, *summary;
+  if (!o || !json_object_object_get_ex(o, "weights", &array) ||
+      !json_object_is_type(array, json_type_array) || json_object_array_length(array) != 3 ||
+      !json_object_object_get_ex(o, "summary", &summary) ||
+      !json_object_is_type(summary, json_type_string))
+    return false;
+  double sum = 0, values[3];
+  for (int i = 0; i < 3; i++) {
+    json_object *v = json_object_array_get_idx(array, i);
+    if (!json_object_is_type(v, json_type_int) && !json_object_is_type(v, json_type_double))
+      return false;
+    values[i] = json_object_get_double(v);
+    if (!isfinite(values[i]) || values[i] < 0 || values[i] > 1)
+      return false;
+    sum += values[i];
+  }
+  if (fabs(sum - 1) > .001)
+    return false;
+  memcpy(weights, values, sizeof(values));
+  return true;
+}
+json_object *ai_asset_input(const Engine *e, const json_object *memory, int m) {
+  if (m < 0 || m >= MARKETS)
+    return NULL;
+  json_object *full = engine_json(e), *input = json_object_new_object(), *markets, *agents;
+  json_object_object_get_ex(full, "markets", &markets);
+  json_object_object_get_ex(full, "agents", &agents);
+  json_object_object_add(input, "market", json_object_get(json_object_array_get_idx(markets, m)));
+  json_object *own = json_object_new_array();
+  for (int a = 0; a < AGENTS; a++) {
+    json_object *item = json_object_array_get_idx(agents, a), *trials;
+    json_object_object_get_ex(item, "asset_trials", &trials);
+    json_object *row = json_object_new_object();
+    json_object_object_add(row, "agent", json_object_new_string(agent_names[a]));
+    json_object_object_add(row, "trial", json_object_get(json_object_array_get_idx(trials, m)));
+    json_object_object_add(row, "signal", json_object_new_double(e->agent[a].last_signal[m]));
+    json_object_array_add(own, row);
+  }
+  json_object_object_add(input, "agents", own);
+  const char *keys[] = {"completed_trades", "performance_by_asset", "previous_reviews"};
+  json_object *mem = json_object_new_object();
+  for (int i = 0; i < 3; i++) {
+    json_object *source = NULL, *filtered = json_object_new_array();
+    if (memory && json_object_object_get_ex(memory, keys[i], &source) &&
+        json_object_is_type(source, json_type_array))
+      for (size_t j = 0; j < json_object_array_length(source); j++) {
+        json_object *row = json_object_array_get_idx(source, j), *symbol;
+        if (json_object_object_get_ex(row, "symbol", &symbol) &&
+            json_object_is_type(symbol, json_type_string) &&
+            !strcmp(json_object_get_string(symbol), symbols[m]))
+          json_object_array_add(filtered, json_object_get(row));
+      }
+    json_object_object_add(mem, keys[i], filtered);
+  }
+  json_object_object_add(input, "execution_memory", mem);
+  json_object_put(full);
+  return input;
+}
+
 void *ai_worker(void *arg) {
   (void)arg;
   const char *key = getenv("OPENAI_API_KEY");
@@ -178,48 +242,53 @@ void *ai_worker(void *arg) {
   pthread_mutex_lock(&runtime.mu);
   runtime.ai_enabled = true;
   pthread_mutex_unlock(&runtime.mu);
-  char *skill = read_skill("skills/ai-policy.md"), *knowledge = read_skill("knowledge/markets.md");
-  if (!skill || !knowledge) {
+  char *skill = read_skill("skills/ai-policy.md");
+  char *knowledge[MARKETS] = {read_skill("knowledge/btc.md"), read_skill("knowledge/eth.md"),
+                              read_skill("knowledge/sol.md")};
+  if (!skill || !knowledge[0] || !knowledge[1] || !knowledge[2]) {
     free(skill);
-    free(knowledge);
+    for (int m = 0; m < MARKETS; m++)
+      free(knowledge[m]);
     pthread_mutex_lock(&runtime.mu);
     strcpy(runtime.ai_status, "Disabled: missing skill or knowledge");
     pthread_mutex_unlock(&runtime.mu);
     return NULL;
   }
-  uint64_t next = wall_ms() + 30000;
+  uint64_t next[MARKETS] = {wall_ms() + 30000, wall_ms() + 31000, wall_ms() + 32000};
+  unsigned cursor = 0;
   while (!atomic_load(&runtime.workers_stop)) {
-    if (wall_ms() < next) {
-      usleep(200000);
+    int m = cursor++ % MARKETS;
+    if (wall_ms() < next[m]) {
+      usleep(100000);
       continue;
     }
-    next = wall_ms() + 600000;
+    next[m] = wall_ms() + 600000;
     Engine e;
     pthread_mutex_lock(&runtime.mu);
     e = runtime.snapshot;
     strcpy(runtime.ai_status, "Reviewing market state and execution memory");
     pthread_mutex_unlock(&runtime.mu);
-    if (e.ticks < 30) {
-      next = wall_ms() + 30000;
+    if (e.market[m].samples < 30) {
+      next[m] = wall_ms() + 30000;
       continue;
     }
     json_object *memory = NULL;
     if (!memory_tool(&memory)) {
-      next = wall_ms() + 60000;
+      next[m] = wall_ms() + 60000;
       continue;
     }
-    if (research_ai_busy(&e)) {
+    if (e.research.ai[m].active) {
       json_object_put(memory);
       pthread_mutex_lock(&runtime.mu);
       snprintf(runtime.ai_status, sizeof(runtime.ai_status),
                "Frozen AI shadow trial collecting future outcomes; memory healthy");
       pthread_mutex_unlock(&runtime.mu);
-      next = wall_ms() + 60000;
+      next[m] = wall_ms() + 60000;
       continue;
     }
-    json_object *input = engine_json(&e);
-    json_object_object_add(input, "execution_memory", memory);
-    json_object_object_add(input, "knowledge", json_object_new_string(knowledge));
+    json_object *input = ai_asset_input(&e, memory, m);
+    json_object_put(memory);
+    json_object_object_add(input, "knowledge", json_object_new_string(knowledge[m]));
     json_object *req = json_object_new_object();
     json_object_object_add(req, "model", json_object_new_string(runtime.model));
     json_object_object_add(req, "instructions", json_object_new_string(skill));
@@ -228,13 +297,12 @@ void *ai_worker(void *arg) {
         json_object_new_string(json_object_to_json_string_ext(input, JSON_C_TO_STRING_PLAIN)));
     json_object_object_add(req, "max_output_tokens", json_object_new_int(1500));
     json_object_object_add(req, "store", json_object_new_boolean(false));
-    const char *schema = "{\"format\":{\"type\":\"json_schema\",\"name\":\"asset_policy\","
-                         "\"strict\":true,\"schema\":{\"type\":\"object\",\"properties\":{"
-                         "\"btc\":{\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"eth\":{"
-                         "\"type\":\"array\",\"items\":{\"type\":\"number\"}},\"sol\":{\"type\":"
-                         "\"array\",\"items\":{\"type\":\"number\"}},\"summary\":{\"type\":"
-                         "\"string\"}},\"required\":[\"btc\",\"eth\",\"sol\",\"summary\"],"
-                         "\"additionalProperties\":false}}}";
+    const char *schema =
+        "{\"format\":{\"type\":\"json_schema\",\"name\":\"asset_policy\",\"strict\":true,"
+        "\"schema\":{\"type\":\"object\",\"properties\":{\"weights\":{\"type\":\"array\",\"items\":"
+        "{\"type\":\"number\"}},"
+        "\"summary\":{\"type\":\"string\"}},\"required\":[\"weights\",\"summary\"],"
+        "\"additionalProperties\":false}}}";
     json_object_object_add(req, "text", json_tokener_parse(schema));
     CURL *curl = curl_easy_init();
     Response *response = calloc(1, sizeof(*response));
@@ -261,8 +329,8 @@ void *ai_worker(void *arg) {
     json_object *root = response ? json_tokener_parse(response->data) : NULL;
     const char *text = root ? output_text(root) : NULL;
     json_object *policy = text ? json_tokener_parse(text) : NULL;
-    double weights[MARKETS][3];
-    bool valid = result == CURLE_OK && status == 200 && ai_validate(policy, weights);
+    double weights[3];
+    bool valid = result == CURLE_OK && status == 200 && ai_validate_asset(policy, weights);
     pthread_mutex_lock(&runtime.mu);
     runtime.ai_calls++;
     json_object *usage, *tokens;
@@ -270,8 +338,9 @@ void *ai_worker(void *arg) {
         json_object_object_get_ex(usage, "total_tokens", &tokens))
       runtime.ai_tokens += (uint64_t)json_object_get_int64(tokens);
     if (valid) {
-      memcpy(runtime.proposed_weights, weights, sizeof(weights));
-      runtime.proposal_ms = wall_ms();
+      memcpy(runtime.proposed_weights[m], weights, sizeof(weights));
+      runtime.asset_proposal_ms[m] = wall_ms();
+      runtime.proposal_mask |= 1u << m;
       runtime.proposal_ready = true;
       snprintf(runtime.ai_status, sizeof(runtime.ai_status),
                "Validated proposal awaiting shadow trial; no active promotion yet");
@@ -283,9 +352,10 @@ void *ai_worker(void *arg) {
                status, (int)result);
     }
     pthread_mutex_unlock(&runtime.mu);
-    if (valid)
+    if (valid) {
+      json_object_object_add(policy, "symbol", json_object_new_string(symbols[m]));
       review_save(policy, wall_ms());
-    else
+    } else
       fprintf(stderr, "AI review failed: HTTP %ld transport %d\n", status, (int)result);
     if (policy)
       json_object_put(policy);
@@ -298,6 +368,7 @@ void *ai_worker(void *arg) {
     json_object_put(input);
   }
   free(skill);
-  free(knowledge);
+  for (int m = 0; m < MARKETS; m++)
+    free(knowledge[m]);
   return NULL;
 }

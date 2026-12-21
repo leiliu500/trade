@@ -62,7 +62,7 @@ int main(void) {
     Config cfg;
     config_default(&cfg);
     CHECK(engine_restore_blob(&e, atoi(PQgetvalue(r, 0, 0)), blob, len, &cfg));
-    if (atoi(PQgetvalue(r, 0, 0)) == 7)
+    if (atoi(PQgetvalue(r, 0, 0)) == 7 || atoi(PQgetvalue(r, 0, 0)) == 8)
       CHECK(!memcmp(&e, blob, len));
     printf("Backup checkpoint migrated: retained capital %.2f, equity %.2f, quotes %llu\n",
            e.cfg.capital, e.equity, (unsigned long long)e.ticks);

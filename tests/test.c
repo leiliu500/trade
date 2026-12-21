@@ -1,8 +1,8 @@
 #include "flux.h"
 #include <math.h>
 #include <stdio.h>
-#include <string.h>
 #include <stdlib.h>
+#include <string.h>
 #include <unistd.h>
 static unsigned checks;
 #define CHECK(x)                                                                                   \
@@ -26,6 +26,7 @@ static void init(Engine *e) {
   atomic_store(&runtime.storage_failed, 0);
   atomic_store(&runtime.events.dropped, 0);
   runtime.proposal_ready = false;
+  runtime.proposal_mask = 0;
 }
 static void quote(Engine *e, int m, double price, uint64_t t) {
   engine_quote(e, m, price, price * 1.0001, 1000, 100, t, t);
@@ -200,11 +201,17 @@ int main(void) {
   eval(&t->eval[1], 30, 3, 10);
   e.agent[0].lane[1].stats.max_dd = 500; /* Lifetime drawdown must not poison a new trial. */
   engine_maintenance(&e, 3700001);
+  CHECK(e.promotions == 0);
+  CHECK(e.policy.trial[0][1].phase == 1);
+  CHECK(e.policy.trial[0][1].incumbent == 0);
+  eval(&t->eval[1], 30, 3, 10);
+  engine_maintenance(&e, 7300002);
   CHECK(e.promotions == 1);
-  CHECK(t->threshold[0] == .18);
+  CHECK(e.policy.trial[0][1].incumbent == 1);
+  CHECK(t->threshold[0] == .26);
   CHECK(t->eval[1].n == 0);
   CHECK(t->eval[1].max_dd == 0);
-  CHECK(t->started_ms == 3700001);
+  CHECK(t->started_ms == 7300002);
   CHECK(e.research.trial[0][0].id == other);
   CHECK(e.research.trial[0][0].threshold[0] == .26);
   init(&e);
@@ -237,14 +244,14 @@ int main(void) {
   runtime.proposed_weights[0][0] = .5;
   e.agent[3].lane[0].pos[0].side = 1;
   runtime_publish(&e);
-  CHECK(e.research.staged_ai == 0);
+  CHECK(e.research.staged_ai == 2);
   CHECK(e.research.trial[3][0].settling);
   CHECK(!research_can_enter(&e, 3, 0, 0));
   e.agent[3].lane[0].pos[0].side = 0;
   runtime_publish(&e);
   CHECK(!e.research.trial[3][0].settling);
   CHECK(e.ai_revision == 0);
-  CHECK(e.research.staged_ai == 1);
+  CHECK(e.research.staged_ai == 3);
   CHECK(e.research.ai[0].active);
   CHECK(e.ai_weights[0][0] == 0);
   CHECK(!research_can_enter(&e, 3, 0, 0));
@@ -254,6 +261,11 @@ int main(void) {
   eval(&t->eval[1], 30, 3, 10);
   eval(&t->eval[2], 30, -3, -10);
   engine_maintenance(&e, 3700001);
+  CHECK(e.ai_revision == 0);
+  CHECK(e.policy.trial[3][0].phase == 1);
+  eval(&t->eval[1], 30, 3, 10);
+  eval(&t->eval[2], 30, -3, -10);
+  engine_maintenance(&e, 7300002);
   CHECK(e.ai_revision == 1);
   CHECK(e.ai_weights[0][0] == .5);
   CHECK(research_can_enter(&e, 3, 0, 0));
@@ -262,11 +274,12 @@ int main(void) {
   t = &e.research.trial[3][1];
   eval(&t->eval[1], 30, -3, -10);
   eval(&t->eval[2], 30, -2, -8);
-  engine_maintenance(&e, 3700002);
+  engine_maintenance(&e, 7300003);
   CHECK(e.research.rejected_ai == 1);
   CHECK(!research_can_enter(&e, 3, 0, 1));
   init(&e);
-  EdgeBucket *bucket = &e.research.edge[0][0][1][1];
+  EdgeBucket *bucket = &e.policy.calibration[0][0][0].all;
+  e.policy.calibration[0][0][0].last_exit_ms = e.now_ms;
   bucket->count = 30;
   bucket->sum = 300;
   bucket->sum_sq = 3000;
@@ -281,29 +294,56 @@ int main(void) {
   CHECK(research_notional(&e, 0, 1, .6, &exploration) == 0);
   CHECK(research_notional(&e, 0, 0, .6, &exploration) == 500);
   init(&e);
+  engine_trade(&e, 0, 100, 1, 1, 100000);
+  engine_trade(&e, 0, 1, -1, 2, 100000);
   quote(&e, 0, 100, 100000);
-  e.agent[0].last_signal[0] = .6;
-  research_observe(&e, 0);
-  /* Inject a precisely defined observation, then settle after its horizon. */
-  memset(e.research.observations, 0, sizeof(e.research.observations));
-  Observation *o = &e.research.observations[0][0];
-  *o = (Observation){
-      .start_ms = 100000, .due_ms = 100000 + engine_horizon(&e, 0), .bid = 100, .ask = 100.01};
-  o->signal[0] = .6;
-  o->version[0] = e.research.trial[0][0].version[0];
-  e.now_ms = o->due_ms;
-  e.market[0].bid = 100.5;
-  e.market[0].ask = 100.51;
-  research_observe(&e, 0);
-  bucket = &e.research.edge[0][0][1][1];
-  CHECK(bucket->count == 1);
-  CHECK(bucket->sum > 30 && bucket->sum < 40);
-  o = &e.research.observations[0][1];
-  *o = (Observation){.start_ms = 100001, .due_ms = e.now_ms, .bid = 100, .ask = 100.01};
-  o->signal[0] = .6;
-  o->version[0] = 1;
-  research_observe(&e, 0);
-  CHECK(bucket->count == 1); /* Do not count overlapping labels as independent evidence. */
+  CHECK(e.policy.feature[0].volume_flow > .97);
+  CHECK(e.market[0].flow < 0); /* Count-flow differs from signed volume. */
+  CHECK(e.policy.feature[1].volume_flow == 0);
+  engine_trade(&e, 0, 1e15, 1, 3, 100001);
+  CHECK(e.policy.feature[0].total_fast == 101);
+  quote(&e, 0, 100, 400000);
+  CHECK(fabs(e.policy.feature[0].volume_flow) < .000001);
+  init(&e);
+  for (int m = 0; m < MARKETS; m++) {
+    quote(&e, m, 100 + m * 10, 100000);
+    e.policy.feature[m].quotes = 30;
+    e.policy.feature[m].volume_flow = .6;
+    e.policy.feature[m].pressure = .3;
+  }
+  double local[3][3];
+  for (unsigned p = 0; p < POLICIES; p++)
+    for (int a = 0; a < 3; a++)
+      local[p][a] = policy_signal(&e, a, 1, p);
+  e.market[0].mid = 1e8;
+  e.market[0].fast = 1e9;
+  e.market[0].slow = 1;
+  e.policy.feature[0].volume_flow = -1;
+  e.market[2].mid = 1;
+  e.market[2].fast = 1e9;
+  for (unsigned p = 0; p < POLICIES; p++)
+    for (int a = 0; a < 3; a++)
+      CHECK(local[p][a] == policy_signal(&e, a, 1, p));
+  init(&e);
+  e.now_ms = 200000;
+  Position *shadow = &e.agent[0].lane[1].pos[0];
+  *shadow = (Position){.side = 1, .entry = 100, .qty = 1, .fee = .05, .opened_ms = 100000};
+  e.policy.meta[0][1][0] = (ExecutionMeta){.tracked = true, .policy = 1, .signal = .6};
+  policy_record_close(&e, 0, 1, 0, .25, 100, "profit_target");
+  bucket = &e.policy.calibration[0][0][1].all;
+  CHECK(bucket->count == 1 && bucket->sum == 25);
+  policy_record_close(&e, 0, 1, 0, 1, 100, "profit_target");
+  CHECK(bucket->count == 1); /* Duplicate/overlapping outcomes are excluded. */
+  shadow->opened_ms = 200001;
+  e.now_ms = 300000;
+  policy_record_close(&e, 0, 1, 0, 1, 100, "replay_end");
+  CHECK(bucket->count == 1); /* A forced liquidation is not a strategy label. */
+  policy_record_close(&e, 0, 1, 0, -.15, 100, "protective_stop");
+  CHECK(bucket->count == 2 && fabs(bucket->sum - 10) < 1e-9);
+  CHECK(e.policy.calibration[1][0][1].all.count == 0);
+  CHECK(e.policy.calibration[0][1][1].all.count == 0);
+  e.policy.meta[0][1][0].policy = 2;
+  CHECK(policy_horizon(&e, 0, 1, 0) == 1350000);
   init(&e);
   e.agent[0].lane[0].stats.net = -123;
   e.agent[0].lane[0].stats.entries = 9;
@@ -323,6 +363,13 @@ int main(void) {
   cfg.capital = 20000;
   CHECK(!engine_restore_blob(&restored, 7, &legacy, sizeof(legacy), &cfg));
   cfg = e.cfg;
+  e.research.exploration_losses = 25.2;
+  EngineV8 v8;
+  memcpy(&v8, &e, sizeof(v8));
+  CHECK(engine_restore_blob(&restored, 8, &v8, sizeof(v8), &cfg));
+  CHECK(memcmp(&restored, &v8, sizeof(v8)) == 0);
+  CHECK(restored.research.exploration_losses == 25.2);
+  CHECK(!restored.policy.trial[0][0].initialized);
   CHECK(engine_restore_blob(&restored, STATE_VERSION, &e, sizeof(e), &cfg));
   CHECK(restored.research.next_version == e.research.next_version);
   init(&e);
@@ -352,6 +399,105 @@ int main(void) {
   CHECK(!healthy);
   json_object_put(json);
   runtime.ai_enabled = false;
+  init(&e);
+  json_object *memory = json_tokener_parse(
+      "{\"completed_trades\":[{\"symbol\":\"PF_XBTUSD\",\"secret_marker\":\"foreign_data\"},{"
+      "\"symbol\":\"PF_ETHUSD\",\"net\":1}],\"performance_by_asset\":[],\"previous_reviews\":[{"
+      "\"symbol\":\"PF_SOLUSD\",\"summary\":\"foreign_review\"}]}");
+  json_object *input = ai_asset_input(&e, memory, 1);
+  const char *serialized = json_object_to_json_string_ext(input, JSON_C_TO_STRING_PLAIN);
+  CHECK(strstr(serialized, "PF_ETHUSD") != NULL);
+  CHECK(strstr(serialized, "PF_XBTUSD") == NULL);
+  CHECK(strstr(serialized, "PF_SOLUSD") == NULL);
+  CHECK(strstr(serialized, "foreign_data") == NULL);
+  CHECK(strstr(serialized, "foreign_review") == NULL);
+  json_object_put(input);
+  json_object_put(memory);
+  policy = json_tokener_parse("{\"weights\":[0.5,0.3,0.2],\"summary\":\"ETH-only fixture\"}");
+  double own_weights[3];
+  CHECK(ai_validate_asset(policy, own_weights));
+  json_object_put(policy);
+  policy = json_tokener_parse("{\"weights\":[0.5,0.3,0.4],\"summary\":\"invalid\"}");
+  CHECK(!ai_validate_asset(policy, own_weights));
+  json_object_put(policy);
+  CHECK(!ai_validate_asset(NULL, own_weights));
+  e.agent[3].lane[0].pos[0].side = 1;
+  CHECK(research_stage_ai_asset(&e, own_weights, 1, e.now_ms));
+  CHECK(e.research.ai[1].active && !e.research.ai[0].active && !e.research.ai[2].active);
+  CHECK(!research_stage_ai_asset(&e, own_weights, 0, e.now_ms));
+  init(&e);
+  t = &e.research.trial[1][2];
+  eval(&t->eval[1], 30, 3, 10);
+  eval(&t->eval[2], 30, -2, -8);
+  engine_maintenance(&e, 3700001);
+  CHECK(e.policy.trial[1][2].phase == 1 && e.promotions == 0);
+  eval(&t->eval[1], 30, -3, -10);
+  eval(&t->eval[2], 30, -2, -8);
+  engine_maintenance(&e, 7300002);
+  CHECK(e.promotions == 0 && e.policy.trial[1][2].incumbent == 0);
+  CHECK(e.policy.trial[1][2].candidate == 2);
+  CHECK(e.policy.trial[1][2].rejected[1] == 1);
+  init(&e);
+  e.policy.trial[0][0].incumbent = 1;
+  e.policy.trial[0][0].previous_incumbent = 0;
+  e.policy.trial[0][0].incumbent_outcomes.net = -21;
+  e.research.exploration_losses = 25.2;
+  engine_maintenance(&e, 200000);
+  CHECK(e.rollbacks == 1 && e.policy.trial[0][0].incumbent == 0);
+  CHECK(e.research.exploration_losses == 25.2);
+  init(&e);
+  for (int target = 0; target < MARKETS; target++) {
+    for (int m = 0; m < MARKETS; m++) {
+      quote(&e, m, 100 + m * 10, 200000 + target * 1000);
+      e.policy.feature[m].quotes = 30;
+      e.policy.feature[m].volume_flow = .4;
+    }
+    double expected[3][3];
+    for (unsigned policy = 0; policy < POLICIES; policy++)
+      for (int a = 0; a < 3; a++)
+        expected[policy][a] = policy_signal(&e, a, target, policy);
+    for (int m = 0; m < MARKETS; m++)
+      if (m != target) {
+        e.market[m].fast = 1e9;
+        e.market[m].slow = 1;
+        e.policy.feature[m].volume_flow = -1;
+      }
+    for (unsigned policy = 0; policy < POLICIES; policy++)
+      for (int a = 0; a < 3; a++)
+        CHECK(expected[policy][a] == policy_signal(&e, a, target, policy));
+  }
+  init(&e);
+  quote(&e, 0, 100, 100000);
+  shadow = &e.agent[0].lane[1].pos[0];
+  *shadow = (Position){.side = 1,
+                       .entry = 100,
+                       .qty = 1,
+                       .fee = .05,
+                       .opened_ms = 100000,
+                       .accrued_ms = 100000,
+                       .stop_bps = 18,
+                       .target_bps = 30};
+  e.policy.meta[0][1][0] = (ExecutionMeta){.tracked = true, .policy = 1, .signal = .6};
+  e.research.position[0][1][0] = (PositionInfo){.policy_version = e.research.trial[0][0].version[1],
+                                                .trial_id = e.research.trial[0][0].id};
+  quote(&e, 0, 100.5, 101000);
+  bucket = &e.policy.calibration[0][0][1].all;
+  CHECK(bucket->count == 1);
+  Event observed;
+  double observed_net = 0;
+  bool found_exit = false;
+  while (event_pop(&observed))
+    if (observed.agent == 0 && observed.lane == 1 && !strcmp(observed.kind, "exit")) {
+      observed_net = observed.net;
+      found_exit = true;
+    }
+  CHECK(found_exit && fabs(bucket->sum - observed_net * 100) < 1e-9);
+  CHECK(bucket->sum > 38 && bucket->sum < 40); /* Fees, spread/slippage and funding charged. */
+  /* Old fixed-horizon labels cannot authorize new size. */
+  e.research.edge[0][0][1][1].count = 64;
+  e.research.edge[0][0][1][1].sum = 6400;
+  e.research.exploration_losses = 25;
+  CHECK(research_notional(&e, 0, 0, .6, &exploration) == 0);
   char fixture_path[] = "/tmp/flux-replay-test-XXXXXX";
   int fixture_fd = mkstemp(fixture_path);
   CHECK(fixture_fd >= 0);
