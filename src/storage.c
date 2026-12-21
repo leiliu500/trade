@@ -63,9 +63,13 @@ bool storage_restore(Engine *e) {
         research_init(e);
         fprintf(stderr, "Migrated checkpoint v7; account history and open positions retained\n");
       }
-      if (version < STATE_VERSION) {
+      if (version < 9) {
         e->policy.started_ms = e->now_ms;
         fprintf(stderr, "Migrated policies to v9; portfolio and exploration losses retained\n");
+      }
+      if (version < STATE_VERSION) {
+        budget_init(e);
+        fprintf(stderr,"Migrated to v10 per-asset allowances; lifetime losses and portfolio stop retained\n");
       }
     }
     PQfreemem(bytes);

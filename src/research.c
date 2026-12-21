@@ -150,8 +150,10 @@ void research_mark(Engine *e) {
 void research_close(Engine *e, int a, int l, int m, double net, double notional) {
   PositionInfo *info = &e->research.position[a][l][m];
   AssetTrial *t = &e->research.trial[a][m];
-  if (l == 0 && info->exploration)
+  if (l == 0 && info->exploration) {
     e->research.exploration_losses += fmax(0, -net);
+    budget_close(e,m,net);
+  }
   PolicyTrial *policy = &e->policy.trial[a][m];
   if (a < 3 && l == 0 && policy->incumbent && e->policy.meta[a][l][m].tracked &&
       e->policy.meta[a][l][m].policy == policy->incumbent && notional > 0) {
@@ -183,6 +185,7 @@ static bool better(const Engine *e, const Evaluation *v, const Evaluation *base)
   return mean - 2 * sqrt(variance / v->n + control_variance) > fmax(2, control + 2);
 }
 void research_maintenance(Engine *e) {
+  budget_advance(e);
   for (int a = 0; a < AGENTS; a++)
     for (int m = 0; m < MARKETS; m++) {
       AssetTrial *t = &e->research.trial[a][m];
@@ -303,7 +306,7 @@ double research_notional(const Engine *e, int a, int m, double signal, bool *exp
   *exploration = !calibrated || lower <= 2;
   if (!*exploration)
     return e->cfg.notional;
-  if (e->research.exploration_losses >= e->cfg.capital * .0025)
+  if (budget_remaining(e,m) <= 0)
     return 0;
   return fmin(e->cfg.notional, e->cfg.capital * .005);
 }

@@ -87,14 +87,35 @@ json_object *engine_json(const Engine *e) {
   INT(o, "policy_started_ms", e->policy.started_ms);
   INT(o, "last_champion_entry_ms", e->policy.last_entry_ms[0]);
   INT(o, "last_shadow_entry_ms", e->policy.last_entry_ms[1]);
-  BOOL(o, "exploration_exhausted", e->research.exploration_losses >= e->cfg.capital * .0025);
+  json_object *budgets=json_object_new_array();
+  double period_losses=0; unsigned available=0;
+  for (int m=0;m<MARKETS;m++) {
+    json_object *budget=json_object_new_object();
+    double remaining=budget_remaining(e,m);
+    STR(budget,"symbol",symbols[m]);
+    NUM(budget,"limit",budget_limit(e));
+    NUM(budget,"losses",e->budget.losses[m]);
+    NUM(budget,"remaining",remaining);
+    INT(budget,"renew_ms",e->budget.renew_ms[m]);
+    INT(budget,"entries",e->budget.entries[m]);
+    BOOL(budget,"available",remaining>0);
+    available+=remaining>0;
+    period_losses+=e->budget.losses[m];
+    json_object_array_add(budgets,budget);
+  }
+  json_object_object_add(o,"exploration_budgets",budgets);
+  INT(o,"exploration_available_assets",available);
+  INT(o,"exploration_period_ms",EXPLORATION_PERIOD_MS);
+  INT(o,"exploration_started_ms",e->budget.started_ms);
+  NUM(o,"exploration_period_losses",period_losses);
+  BOOL(o,"exploration_exhausted",available==0);
   STR(o, "calibration_source",
       "Actual closed shadow fills and policy exits; no horizon-return sizing");
   STR(o, "asset_isolation",
       "Independent market signals, calibration, trials and AI context; shared portfolio risk");
   INT(o, "research_started_ms", e->research.started_ms);
   NUM(o, "exploration_losses", e->research.exploration_losses);
-  NUM(o, "exploration_loss_budget", e->cfg.capital * .0025);
+  NUM(o, "exploration_loss_budget", budget_limit(e)*MARKETS);
   STR(o, "allocation",
       "One champion owner per asset; legacy positions settle before new allocation");
   INT(o, "ai_staged", e->research.staged_ai);
@@ -146,6 +167,9 @@ json_object *engine_json(const Engine *e) {
     NUM(v, "mid", k->mid);
     NUM(v, "spread_bps", k->mid ? (k->ask - k->bid) / k->mid * 10000 : 0);
     NUM(v, "flow", k->flow);
+    NUM(v,"exploration_remaining",budget_remaining(e,m));
+    NUM(v,"exploration_limit",budget_limit(e));
+    INT(v,"exploration_renew_ms",e->budget.renew_ms[m]);
     NUM(v, "volume_flow", e->policy.feature[m].volume_flow);
     NUM(v, "slow_volume_flow", e->policy.feature[m].slow_flow);
     NUM(v, "persistent_pressure", e->policy.feature[m].pressure);

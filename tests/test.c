@@ -291,6 +291,8 @@ int main(void) {
   CHECK(research_notional(&e, 0, 0, .6, &exploration) == 500 && !exploration);
   CHECK(research_notional(&e, 0, 1, .6, &exploration) == 50 && exploration);
   e.research.exploration_losses = 25;
+  CHECK(research_notional(&e,0,1,.6,&exploration)==50);
+  e.budget.losses[1]=budget_limit(&e);
   CHECK(research_notional(&e, 0, 1, .6, &exploration) == 0);
   CHECK(research_notional(&e, 0, 0, .6, &exploration) == 500);
   init(&e);
@@ -370,7 +372,16 @@ int main(void) {
   CHECK(memcmp(&restored, &v8, sizeof(v8)) == 0);
   CHECK(restored.research.exploration_losses == 25.2);
   CHECK(!restored.policy.trial[0][0].initialized);
+  EngineV9 v9;
+  memcpy(&v9,&e,sizeof(v9));
+  CHECK(engine_restore_blob(&restored,9,&v9,sizeof(v9),&cfg));
+  CHECK(memcmp(&restored,&v9,sizeof(v9))==0);
+  CHECK(restored.research.exploration_losses==25.2);
+  CHECK(budget_remaining(&restored,0)==5);
+  e.budget.losses[1]=3.25;
   CHECK(engine_restore_blob(&restored, STATE_VERSION, &e, sizeof(e), &cfg));
+  CHECK(restored.budget.losses[1]==3.25);
+  CHECK(restored.budget.renew_ms[1]==e.budget.renew_ms[1]);
   CHECK(restored.research.next_version == e.research.next_version);
   init(&e);
   Event event = {.at_ms = 1, .lane = 0, .side = 1, .agent = 0, .market = 0};
@@ -497,7 +508,58 @@ int main(void) {
   e.research.edge[0][0][1][1].count = 64;
   e.research.edge[0][0][1][1].sum = 6400;
   e.research.exploration_losses = 25;
+  e.budget.losses[0]=5;
   CHECK(research_notional(&e, 0, 0, .6, &exploration) == 0);
+  init(&e);
+  e.research.exploration_losses=25.2;
+  CHECK(budget_limit(&e)==5);
+  CHECK(research_notional(&e,0,0,.6,&exploration)==50 && exploration);
+  CHECK(!research_can_enter(&e,3,0,0)); /* No AI-validation bypass. */
+  e.research.position[0][0][0].exploration=true;
+  research_close(&e,0,0,0,-.4,50);
+  CHECK(fabs(e.budget.losses[0]-.4)<1e-9);
+  CHECK(fabs(e.research.exploration_losses-25.6)<1e-9);
+  CHECK(e.budget.losses[1]==0 && e.budget.losses[2]==0);
+  research_close(&e,0,0,0,.2,50);
+  CHECK(fabs(e.budget.losses[0]-.4)<1e-9); /* Wins do not refill risk allowance. */
+  research_close(&e,0,1,0,-100,500);
+  CHECK(fabs(e.budget.losses[0]-.4)<1e-9); /* Shadow losses do not spend champion allowance. */
+  e.budget.losses[0]=5;
+  CHECK(research_notional(&e,0,0,.6,&exploration)==0);
+  CHECK(research_notional(&e,0,1,.6,&exploration)==50);
+  budget_entry(&e,1);
+  CHECK(e.budget.entries[1]==1 && e.budget.entries[0]==0);
+  uint64_t renewal=e.budget.renew_ms[0];
+  e.now_ms=renewal-1;budget_advance(&e);
+  CHECK(budget_remaining(&e,0)==0);
+  e.halted=true;
+  e.now_ms=renewal;drain();budget_advance(&e);
+  CHECK(budget_remaining(&e,0)==5);
+  CHECK(e.budget.renew_ms[0]==renewal+EXPLORATION_PERIOD_MS);
+  CHECK(e.budget.entries[1]==0);
+  CHECK(e.halted);
+  CHECK(fabs(e.research.exploration_losses-25.6)<1e-9);
+  unsigned renewals=0;
+  while(event_pop(&observed)) renewals+=!strcmp(observed.kind,"exploration_renewed");
+  CHECK(renewals==3);
+  budget_advance(&e);CHECK(!event_pop(&observed));
+  budget_close(&e,0,-.3);
+  CHECK(fabs(e.budget.losses[0]-.3)<1e-9);
+  e.now_ms=100001;budget_advance(&e);
+  CHECK(fabs(e.budget.losses[0]-.3)<1e-9); /* Backwards clock grants nothing. */
+  e.now_ms=renewal+EXPLORATION_PERIOD_MS*4+123;budget_advance(&e);
+  CHECK(budget_remaining(&e,0)==5); /* Missed windows do not accumulate allowance. */
+  CHECK(e.budget.renew_ms[0]==renewal+EXPLORATION_PERIOD_MS*5);
+  CHECK(e.halted);
+  cfg=e.cfg;
+  CHECK(engine_restore_blob(&restored,STATE_VERSION,&e,sizeof(e),&cfg));
+  CHECK(restored.halted && restored.budget.renew_ms[0]==e.budget.renew_ms[0]);
+  init(&e);
+  intent(&e,0,0,100075);
+  e.research.position[0][0][0].exploration=true;
+  e.budget.losses[0]=5;
+  quote(&e,0,100,100100);
+  CHECK(!e.agent[0].lane[0].pos[0].pending && !e.agent[0].lane[0].pos[0].side);
   char fixture_path[] = "/tmp/flux-replay-test-XXXXXX";
   int fixture_fd = mkstemp(fixture_path);
   CHECK(fixture_fd >= 0);

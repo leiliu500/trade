@@ -11,7 +11,8 @@
 #define LANES 3
 #define EVENTS 4096
 #define LAT_BUCKETS 32
-#define STATE_VERSION 9
+#define STATE_VERSION 10
+#define EXPLORATION_PERIOD_MS 86400000ULL
 #define POLICIES 3
 #define EDGE_WINDOW 64
 #define OBSERVATIONS 64
@@ -173,6 +174,25 @@ typedef struct {
 
   Research research;
   PolicyResearch policy;
+} EngineV9;
+typedef struct {
+  uint64_t started_ms, renew_ms[MARKETS], entries[MARKETS];
+  double losses[MARKETS];
+} ExplorationBudget;
+typedef struct {
+  Config cfg;
+  Market market[MARKETS];
+  Agent agent[AGENTS];
+  uint64_t now_ms, started_ms, ticks, invalid, duplicates, reconnects, promotions, rollbacks,
+      epoch_ms, latency[LAT_BUCKETS], latency_max_ns, latency_total_ns;
+  double equity, peak, max_dd, ai_weights[MARKETS][3];
+  uint64_t ai_expires_ms, ai_revision;
+  bool halted, connected;
+  char status[128], learning[160];
+
+  Research research;
+  PolicyResearch policy;
+  ExplorationBudget budget;
 } Engine;
 typedef struct {
   Event items[EVENTS];
@@ -204,6 +224,12 @@ void config_default(Config *c);
 void histogram_add(Histogram *h, uint64_t value);
 uint64_t histogram_percentile(const Histogram *h, unsigned percent);
 void research_init(Engine *e);
+void budget_init(Engine *e);
+void budget_advance(Engine *e);
+double budget_limit(const Engine *e);
+double budget_remaining(const Engine *e, int m);
+void budget_close(Engine *e, int m, double net);
+void budget_entry(Engine *e, int m);
 void research_mark(Engine *e);
 void research_tick(Engine *e, int market);
 void research_close(Engine *e, int a, int l, int m, double net, double notional);

@@ -30,6 +30,7 @@ void engine_init(Engine *e, const Config *c, uint64_t now) {
       e->agent[a].lane[l].threshold = l == 1 ? .18 : l == 2 ? .34 : .26;
   research_init(e);
   policy_init(e);
+  budget_init(e);
   research_maintenance(e);
 }
 void engine_event(Engine *e, int a, int l, int m, const char *kind, const char *why, int side,
@@ -210,7 +211,8 @@ static void lane_step(Engine *e, int a, int l, int m, double signal) {
     return;
   }
   if (p->pending) {
-    if (hard_stop || spread > c->max_spread_bps || !research_can_enter(e, a, l, m)) {
+    if (hard_stop || spread > c->max_spread_bps || !research_can_enter(e, a, l, m) ||
+        (l==0 && info->exploration && budget_remaining(e,m)<=0)) {
       p->pending = 0;
       return;
     }
@@ -241,6 +243,7 @@ static void lane_step(Engine *e, int a, int l, int m, double signal) {
     if (policy_lane(e, a, l, m) == 2)
       p->target_bps *= 1.5;
     e->policy.last_entry_ms[l != 0] = e->now_ms;
+    if (l==0 && info->exploration) budget_entry(e,m);
     v->stats.entries++;
     v->stats.fees += fee;
     v->stats.net -= fee;
@@ -264,7 +267,7 @@ static void lane_step(Engine *e, int a, int l, int m, double signal) {
   if (!research_can_enter(e, a, l, m)) {
     if (l == 0)
       snprintf(ag->reason, sizeof(ag->reason), "%s",
-               trial->settling ? "Settling asset trial" : "AI awaiting shadow validation");
+               trial->settling || !e->policy.trial[a][m].initialized ? "Settling asset trial" : "AI awaiting shadow validation");
     return;
   }
   if (k->samples < 10 || e->now_ms - k->start_ms < c->warmup_ms) {
@@ -301,7 +304,7 @@ static void lane_step(Engine *e, int a, int l, int m, double signal) {
   if (notional < 25) {
     if (l == 0) {
       e->research.blocked_edge[a]++;
-      strcpy(ag->reason, "Exploration budget exhausted; shadow learning continues");
+      strcpy(ag->reason, "Asset allowance spent; renews automatically, shadows continue");
     }
     return;
   }
@@ -361,6 +364,7 @@ void engine_quote(Engine *e, int m, double bid, double ask, double bq, double aq
     return;
   }
   e->now_ms = recv;
+  budget_advance(e);
   double mid = (bid + ask) * .5;
   if (!isfinite(mid)) {
     e->invalid++;
