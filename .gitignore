@@ -1,13 +1,11 @@
 /build/
 /data/*
 !/data/.gitkeep
+/archives/
 .env
 *.db*
 *.lock
 __pycache__/
-*.pyc
 /.aws/
 /.codex/
 /.agents/
-/docs/recovered-session.md
-/docs/session-handoff.md

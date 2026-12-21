@@ -1,128 +1,51 @@
-name: perplab
+name: flux
 services:
   postgres:
     image: postgres:16-bookworm
     restart: unless-stopped
     environment:
-      POSTGRES_DB: perplab
-      POSTGRES_USER: perplab
+      POSTGRES_DB: flux
+      POSTGRES_USER: flux
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     volumes:
-      - postgres-data:/var/lib/postgresql/data
+      - flux-postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U perplab -d perplab"]
+      test: ["CMD-SHELL", "pg_isready -U flux -d flux"]
       interval: 5s
       timeout: 3s
       retries: 12
-    stop_grace_period: 30s
   system:
     build: .
-    image: perplab-system:1
+    image: flux-system:2
     restart: unless-stopped
     init: true
-    depends_on:
-      postgres:
-        condition: service_healthy
     environment:
-      PERPLAB_DATABASE_URL: postgresql://perplab:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@postgres:5432/perplab
-      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY in .env}
-    command: ["paper", "--ai", "on", "--quiet"]
-    read_only: true
-    tmpfs:
-      - /tmp:mode=1777
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    stop_grace_period: 15s
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
-  dashboard:
-    build:
-      context: .
-      dockerfile: dashboard/Dockerfile
-    image: perplab-dashboard:1
-    restart: unless-stopped
-    init: true
-    depends_on:
-      postgres:
-        condition: service_healthy
-    environment:
-      PGHOST: postgres
-      PGDATABASE: perplab
-      PGUSER: perplab_dashboard
-      PGPASSWORD: ${DASHBOARD_DB_PASSWORD:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6.1-terra}
+      KRAKEN_PROTOCOL: ${KRAKEN_PROTOCOL:-unified}
+      FLUX_DATABASE_URL: postgresql://flux:${POSTGRES_PASSWORD}@postgres:5432/flux?connect_timeout=5
+      PORT: "8080"
     ports:
       - "3001:8080"
-    read_only: true
-    tmpfs:
-      - /tmp:mode=1777
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
-  supervisor:
-    image: perplab-dashboard:1
-    restart: unless-stopped
-    init: true
     depends_on:
       postgres:
         condition: service_healthy
-      system:
-        condition: service_started
-    environment:
-      PGHOST: postgres
-      PGDATABASE: perplab
-      PGUSER: perplab_supervisor
-      PGPASSWORD: ${SUPERVISOR_DB_PASSWORD:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY in .env}
-      SUPERVISOR_MODEL: ${SUPERVISOR_MODEL:-gpt-4.1-mini}
-    command: ["python3", "-u", "-m", "supervisor.reviewer"]
-    healthcheck:
-      test: ["CMD", "python3", "-m", "supervisor.reviewer", "--health"]
-      interval: 30s
-      timeout: 10s
-      start_period: 90s
-      retries: 3
     read_only: true
     tmpfs:
       - /tmp:mode=1777
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     stop_grace_period: 60s
-    logging:
-      driver: json-file
-      options:
-        max-size: 10m
-        max-file: "3"
-  schedule-experiment:
-    image: perplab-system:1
-    restart: unless-stopped
-    init: true
-    depends_on:
-      postgres:
-        condition: service_healthy
-      system:
-        condition: service_started
-    environment:
-      PERPLAB_DATABASE_URL: postgresql://perplab_experiment:${EXPERIMENT_DB_PASSWORD:-}@postgres:5432/perplab
-      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY in .env}
-    entrypoint: ["/app/build/schedule-test"]
-    command: []
-    read_only: true
-    tmpfs:
-      - /tmp:mode=1777
-    cap_drop: [ALL]
-    security_opt: [no-new-privileges:true]
-    stop_grace_period: 30s
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
     logging:
       driver: json-file
       options:
         max-size: 10m
         max-file: "3"
 volumes:
-  postgres-data:
+  flux-postgres:

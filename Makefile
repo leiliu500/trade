@@ -1,31 +1,25 @@
 CC ?= cc
-CPPFLAGS += -Iinclude $(shell pkg-config --cflags libcurl json-c sqlite3 libpq libwebsockets)
+CPPFLAGS += -Iinclude $(shell pkg-config --cflags json-c libpq libcurl)
 CFLAGS ?= -O3 -g
-CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -D_POSIX_C_SOURCE=200809L -D_DEFAULT_SOURCE
-LDLIBS += $(shell pkg-config --libs libcurl json-c sqlite3 libpq libwebsockets) -lm -lpthread
-CORE = src/config.c src/engine.c src/market.c src/ai.c src/memory.c src/postgres.c src/stream.c src/policy.c src/latency.c src/schedule.c src/audit.c
-
-.PHONY: all test sanitize replay bench paper clean
-all: build/perp build/schedule-test
+CFLAGS += -std=c17 -Wall -Wextra -Wpedantic -Werror -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700
+LDLIBS += $(shell pkg-config --libs json-c libpq libcurl) -lm -lpthread
+CORE = src/engine.c src/state.c src/feed.c src/ai.c src/record.c src/research.c src/checkpoint.c
+.PHONY: all test sanitize bench clean
+all: build/flux build/test-pg
 build:
 	mkdir -p build
-build/perp: $(CORE) src/main.c include/perp.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(CORE) src/main.c -o $@ $(LDLIBS)
-build/schedule-test: $(CORE) src/experiment.c include/perp.h | build
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(CORE) src/experiment.c -o $@ $(LDLIBS)
-build/test: $(CORE) tests/test.c include/perp.h | build
+build/flux: $(CORE) src/storage.c src/http.c src/stream.c src/main.c include/flux.h Makefile | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CORE) src/storage.c src/http.c src/stream.c src/main.c -o $@ $(LDLIBS) $(shell pkg-config --libs libwebsockets)
+build/test-flux: $(CORE) tests/test.c include/flux.h Makefile | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(CORE) tests/test.c -o $@ $(LDLIBS)
-test: build/test build/perp
-	./build/test
-	./tests/cli.sh
+build/test-pg: $(CORE) tests/test_pg.c include/flux.h Makefile | build
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(CORE) tests/test_pg.c -o $@ $(LDLIBS)
+test: build/test-flux
+	./build/test-flux
 sanitize: | build
-	$(CC) $(CPPFLAGS) $(filter-out -O3,$(CFLAGS)) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer $(CORE) tests/test.c -o build/test-san $(LDLIBS)
-	ASAN_OPTIONS=detect_leaks=1 ./build/test-san
-replay: build/perp
-	./build/perp replay --db :memory:
-bench: build/perp
-	./build/perp bench
-paper: build/perp
-	./build/perp paper
+	$(CC) $(CPPFLAGS) $(CFLAGS) -O1 -fsanitize=address,undefined -fno-omit-frame-pointer $(CORE) tests/test.c -o build/test-flux-san $(LDLIBS)
+	ASAN_OPTIONS=detect_leaks=1 ./build/test-flux-san
+bench: build/flux
+	./build/flux bench
 clean:
-	rm -rf build
+	rm -f build/flux build/test-flux build/test-flux-san

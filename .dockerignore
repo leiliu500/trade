@@ -1,11 +1,8 @@
-.env
 .git
+.env
 .agents
 .aws
 .codex
 build
 data
-*.db*
-*.lock
-__pycache__
-*.pyc
+archives

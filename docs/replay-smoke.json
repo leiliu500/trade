@@ -1,0 +1,14 @@
+{
+  "ticks": 605.0,
+  "net": -5.605288330038093,
+  "invalid": 2.0,
+  "audit_dropped": 0.0,
+  "capture_dropped": 0.0,
+  "agent_entries": {
+    "Impulse rider": 4.0,
+    "Liquidity absorption": 4.0,
+    "Elastic reversion": 4.0,
+    "AI policy pilot": 0.0
+  },
+  "interpretation": "Short functional replay, not profitability evidence; AI disabled during offline replay."
+}

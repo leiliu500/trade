@@ -1,174 +1,477 @@
-#include "perp.h"
+#include "flux.h"
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
-
-static double clamp(double x,double lo,double hi) { return fmin(hi,fmax(lo,x)); }
-const char *skill_name(int skill) { static const char *names[]={"pulse","recoil","explore","ai"}; return skill>=0&&skill<SKILLS?names[skill]:"none"; }
-Agent agent_for_skill(int skill) { return skill==AI_SKILL?AGENT_AI:skill>=PULSE&&skill<=EXPLORE?AGENT_DETERMINISTIC:AGENT_UNKNOWN; }
-const char *agent_name(Agent agent) { return agent==AGENT_DETERMINISTIC?"deterministic":agent==AGENT_AI?"ai":"unknown"; }
-const char *ai_influence_name(AIInfluence influence) {
-    static const char *names[]={"not_recorded","none","aligned_advice","reduced_size","entry_signal"};
-    return influence>=AI_NOT_RECORDED&&influence<=AI_ENTRY_SIGNAL?names[influence]:"not_recorded";
+#include <time.h>
+const char *symbols[MARKETS] = {"PF_XBTUSD", "PF_ETHUSD", "PF_SOLUSD"};
+const char *agent_names[AGENTS] = {"Impulse rider", "Liquidity absorption", "Elastic reversion",
+                                   "AI policy pilot"};
+Runtime runtime = {.mu = PTHREAD_MUTEX_INITIALIZER};
+uint64_t wall_ms(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_REALTIME, &t);
+  return (uint64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
 }
-void engine_init(Engine *e, const Config *c) {
-    memset(e,0,sizeof(*e)); e->version=STATE_VERSION;
-    e->balance=e->peak=e->day_start_equity=c->initial_balance;
+uint64_t mono_ns(void) {
+  struct timespec t;
+  clock_gettime(CLOCK_MONOTONIC, &t);
+  return (uint64_t)t.tv_sec * 1000000000 + t.tv_nsec;
 }
-double engine_equity(const Engine *e, double mark) { return e->balance+e->side*e->qty*(mark-e->entry_price); }
-bool tick_valid(const Tick *t, const Config *c, uint64_t last_ms) {
-    return t->time_ms>last_ms && t->time_ms>0 &&
-        (t->time_ms<=t->received_ms ? t->received_ms-t->time_ms<=(uint64_t)c->stale_ms : t->time_ms-t->received_ms<=1000) &&
-        isfinite(t->bid)&&isfinite(t->ask)&&isfinite(t->bid_size)&&isfinite(t->ask_size)&&
-        isfinite(t->mark)&&isfinite(t->funding_hourly)&&t->bid>0&&t->ask>=t->bid&&
-        t->mark>0&&t->bid_size>0&&t->ask_size>0&&fabs(t->funding_hourly)<=.1;
+static double clamp(double x, double lo, double hi) { return fmax(lo, fmin(hi, x)); }
+void config_default(Config *c) { *c = (Config){10000, 500, 5, 1, 15, 2, 20000, 10000, 900000, 75}; }
+void engine_init(Engine *e, const Config *c, uint64_t now) {
+  memset(e, 0, sizeof(*e));
+  e->cfg = *c;
+  e->started_ms = e->now_ms = e->epoch_ms = now;
+  e->equity = e->peak = c->capital;
+  strcpy(e->status, "Waiting for Kraken market data");
+  strcpy(e->learning, "Collecting prospective shadow evidence");
+  for (int a = 0; a < AGENTS; a++)
+    for (int l = 0; l < LANES; l++)
+      e->agent[a].lane[l].threshold = l == 1 ? .18 : l == 2 ? .34 : .26;
+  research_init(e);
 }
-static void features_update(Features *f,const Knowledge *k,const Tick *t,uint64_t dt,bool first) {
-    double mid=t->bid+(t->ask-t->bid)*.5;
-    double old=f->mid;
-    f->mid=mid; f->spread_bps=(t->ask-t->bid)/mid*10000;
-    f->pressure=(t->bid_size-t->ask_size)/(t->bid_size+t->ask_size);
-    if(first) { f->fast=f->slow=mid; f->vol=.1; }
-    else {
-        f->fast+=(1-exp(-(double)dt/k->fast_ms))*(mid-f->fast);
-        f->slow+=(1-exp(-(double)dt/k->slow_ms))*(mid-f->slow);
-        double move=fabs(mid/old-1)*10000;
-        f->vol+=(1-exp(-(double)dt/k->vol_ms))*(move-f->vol);
+void engine_event(Engine *e, int a, int l, int m, const char *kind, const char *why, int side,
+                  double price, double qty, double net, double fee) {
+  EventQueue *q = &runtime.events;
+  unsigned h = atomic_load_explicit(&q->head, memory_order_relaxed), n = (h + 1) % EVENTS;
+  if (n == atomic_load_explicit(&q->tail, memory_order_acquire)) {
+    atomic_fetch_add(&q->dropped, 1);
+    e->halted = true;
+    snprintf(e->status, sizeof(e->status), "Audit queue overflow: entries stopped");
+    return;
+  }
+  Event *v = &q->items[h];
+  *v = (Event){.at_ms = e->now_ms,
+               .market = m,
+               .agent = a,
+               .lane = l,
+               .side = side,
+               .price = price,
+               .qty = qty,
+               .net = net,
+               .fee = fee};
+  if (a >= 0 && a < AGENTS && m >= 0 && m < MARKETS && l >= 0 && l < LANES) {
+    PositionInfo *info = &e->research.position[a][l][m];
+    bool trade = !strcmp(kind, "entry") || !strcmp(kind, "exit") || !strcmp(kind, "intent");
+    v->policy_version = trade ? info->policy_version : e->research.trial[a][m].version[l];
+    v->trial_id = trade ? info->trial_id : e->research.trial[a][m].id;
+    v->expected_net_bps = info->expected_net_bps;
+    v->cost_bps = info->cost_bps;
+    v->exploration = info->exploration;
+  }
+  snprintf(v->kind, sizeof(v->kind), "%s", kind);
+  snprintf(v->reason, sizeof(v->reason), "%s", why);
+  atomic_store_explicit(&q->head, n, memory_order_release);
+}
+bool event_pop(Event *v) {
+  EventQueue *q = &runtime.events;
+  unsigned t = atomic_load_explicit(&q->tail, memory_order_relaxed);
+  if (t == atomic_load_explicit(&q->head, memory_order_acquire))
+    return false;
+  *v = q->items[t];
+  atomic_store_explicit(&q->tail, (t + 1) % EVENTS, memory_order_release);
+  return true;
+}
+double engine_unrealized(const Engine *e, int a, int l) {
+  double p = 0;
+  for (int m = 0; m < MARKETS; m++) {
+    const Position *x = &e->agent[a].lane[l].pos[m];
+    const Market *k = &e->market[m];
+    if (x->side && k->mid > 0) {
+      double out = (x->side > 0 ? k->bid : k->ask) * (1 - x->side * e->cfg.slip_bps / 10000);
+      p += (out - x->entry) * x->qty * x->side - out * x->qty * e->cfg.fee_bps / 10000 - x->funding;
     }
-    double noise=fmax(.1,f->vol);
-    double trend=(f->fast-f->slow)/mid*10000/noise;
-    f->pulse=tanh(k->pulse_momentum_weight*trend+k->pulse_pressure_weight*2*f->pressure);
-    double stretch=(mid-f->slow)/mid*10000/noise;
-    f->recoil=-tanh(stretch/3)*(1-fabs(f->pressure));
+  }
+  return p;
 }
-static Event idle(const char *reason, uint64_t time_ms) {
-    Event v={.time_ms=time_ms,.skill=-1,.ai_influence=AI_NONE}; snprintf(v.reason,sizeof(v.reason),"%s",reason); return v;
+static void mark(Engine *e) {
+  research_mark(e);
+  for (int a = 0; a < AGENTS; a++)
+    for (int l = 0; l < LANES; l++) {
+      Stats *s = &e->agent[a].lane[l].stats;
+      double marked = s->net + engine_unrealized(e, a, l);
+      s->peak = fmax(s->peak, marked);
+      s->max_dd = fmax(s->max_dd, s->peak - marked);
+    }
+  double eq = e->cfg.capital;
+  for (int a = 0; a < AGENTS; a++)
+    eq += e->agent[a].lane[0].stats.net + engine_unrealized(e, a, 0);
+  e->equity = eq;
+  e->peak = fmax(eq, e->peak);
+  e->max_dd = fmax(e->max_dd, e->peak - eq);
+  if (e->peak - eq >= e->cfg.capital * e->cfg.drawdown_pct / 100) {
+    if (!e->halted)
+      engine_event(e, -1, 0, -1, "risk_stop", "Portfolio drawdown limit", 0, 0, 0, 0, 0);
+    e->halted = true;
+    snprintf(e->status, sizeof(e->status), "Drawdown stop: entries disabled");
+  }
 }
-static double execution_price(const Tick *t,const Config *c,const Instrument *i,int side) {
-    double px=side>0?t->ask*(1+c->slippage_bps/10000):t->bid*(1-c->slippage_bps/10000);
-    return side>0?ceil(px/i->tick_size)*i->tick_size:floor(px/i->tick_size)*i->tick_size;
+static void close_pos(Engine *e, int a, int l, int m, const char *why) {
+  Lane *v = &e->agent[a].lane[l];
+  Position *p = &v->pos[m];
+  Market *k = &e->market[m];
+  if (!p->side)
+    return;
+  double price = (p->side > 0 ? k->bid : k->ask) * (1 - p->side * e->cfg.slip_bps / 10000);
+  double fee = price * p->qty * e->cfg.fee_bps / 10000,
+         gross = (price - p->entry) * p->side * p->qty, net = gross - fee - p->fee - p->funding;
+  PositionInfo *info = &e->research.position[a][l][m];
+  Stats *stats[] = {&v->stats, &e->research.trial[a][m].stats[l]};
+  for (int i = 0; i < (info->policy_version ? 2 : 1); i++) {
+    Stats *s = stats[i];
+    s->closed++;
+    s->wins += net > 0;
+    s->gross += gross;
+    s->fees += fee;
+    s->funding += p->funding;
+    s->net += gross - fee - p->funding;
+    s->sum_sq += net * net;
+    s->win_sum += fmax(0, net);
+    s->loss_sum += fmax(0, -net);
+    s->eval_n++;
+    s->eval_sum += net;
+    s->eval_sq += net * net;
+    s->peak = fmax(s->peak, s->net);
+    s->max_dd = fmax(s->max_dd, s->peak - s->net);
+  }
+  research_close(e, a, l, m, net, p->entry * p->qty);
+  engine_event(e, a, l, m, "exit", why, p->side, price, p->qty, net, fee);
+  *p = (Position){.last_close_ms = e->now_ms};
+  memset(info, 0, sizeof(*info));
 }
-EntryQuality entry_quality(const Features *f,const Config *c,const Instrument *i,const Tick *t,int side,int skill) {
-    EntryQuality q={.reason="no_deterministic_signal"};
-    if((side!=1&&side!=-1)||f->mid<=0||i->tick_size<=0)return q;
-    double entry=execution_price(t,c,i,side),exit=execution_price(t,c,i,-side);
-    /* Same-quote round trip includes spread, adverse slippage, rounding and both fees.
-       Funding credits never justify an entry. This is a cost hurdle, not a forecast. */
-    q.roundtrip_bps=(-side*(exit-entry)+c->fee_bps/10000*(entry+exit))/entry*10000+
-        fmax(0,side*t->funding_hourly)*(double)c->max_hold_ms/3600000*10000;
-    q.required_bps=q.roundtrip_bps+2;
-    if(skill==PULSE)q.movement_bps=side*(f->fast-f->slow)/f->mid*10000;
-    else if(skill==RECOIL)q.movement_bps=-side*(f->mid-f->slow)/f->mid*10000;
-    q.cost_coverage=q.movement_bps/q.required_bps;
-    q.price_confirmation_bps=side*(f->mid-f->fast)/f->mid*10000;
-    q.book_support=side*f->pressure;
-    q.reason=(skill!=PULSE&&skill!=RECOIL)?"deterministic_exploration_disabled":
-        q.cost_coverage<1?"deterministic_cost_gate":
-        q.price_confirmation_bps<=0?"deterministic_price_confirmation":
-        q.book_support<-.35?"deterministic_book_headwind":"deterministic_quality_pass";
-    q.passes=!strcmp(q.reason,"deterministic_quality_pass");
-    return q;
+void engine_close_all(Engine *e, const char *why) {
+  for (int a = 0; a < AGENTS; a++)
+    for (int l = 0; l < LANES; l++)
+      for (int m = 0; m < MARKETS; m++) {
+        Position *p = &e->agent[a].lane[l].pos[m];
+        p->pending = 0;
+        if (e->market[m].valid)
+          close_pos(e, a, l, m, why);
+      }
+  mark(e);
 }
-static Event close_position(Engine *e,const Config *c,const Instrument *i,const Tick *t,const char *reason) {
-    uint64_t execution_start=monotonic_ns();
-    Event v=idle(reason,t->time_ms); v.kind=2; v.side=-e->side; v.skill=e->entry_skill;
-    v.entry_agent=agent_for_skill(e->entry_skill);v.decision_agent=AGENT_DETERMINISTIC;
-    v.price=execution_price(t,c,i,v.side); v.qty=e->qty;
-    v.fee=v.qty*v.price*c->fee_bps/10000;
-    double gross=e->side*e->qty*(v.price-e->entry_price);
-    v.net=gross-e->entry_fee-v.fee-e->trade_funding;
-    e->balance+=gross-v.fee; e->fees+=v.fee; e->realized+=v.net;
-    SkillMemory *m=&e->skills[e->entry_skill]; m->trades++; m->wins+=v.net>0; m->net+=v.net;
-    e->side=0; e->qty=0; e->entry_price=0; e->entry_fee=0; e->trade_funding=0;
-    e->exits++; e->closed_ms=t->time_ms; v.equity=e->balance;v.execution_ns=monotonic_ns()-execution_start;return v;
+static double exposure(const Engine *e) {
+  double n = 0;
+  for (int a = 0; a < AGENTS; a++)
+    for (int m = 0; m < MARKETS; m++) {
+      const Position *p = &e->agent[a].lane[0].pos[m];
+      if (p->side)
+        n += p->qty * e->market[m].mid;
+      else if (p->pending)
+        n += e->cfg.notional;
+    }
+  return n;
 }
-int deterministic_signal(const Engine *e,const Config *c,const Knowledge *k,const Tick *t,int *skill,double *score,double *scale) {
-    int side=0;*skill=-1;*score=0;*scale=1;
-    if(!c->deterministic)return 0;
-    if(c->pulse&&fabs(e->features.pulse)>=k->pulse_threshold) {*score=e->features.pulse;*skill=PULSE;}
-    if(c->recoil&&fabs(e->features.recoil)>=k->recoil_threshold&&fabs(e->features.recoil)>fabs(*score)) {*score=e->features.recoil;*skill=RECOIL;}
-    if(*skill>=0)side=*score>0?1:-1;
-    if(!side&&c->explore&&t->time_ms-(e->closed_ms?e->closed_ms:e->started_ms)>=(uint64_t)c->explore_ms) {
-        *score=e->features.pulse;side=fabs(*score)>.01?(*score>0?1:-1):((e->entries%2)?-1:1);
-        *skill=EXPLORE;*scale=k->explore_size;
-    }
-    return side;
+/* Each asset has its own feature transformation and policy response. */
+static double signal_for(const Engine *e, int a, int l, int m) {
+  const Market *k = &e->market[m];
+  double vol = fmax(1, sqrt(k->variance)), trend = (k->fast - k->slow) / k->mid * 10000, s[3];
+  if (m == 0) { /* BTC: persistent trend confirmed by inventory pressure. */
+    s[0] = tanh(trend / (vol * 2.5) + k->flow * .45 + k->pressure * .15);
+    s[1] = tanh(k->pressure * 1.1 + k->flow * .5 - trend / (vol * 10));
+    s[2] = tanh(-k->stretch / (vol * 4) + k->pressure * .3);
+  } else if (m == 1) { /* ETH: residual against BTC, with independent fallback. */
+    const Market *btc = &e->market[0];
+    double btc_trend = btc->valid && btc->mid > 0 ? (btc->fast - btc->slow) / btc->mid * 10000 : 0;
+    double residual = trend - .7 * btc_trend;
+    s[0] = tanh((trend + .4 * residual) / (vol * 3) + k->flow * .3);
+    s[1] = tanh(k->pressure * .8 + k->flow * .8 - residual / (vol * 9));
+    s[2] = tanh(-(k->stretch - .5 * btc_trend) / (vol * 4.5) + k->pressure * .2);
+  } else { /* SOL: faster flow response; fade only stretched/exhausted moves. */
+    s[0] = tanh(trend / (vol * 3.5) + k->flow * .7);
+    s[1] = tanh(k->pressure * .7 + k->flow * 1.1 - k->impulse / (vol * 4));
+    s[2] = tanh(-k->stretch / (vol * 5) * (1 - fabs(k->flow) * .7) + k->pressure * .4);
+  }
+  if (a < 3)
+    return s[a];
+  const AiTrial *ai = &e->research.ai[m];
+  const double *weights = l == 0 ? e->ai_weights[m] : l == 1 ? ai->candidate : ai->control;
+  if (l == 0 && ai->valid_until_ms <= e->now_ms)
+    return 0;
+  if (l > 0 && !ai->active)
+    return 0;
+  return clamp(weights[0] * s[0] + weights[1] * s[1] + weights[2] * s[2], -1, 1);
 }
-Event engine_step(Engine *e, const Config *c, const Knowledge *k,
-                  const Instrument *i,const Tick *t,const Advice *a) {
-    Event v=idle("hold",t->time_ms);
-    if(!tick_valid(t,c,e->last_ms)) { e->blocked++; return idle("invalid_stale_or_duplicate_tick",t->time_ms); }
-    if(!isfinite(i->qty_step)||!isfinite(i->tick_size)||i->qty_step<=0||i->tick_size<=0||i->contract_size!=1) {
-        e->blocked++; return idle("invalid_instrument",t->time_ms);
+static void lane_step(Engine *e, int a, int l, int m, double signal) {
+  Agent *ag = &e->agent[a];
+  Lane *v = &ag->lane[l];
+  Position *p = &v->pos[m];
+  Market *k = &e->market[m];
+  double spread = (k->ask - k->bid) / k->mid * 10000;
+  const Config *c = &e->cfg;
+  PositionInfo *info = &e->research.position[a][l][m];
+  AssetTrial *trial = &e->research.trial[a][m];
+  bool hard_stop = atomic_load(&runtime.storage_failed) ||
+                   (e->halted && (l == 0 || atomic_load(&runtime.events.dropped) > 0));
+  if (p->side) {
+    if (l == 0)
+      strcpy(ag->reason, "Managing open paper position");
+    if (e->now_ms > p->accrued_ms) {
+      double dt = (double)(e->now_ms - p->accrued_ms); /* Conservative cost floor if funding
+                                                          unavailable; never invent credits. */
+      double rate =
+          (k->funding_ms && e->now_ms - k->funding_ms < 120000) ? k->funding * p->side : .0001;
+      p->funding += p->qty * k->mid * rate * dt / 3600000;
+      p->accrued_ms = e->now_ms;
     }
-    uint64_t dt=e->last_ms?t->time_ms-e->last_ms:0;
-    if(!e->started_ms) e->started_ms=t->time_ms;
-    features_update(&e->features,k,t,dt,e->ticks==0);
-    if(e->side) {
-        /* Approximation: last observed hourly relative rate accrues continuously. */
-        double charge=e->side*e->qty*e->last_mark*e->last_funding*(double)dt/3600000;
-        e->balance-=charge; e->funding+=charge; e->trade_funding+=charge;
+    double out = p->side > 0 ? k->bid : k->ask;
+    double move = p->side * (out / p->entry - 1) * 10000;
+    if (hard_stop)
+      close_pos(e, a, l, m, "drawdown_or_storage_stop");
+    else if (move <= -p->stop_bps)
+      close_pos(e, a, l, m, "protective_stop");
+    else if (move >= p->target_bps)
+      close_pos(e, a, l, m, "profit_target");
+    else if (e->now_ms - p->opened_ms >= engine_horizon(e, m))
+      close_pos(e, a, l, m, "time_exit");
+    else if (e->now_ms - p->opened_ms > (m == 2 ? 90000u : 180000u) && signal * p->side < -.65 &&
+             move < -fmax(8, sqrt(k->variance) * 2))
+      close_pos(e, a, l, m, "signal_reversal");
+    return;
+  }
+  if (p->pending) {
+    if (hard_stop || spread > c->max_spread_bps || !research_can_enter(e, a, l, m)) {
+      p->pending = 0;
+      return;
     }
-    e->last_ms=t->time_ms; e->last_mark=t->mark; e->last_funding=t->funding_hourly; e->ticks++;
-    double equity=engine_equity(e,t->mark);
-    uint64_t day=t->time_ms/86400000;
-    if(e->day!=day) {e->day=day; e->day_start_equity=equity;}
-    e->peak=fmax(e->peak,equity);
-    if(equity<=e->peak*(1-c->max_drawdown)||equity<=0) e->halted=true;
-    bool daily=equity<=e->day_start_equity*(1-c->daily_loss);
-    if(t->suspended||t->post_only) {e->blocked++;return idle("market_not_executable",t->time_ms);}
-    if(e->side) {
-        double exit_px=execution_price(t,c,i,-e->side);
-        double pnl_bps=e->side*(exit_px/e->entry_price-1)*10000;
-        const char *why=NULL;
-        if(e->halted||daily) why="risk_limit";
-        else if(pnl_bps<=-c->stop_bps) why="stop_loss";
-        else if(pnl_bps>=c->take_bps) why="take_profit";
-        else if(t->time_ms-e->opened_ms>=(uint64_t)c->max_hold_ms) why="time_exit";
-        /* Exits remain enabled even if agents are disabled or spread is wide. */
-        if(why) return close_position(e,c,i,t,why);
-        v.equity=equity; return v;
+    if (e->now_ms < p->due_ms)
+      return;
+    int side = p->pending;
+    double px = (side > 0 ? k->ask : k->bid) * (1 + side * c->slip_bps / 10000),
+           qty = (info->notional > 0 ? info->notional : c->notional) / px;
+    double avail = side > 0 ? k->ask_qty : k->bid_qty;
+    qty = fmin(qty, avail * .1);
+    if (qty * px < 25) {
+      p->pending = 0;
+      if (l == 0)
+        ag->blocked_liquidity++;
+      return;
     }
-    if(e->halted||daily) {e->blocked++;return idle("risk_limit",t->time_ms);}
-    if(!c->deterministic&&!c->ai) return idle("agents_disabled",t->time_ms);
-    if(e->ticks<(uint64_t)c->warmup) return idle("warmup",t->time_ms);
-    if(e->features.spread_bps>c->max_spread_bps) {e->blocked++;return idle("spread_limit",t->time_ms);}
-    if(e->closed_ms&&t->time_ms-e->closed_ms<(uint64_t)c->cooldown_ms) return idle("cooldown",t->time_ms);
-    if(fabs(e->features.mid-e->features.slow)/e->features.mid*10000<c->min_move_bps) {e->blocked++;return idle("movement_below_entry_threshold",t->time_ms);}
-    int side=0,skill=-1; double score=0,scale=1;AIInfluence influence=AI_NONE;
-    bool fresh_ai=c->ai&&a&&a->valid&&a->observed_ms<=t->received_ms&&a->expires_ms>=t->received_ms&&
-        a->observed_ms<=t->time_ms&&t->time_ms-a->observed_ms<=(uint64_t)c->ai_ttl_ms;
-    side=deterministic_signal(e,c,k,t,&skill,&score,&scale);
-    if(fresh_ai&&a->side&&a->confidence>=c->ai_confidence_min) {
-        if(!side||c->ai_priority) {side=a->side;skill=AI_SKILL;score=side*a->confidence;scale=1;influence=AI_ENTRY_SIGNAL;}
-        else if(side!=a->side) {scale*=.5;influence=AI_REDUCED_SIZE;} /* Disagreement reduces size; AI cannot veto risk exits. */
-        else influence=AI_ALIGNED;
+    double fee = px * qty * c->fee_bps / 10000;
+    double vol = sqrt(k->variance);
+    *p = (Position){.side = side,
+                    .qty = qty,
+                    .entry = px,
+                    .fee = fee,
+                    .opened_ms = e->now_ms,
+                    .accrued_ms = e->now_ms,
+                    .signal = signal,
+                    .stop_bps = fmax(m == 2 ? 24 : 18, vol * (m == 0 ? 3 : 4)),
+                    .target_bps = fmax(m == 2 ? 38 : 30, vol * (m == 0 ? 5 : 6))};
+    v->stats.entries++;
+    v->stats.fees += fee;
+    v->stats.net -= fee;
+    trial->stats[l].entries++;
+    trial->stats[l].fees += fee;
+    trial->stats[l].net -= fee;
+    if (l == 0) {
+      histogram_add(&e->research.fill_delay_ms, e->now_ms - info->intent_ms);
+      e->research.next_explorer[m] = (a + 1) % AGENTS;
     }
-    if(!side) return idle(c->ai&&!c->deterministic?"ai_waiting_or_hold":"no_signal",t->time_ms);
-    /* Apply after ownership selection: rejected deterministic proposals cannot silently
-       turn into AI entries. AI-priority and genuine AI-only proposals retain ownership. */
-    if(c->deterministic_cost_gate&&skill!=AI_SKILL) {
-        EntryQuality quality=entry_quality(&e->features,c,i,t,side,skill);
-        if(!quality.passes) {e->blocked++;return idle(quality.reason,t->time_ms);}
+    engine_event(e, a, l, m, "entry", "delayed_marketable_paper_fill", side, px, qty, -fee, fee);
+    return;
+  }
+  if (hard_stop) {
+    if (l == 0)
+      ag->blocked_risk++;
+    if (l == 0)
+      strcpy(ag->reason, "Portfolio risk stop");
+    return;
+  }
+  if (!research_can_enter(e, a, l, m)) {
+    if (l == 0)
+      snprintf(ag->reason, sizeof(ag->reason), "%s",
+               trial->settling ? "Settling asset trial" : "AI awaiting shadow validation");
+    return;
+  }
+  if (k->samples < 10 || e->now_ms - k->start_ms < c->warmup_ms) {
+    if (l == 0)
+      ag->blocked_warmup++;
+    if (l == 0)
+      strcpy(ag->reason, "Market warmup");
+    return;
+  }
+  if (spread > c->max_spread_bps) {
+    if (l == 0)
+      ag->blocked_spread++;
+    if (l == 0)
+      strcpy(ag->reason, "Spread too wide");
+    return;
+  }
+  if (e->now_ms - p->last_close_ms < c->cooldown_ms) {
+    if (l == 0)
+      ag->blocked_cooldown++;
+    if (l == 0)
+      strcpy(ag->reason, "Post-exit cooldown");
+    return;
+  }
+  if (fabs(signal) < trial->threshold[l]) {
+    if (l == 0) {
+      ag->blocked_signal++;
+      snprintf(ag->reason, sizeof(ag->reason), "Signal %.2f below %s threshold %.2f", fabs(signal),
+               symbols[m], trial->threshold[l]);
     }
-    uint64_t execution_start=monotonic_ns();
-    SkillMemory *m=&e->skills[skill];
-    double learned=m->trades?clamp((double)(m->wins+1)/(double)(m->trades+2)*2,.5,1.25):1;
-    learned=1+c->memory_weight*(learned-1);
-    double price=execution_price(t,c,i,side);
-    double budget=fmin(c->order_usd*scale*learned,equity*c->leverage*.5);
-    double risk_cost=(c->stop_bps+2*c->fee_bps+2*c->slippage_bps)/10000;
-    budget=fmin(budget,equity*c->risk_fraction/risk_cost);
-    double depth=(side>0?t->ask_size:t->bid_size)*c->max_depth_fraction;
-    double qty=floor(fmin(budget/price,depth)/i->qty_step)*i->qty_step;
-    double fee=qty*price*c->fee_bps/10000;
-    if(!isfinite(qty)||qty<i->qty_step||qty*price/c->leverage+fee>equity) {e->blocked++;return idle("size_or_margin_limit",t->time_ms);}
-    e->side=side;e->entry_skill=skill;e->entry_price=price;e->qty=qty;e->entry_fee=fee;
-    e->balance-=fee;e->fees+=fee;e->entries++;e->opened_ms=t->time_ms;
-    v=idle(skill==EXPLORE?"bounded_exploration":"agent_entry",t->time_ms);
-    v.kind=1;v.side=side;v.skill=skill;v.price=price;v.qty=qty;v.fee=fee;v.score=score;
-    v.entry_agent=v.decision_agent=agent_for_skill(skill);v.ai_influence=influence;
-    v.equity=engine_equity(e,t->mark);v.execution_ns=monotonic_ns()-execution_start;
-    if(v.decision_agent==AGENT_AI&&a)v.ai_input_ns=a->input_ns;
-    return v;
+    return;
+  }
+  bool exploration = false;
+  double notional = l == 0 ? research_notional(e, a, m, signal, &exploration) : c->notional;
+  if (notional < 25) {
+    if (l == 0) {
+      e->research.blocked_edge[a]++;
+      strcpy(ag->reason, "Exploration budget exhausted; shadow learning continues");
+    }
+    return;
+  }
+  if (l == 0 && exploration && p->last_close_ms && e->now_ms - p->last_close_ms < 300000) {
+    ag->blocked_cooldown++;
+    strcpy(ag->reason, "Bounded exploration pacing");
+    return;
+  }
+  if (l == 0 && e->research.selected_agent[m] != a) {
+    e->research.blocked_allocation[a]++;
+    snprintf(ag->reason, sizeof(ag->reason), "Portfolio allocation: one active agent per market");
+    return;
+  }
+  if (l == 0 && exposure(e) + notional > fmax(0, e->equity)) {
+    ag->blocked_risk++;
+    if (l == 0)
+      strcpy(ag->reason, "Gross exposure limit");
+    return;
+  }
+  double expected, lower;
+  unsigned samples;
+  research_edge(e, a, m, signal, &expected, &lower, &samples);
+  *info = (PositionInfo){.policy_version = trial->version[l],
+                         .trial_id = trial->id,
+                         .intent_ms = e->now_ms,
+                         .expected_net_bps = expected,
+                         .cost_bps = 2 * c->fee_bps + 2 * c->slip_bps + spread +
+                                     (double)engine_horizon(e, m) / 3600000,
+                         .notional = notional,
+                         .exploration = exploration};
+  p->pending = signal > 0 ? 1 : -1;
+  p->due_ms = e->now_ms + c->fill_delay_ms;
+  if (l == 0)
+    strcpy(ag->reason, "Paper order awaiting next quote");
+  engine_event(e, a, l, m, "intent",
+               exploration ? "bounded_exploration" : "calibrated_edge_or_shadow", p->pending,
+               k->mid, notional / k->mid, 0, 0);
+}
+void engine_quote(Engine *e, int m, double bid, double ask, double bq, double aq, uint64_t source,
+                  uint64_t recv) {
+  uint64_t start = mono_ns();
+  if (m < 0 || m >= MARKETS || !isfinite(bid) || !isfinite(ask) || !isfinite(bq) || !isfinite(aq) ||
+      bid < 1e-8 || ask > 1e9 || bq > 1e12 || aq > 1e12 || ask <= bid || bq <= 0 || aq <= 0 ||
+      recv < source || recv - source > 5000) {
+    e->invalid++;
+    return;
+  }
+  Market *k = &e->market[m];
+  if (source < k->quote_ms) {
+    e->duplicates++;
+    return;
+  }
+  e->now_ms = recv;
+  double mid = (bid + ask) * .5;
+  if (!isfinite(mid)) {
+    e->invalid++;
+    return;
+  }
+  if (k->valid && k->recv_ms && recv >= k->recv_ms)
+    histogram_add(&e->research.quote_interval_ms[m], recv - k->recv_ms);
+  histogram_add(&e->research.source_age_ms[m], recv - source);
+  if (k->recv_ms && recv >= k->recv_ms && recv - k->recv_ms > 5000) {
+    memset(e->research.observations[m], 0, sizeof(e->research.observations[m]));
+    for (int a = 0; a < AGENTS; a++)
+      for (int l = 0; l < LANES; l++)
+        e->agent[a].lane[l].pos[m].pending = 0;
+  }
+  double dt = k->recv_ms ? (double)(recv - k->recv_ms) : 0;
+  if (recv < k->recv_ms) {
+    e->invalid++;
+    return;
+  }
+  if (!k->samples) {
+    k->fast = k->slow = mid;
+    k->start_ms = recv;
+  } else {
+    double ret = (mid / k->mid - 1) * 10000;
+    double af = 1 - exp(-fmin(dt, 60000) / 5000), as = 1 - exp(-fmin(dt, 60000) / 60000);
+    k->fast += af * (mid - k->fast);
+    k->slow += as * (mid - k->slow);
+    k->variance = .98 * k->variance + .02 * ret * ret;
+    k->flow *= exp(-dt / 15000);
+    k->impulse = ret;
+  }
+  k->bid = bid;
+  k->ask = ask;
+  k->bid_qty = bq;
+  k->ask_qty = aq;
+  k->mid = mid;
+  k->pressure = (bq - aq) / (bq + aq);
+  k->stretch = (mid / k->slow - 1) * 10000;
+  k->quote_ms = source;
+  k->recv_ms = recv;
+  k->samples++;
+  k->valid = true;
+  e->ticks++;
+  mark(e);
+  for (int a = 0; a < AGENTS; a++)
+    e->agent[a].last_signal[m] = signal_for(e, a, 0, m);
+  research_observe(e, m);
+  research_tick(e, m);
+  for (int a = 0; a < AGENTS; a++)
+    for (int l = 0; l < LANES; l++)
+      lane_step(e, a, l, m, signal_for(e, a, l, m));
+  mark(e);
+  uint64_t ns = mono_ns() - start;
+  unsigned b = 0;
+  for (uint64_t n = ns; n > 1 && b < LAT_BUCKETS - 1; n >>= 1)
+    b++;
+  e->latency[b]++;
+  e->latency_total_ns += ns;
+  if (ns > e->latency_max_ns)
+    e->latency_max_ns = ns;
+}
+void engine_trade(Engine *e, int m, double qty, int side, uint64_t id, uint64_t at) {
+  if (m < 0 || m >= MARKETS || !isfinite(qty) || qty <= 0 || (side != 1 && side != -1) ||
+      at > e->now_ms + 5000)
+    return;
+  Market *k = &e->market[m];
+  if (id <= k->trade_id) {
+    e->duplicates++;
+    return;
+  }
+  k->trade_id = id;
+  k->flow = .85 * k->flow + .15 * side;
+}
+void engine_disconnect(Engine *e) {
+  memset(e->research.observations, 0, sizeof(e->research.observations));
+  e->connected = false;
+  e->reconnects++;
+  for (int m = 0; m < MARKETS; m++)
+    e->market[m].valid = false;
+  for (int a = 0; a < AGENTS; a++)
+    for (int l = 0; l < LANES; l++)
+      for (int m = 0; m < MARKETS; m++)
+        e->agent[a].lane[l].pos[m].pending = 0;
+  snprintf(e->status, sizeof(e->status), "Disconnected; waiting for fresh quotes");
+}
+void engine_maintenance(Engine *e, uint64_t now) {
+  e->now_ms = now;
+  if (atomic_load(&runtime.storage_failed)) {
+    e->halted = true;
+    strcpy(e->status, "Storage failure: entries stopped");
+  }
+  for (int m = 0; m < MARKETS; m++)
+    if (e->market[m].valid && now - e->market[m].recv_ms > 5000) {
+      e->market[m].valid = false;
+      for (int a = 0; a < AGENTS; a++) {
+        e->agent[a].blocked_stale++;
+        for (int l = 0; l < LANES; l++)
+          e->agent[a].lane[l].pos[m].pending = 0;
+      }
+    }
+  research_maintenance(e);
 }
