@@ -27,6 +27,7 @@ typedef struct {
     double max_drawdown, daily_loss, max_depth_fraction;
     double min_move_bps, ai_confidence_min, memory_weight;
     bool ai_priority, tool_market_features, tool_skill_memory, tool_costs;
+    bool ai_event_driven;
     char ai_profile[32], supervisor_lesson[1024], policy_knowledge[2048];
 } Config;
 typedef struct {
@@ -48,6 +49,8 @@ typedef struct {
     double confidence;
     uint64_t observed_ms, expires_ms;
     uint64_t input_ns;
+    uint64_t request_id, request_started_ms, completed_ms;
+    bool lookup_busy, request_pending;
     bool valid;
 } Advice;
 typedef struct { uint64_t trades, wins; double net; } SkillMemory;
@@ -70,6 +73,8 @@ typedef struct {
     int64_t policy_version;
     double price, qty, fee, net, equity, score;
     char reason[64];
+    json_object *audit;
+    const char *audit_run;
 } Event;
 typedef struct { char *data; size_t used, cap; } Buffer;
 typedef struct { CURL *curl; Buffer body; uint64_t request_ns; } Market;
@@ -84,6 +89,21 @@ typedef struct {
     uint64_t started_ms;
     LatencyStats decision, execution[3], persistence[3], trading[3], ai_signal_trading;
 } EngineLatency;
+#define AI_AUDIT_QUEUE 32
+typedef struct {
+    uint64_t request_id, input_ms, started_ms, completed_ms;
+    double duration_ms, queue_ms, pulse, recoil, pressure;
+    int side, trigger;
+    double confidence;
+    bool valid, usage_known;
+    uint64_t input_tokens, cached_tokens, output_tokens;
+} AIRequestAudit;
+typedef struct {
+    uint64_t starts[8], last_ns;
+    unsigned used, next;
+    Features features;
+    int position;
+} AISchedule;
 typedef struct {
     pthread_t thread;
     pthread_mutex_t mutex;
@@ -96,6 +116,12 @@ typedef struct {
     uint64_t entries, requests, failures;
     uint64_t started_ms;
     LatencyStats decision_latency;
+    AISchedule schedule;
+    int position;
+    bool in_flight;
+    AIRequestAudit audit_queue[AI_AUDIT_QUEUE];
+    unsigned audit_head, audit_count;
+    uint64_t audit_dropped;
     Advice advice;
     char context[16384];
     char skill_memory[2048];
@@ -134,6 +160,15 @@ int ai_start(AIWorker *w, const Config *c, char *error, size_t cap);
 void ai_submit(AIWorker *w, const Engine *e, const Tick *t);
 Advice ai_latest(AIWorker *w);
 void ai_stop(AIWorker *w);
+int ai_schedule_due(const Config *c,const AISchedule *s,const Features *f,int position,uint64_t now_ns);
+void ai_schedule_started(AISchedule *s,const Features *f,int position,uint64_t now_ns);
+unsigned ai_audit_drain(AIWorker *w,AIRequestAudit *out,unsigned cap);
+int deterministic_signal(const Engine *e,const Config *c,const Knowledge *k,const Tick *t,int *skill,double *score,double *scale);
+int audit_schema(PGconn *pg);
+json_object *opportunity_payload(const Engine *before,const Engine *after,const Config *c,const Knowledge *k,const Tick *t,const Advice *a,const Event *v);
+int audit_observation(PGconn *pg,const char *run,const char *lane,int64_t policy,const Engine *before,const Engine *after,const Config *c,const Knowledge *k,const Tick *t,const Advice *a,const Event *v);
+int audit_requests(PGconn *pg,const char *run,const char *lane,int64_t policy,AIWorker *ai);
+int audit_write_observation(PGconn *pg,const char *run,const char *lane,int64_t policy,uint64_t time_ms,json_object *payload);
 int memory_open(Memory *m, const char *path, const char *source, const Config *c, Engine *e, char *err, size_t cap);
 int memory_save(Memory *m, const Engine *e, const Tick *t, const Event *v);
 void memory_close(Memory *m);

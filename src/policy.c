@@ -9,7 +9,7 @@ json_object *policy_payload(const Config *c,const Knowledge *k) {
 #define B(name) json_object_object_add(cfg,#name,json_object_new_boolean(c->name))
 #define I(name) json_object_object_add(cfg,#name,json_object_new_int(c->name))
 #define N(name) json_object_object_add(cfg,#name,json_object_new_double(c->name))
-    B(deterministic);B(ai);B(pulse);B(recoil);B(explore);B(ai_priority);B(tool_market_features);B(tool_skill_memory);B(tool_costs);
+    B(deterministic);B(ai);B(pulse);B(recoil);B(explore);B(ai_priority);B(tool_market_features);B(tool_skill_memory);B(tool_costs);B(ai_event_driven);
     I(explore_ms);I(cooldown_ms);I(max_hold_ms);N(min_move_bps);N(ai_confidence_min);N(memory_weight);
     json_object_object_add(cfg,"ai_profile",json_object_new_string(c->ai_profile));
 #undef B
@@ -24,16 +24,19 @@ json_object *policy_payload(const Config *c,const Knowledge *k) {
 int policy_validate(const char *body,const Config *base,const Knowledge *base_k,Config *out,Knowledge *out_k,char *error,size_t cap) {
     json_object *root=json_parse_strict(body),*cfg=NULL,*k=NULL,*lesson=NULL;int rc=-1;Config candidate=*base;Knowledge knowledge=*base_k;
     if(!root||!json_object_is_type(root,json_type_object)||json_object_object_length(root)!=3||
-       !json_object_object_get_ex(root,"config",&cfg)||!json_object_is_type(cfg,json_type_object)||json_object_object_length(cfg)!=16||
+       !json_object_object_get_ex(root,"config",&cfg)||!json_object_is_type(cfg,json_type_object)||(json_object_object_length(cfg)!=16&&json_object_object_length(cfg)!=17)||
        !json_object_object_get_ex(root,"knowledge",&k)||!json_object_is_type(k,json_type_object)||json_object_object_length(k)!=8||
        !json_object_object_get_ex(root,"lesson",&lesson)||!json_object_is_type(lesson,json_type_string)||json_object_get_string_len(lesson)>800||
        (size_t)json_object_get_string_len(lesson)!=strlen(json_object_get_string(lesson)))goto done;
+    json_object *schedule=NULL;
+    if(json_object_object_length(cfg)==16&&json_object_object_get_ex(cfg,"ai_event_driven",&schedule))goto done;
+    candidate.ai_event_driven=false; /* Legacy policy versions use the original interval. */
     json_object_object_foreach(cfg,key,v) {
         bool matched=false;
 #define B(name) if(!strcmp(key,#name)) {matched=true;if(!json_object_is_type(v,json_type_boolean))goto done;candidate.name=json_object_get_boolean(v);}
 #define I(name) if(!strcmp(key,#name)) {matched=true;if(!json_object_is_type(v,json_type_int)||json_object_get_int64(v)<0||json_object_get_int64(v)>600000)goto done;candidate.name=json_object_get_int(v);}
 #define N(name) if(!strcmp(key,#name)) {matched=true;if(!json_number(cfg,key,&candidate.name))goto done;}
-        B(deterministic) B(ai) B(pulse) B(recoil) B(explore) B(ai_priority) B(tool_market_features) B(tool_skill_memory) B(tool_costs)
+        B(deterministic) B(ai) B(pulse) B(recoil) B(explore) B(ai_priority) B(tool_market_features) B(tool_skill_memory) B(tool_costs) B(ai_event_driven)
         I(explore_ms) I(cooldown_ms) I(max_hold_ms) N(min_move_bps) N(ai_confidence_min) N(memory_weight)
         if(!strcmp(key,"ai_profile")) {
             matched=true;if(!json_object_is_type(v,json_type_string))goto done;

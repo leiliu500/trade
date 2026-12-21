@@ -195,6 +195,95 @@ tests use only connection-local temporary tables and mocked AI responses:
 docker-compose run --rm --no-deps supervisor python3 test_supervisor_pg.py
 ```
 
+## Signal audit and AI scheduling comparison
+
+The **Signal audit & faster AI test** panel separates entry gates from AI advice
+availability. Each valid quote records bid/ask/depth/funding, raw deterministic
+signal, position before/after, selected decision, policy version, AI request ID,
+input/request/completion timestamps, advice age, and advice state. Main-account
+observations commit atomically with the account/fill update. Request records
+include the measured response/queue time, trigger, parsed action, validity, and
+reported input/cached/output tokens. Request logging occurs after publishing
+advice; network inference remains outside the trading decision loop.
+
+The audit distinguishes open positions, cooldown/risk/size gates, absent or
+expired advice, AI holds/low confidence, deterministic priority, and aligned AI
+advice. Counts are quote observations, not independent missed trades. The audit
+does **not** invent a profitable alternative for a rejected signal. The CSV
+exports the latest 1,000 main-account observations; the dashboard groups the
+last fifteen minutes. Historical quotes/advice from before instrumentation are
+not reconstructed. Audit tables are append-only under the service roles; plan
+database storage/archival separately from core account history.
+
+`schedule-experiment` runs two separate paper portfolios in a separate process
+using the same sequence of Kraken quotes, instrument constraints, fixed policy,
+fees, slippage, funding, and risk limits. Both start flat with equal balances and
+empty skill memory. Neither can write the main account, main fills, raw engine
+state, or policy control. Its two asynchronous AI workers use:
+
+- **Baseline:** the existing fifteen-second request interval.
+- **Event schedule:** request on a pulse/recoil change of 0.35, pressure change
+  of 0.40, sufficiently strong pulse reversal, or becoming flat. Minimum five
+  seconds between requests; at most eight starts in any rolling sixty seconds;
+  fifteen-second fallback subject to that cap; one request in flight per worker.
+
+The predetermined stop is thirty completed trades in **both** lanes, two hours
+of entry sampling, a $5 equity loss in either lane, $2 combined estimated API
+cost, 1,000 combined requests, or three API failures. Budget checks are periodic,
+so in-flight requests can slightly exceed request/cost thresholds. At the stop,
+new entries and new AI input submissions cease; existing deterministic exit
+rules close remaining positions. No forced fill or fictional close is inserted.
+Loss and API budgets are experimental bounds, not guaranteed maximum losses
+during gaps or position unwinding. A quote outage or process interruption marks
+the run interrupted and ineligible; restarting does not silently erase/retry it.
+After completion the service idles without launching repeated paid experiments.
+
+The dashboard compares closed net P&L, estimated API cost, combined net return,
+drawdown, AI-owned entries, advice age, response latency, and stale/unavailable
+observations. API estimates use returned usage and the checked
+[OpenAI GPT-4.1 mini standard rates](https://developers.openai.com/api/docs/models/gpt-4.1-mini):
+$0.40 input, $0.10 cached input, $1.60 output per million tokens (checked
+2026-12-20). These are estimates, not billing reconciliation. Unknown model/usage
+is explicitly unpriced and cannot qualify a schedule for promotion.
+
+A completed comparison can propose a **versioned main-paper trial**, through the
+existing reviewer limits and rollback mechanism, only when:
+
+- Both lanes have at least twenty closed trades and twenty AI requests, remain
+  flat, share complete quote coverage, and reconcile fills, balances, and request
+  records with no missing API cost information or failed requests.
+- Event triggers actually fired and mean advice age improved by at least 10%.
+- Event net P&L is positive after trading and estimated API costs, improves net
+  return per entry notional by more than two basis points, clears the approximate
+  mean-minus-two-standard-errors buffer, and adds no more than $0.05 drawdown.
+- The main account still uses the tested parent policy, risk settings, execution
+  assumptions, model, and timing parameters. Changed settings require a new test.
+
+The language model cannot turn `ai_event_driven` on by itself. A passing paired
+report creates a single-setting trial; ordinary policy changes cannot bypass
+this gate. Main-paper schedule-trial retention also subtracts recorded API cost
+and refuses retention with incomplete costs. Model sampling, adaptive size
+memory, and different portfolio paths mean this comparison is **not a pure
+latency causal test or proof of future profitability**.
+
+After deploying the engine schema, provision permissions and start the services:
+
+```sh
+python3 dashboard/provision.py
+docker-compose up -d dashboard supervisor schedule-experiment
+```
+
+To explicitly run a new comparison after one has finished or been interrupted:
+
+```sh
+docker-compose stop schedule-experiment
+docker-compose run --rm --no-deps schedule-experiment --new
+```
+
+Stopping the experiment affects only its shadow portfolios. To stop the main
+schedule trial and restore original settings, use the baseline-restore procedure
+above. Legacy policy versions default to the original fixed interval.
+
 ## Architecture
 
 - Skills: compiled pulse, recoil, and exploration policies; `skills/ai.md` supplies

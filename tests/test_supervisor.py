@@ -6,11 +6,12 @@ from supervisor.metrics import accounting_audit, evaluate_trial, paired_trades, 
 from supervisor.policy import validate, validate_review
 from supervisor.reviewer import request_review
 from supervisor.latency import record
+from supervisor.experiments import verdict, proposal, RISK_KEYS
 
 
 def baseline_policy():
     return dict(config=dict(deterministic=True, ai=True, pulse=True, recoil=True, explore=True,
-                            ai_priority=False, tool_market_features=True, tool_skill_memory=True, tool_costs=True,
+                            ai_priority=False, tool_market_features=True, tool_skill_memory=True, tool_costs=True, ai_event_driven=False,
                             explore_ms=15000, cooldown_ms=5000, max_hold_ms=60000, min_move_bps=0,
                             ai_confidence_min=.55, memory_weight=1, ai_profile='balanced'),
                 knowledge=dict(pulse_threshold=.25, recoil_threshold=.65, fast_ms=2000, slow_ms=15000,
@@ -35,6 +36,13 @@ class LatencyTests(unittest.TestCase):
 
 
 class PolicyTests(unittest.TestCase):
+    def test_schedule_changes_require_experimental_evidence(self):
+        current=baseline_policy();candidate=copy.deepcopy(current);candidate['config']['ai_event_driven']=True
+        review=dict(action='trial',summary='faster',policy=candidate)
+        with self.assertRaises(ValueError):validate_review(review,current)
+        validate_review(review,current,allow_schedule_change=True)
+        legacy=baseline_policy();del legacy['config']['ai_event_driven']
+        self.assertFalse(validate(legacy)['config']['ai_event_driven'])
     def test_valid_and_copied(self):
         p=baseline_policy()
         result=validate(p)
@@ -72,6 +80,26 @@ class PolicyTests(unittest.TestCase):
             with patch.dict('os.environ',{'OPENAI_API_KEY':'test'}),patch('urllib.request.urlopen') as call:
                 call.return_value.__enter__.return_value.read.return_value=json.dumps({'choices':[choice]}).encode()
                 with self.assertRaises(ValueError):request_review({},baseline_policy(),[])
+
+
+class ExperimentTests(unittest.TestCase):
+    def test_promotion_requires_costs_sample_policy_match_and_positive_evidence(self):
+        runtime={key:1 for key in RISK_KEYS};runtime.update(policy_version=7,ai_model='test')
+        run=dict(status='completed',parent_policy=7,metadata={**{key:1 for key in RISK_KEYS},'model':'test'})
+        baseline=dict(closed=30,audit_ok=True,side=0,cost_complete=True,failures=0,requests=30,all_in_net=-1,all_in_bps=-10,max_drawdown_usd=1,net_bps_lower_buffer=-5,signal_observations={'mean_advice_age_ms':7000})
+        event=dict(baseline,all_in_net=1,all_in_bps=10,max_drawdown_usd=.5,net_bps_lower_buffer=5,api_usage={'event_requests':10},signal_observations={'mean_advice_age_ms':3000})
+        lanes=dict(baseline=baseline,event=event)
+        self.assertTrue(verdict(run,lanes,runtime,True)['eligible'])
+        for key,value in [('closed',19),('requests',19),('api_usage',{'event_requests':0}),('signal_observations',{'mean_advice_age_ms':7000}),('audit_ok',False),('side',1),('cost_complete',False),('failures',1),('all_in_net',-.01),('net_bps_lower_buffer',0),('max_drawdown_usd',2)]:
+            changed=copy.deepcopy(lanes);changed['event'][key]=value
+            with self.subTest(key=key):self.assertFalse(verdict(run,changed,runtime,True)['eligible'])
+        self.assertFalse(verdict(run,lanes,dict(runtime,policy_version=8),True)['eligible'])
+        self.assertFalse(verdict(run,lanes,runtime,False)['eligible'])
+        self.assertFalse(verdict(dict(run,status='interrupted'),lanes,runtime,True)['eligible'])
+        p=proposal(dict(id=1,assessment={'eligible':True}),baseline_policy())
+        self.assertTrue(p['policy']['config']['ai_event_driven'])
+        self.assertEqual(p['policy']['config']['max_hold_ms'],60000)
+        self.assertIsNone(proposal(dict(id=1,assessment={'eligible':False}),baseline_policy()))
 
 
 class MetricsTests(unittest.TestCase):

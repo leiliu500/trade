@@ -61,6 +61,18 @@ static Event close_position(Engine *e,const Config *c,const Instrument *i,const 
     e->side=0; e->qty=0; e->entry_price=0; e->entry_fee=0; e->trade_funding=0;
     e->exits++; e->closed_ms=t->time_ms; v.equity=e->balance;v.execution_ns=monotonic_ns()-execution_start;return v;
 }
+int deterministic_signal(const Engine *e,const Config *c,const Knowledge *k,const Tick *t,int *skill,double *score,double *scale) {
+    int side=0;*skill=-1;*score=0;*scale=1;
+    if(!c->deterministic)return 0;
+    if(c->pulse&&fabs(e->features.pulse)>=k->pulse_threshold) {*score=e->features.pulse;*skill=PULSE;}
+    if(c->recoil&&fabs(e->features.recoil)>=k->recoil_threshold&&fabs(e->features.recoil)>fabs(*score)) {*score=e->features.recoil;*skill=RECOIL;}
+    if(*skill>=0)side=*score>0?1:-1;
+    if(!side&&c->explore&&t->time_ms-(e->closed_ms?e->closed_ms:e->started_ms)>=(uint64_t)c->explore_ms) {
+        *score=e->features.pulse;side=fabs(*score)>.01?(*score>0?1:-1):((e->entries%2)?-1:1);
+        *skill=EXPLORE;*scale=k->explore_size;
+    }
+    return side;
+}
 Event engine_step(Engine *e, const Config *c, const Knowledge *k,
                   const Instrument *i,const Tick *t,const Advice *a) {
     Event v=idle("hold",t->time_ms);
@@ -105,16 +117,7 @@ Event engine_step(Engine *e, const Config *c, const Knowledge *k,
     int side=0,skill=-1; double score=0,scale=1;AIInfluence influence=AI_NONE;
     bool fresh_ai=c->ai&&a&&a->valid&&a->observed_ms<=t->received_ms&&a->expires_ms>=t->received_ms&&
         a->observed_ms<=t->time_ms&&t->time_ms-a->observed_ms<=(uint64_t)c->ai_ttl_ms;
-    if(c->deterministic) {
-        if(c->pulse&&fabs(e->features.pulse)>=k->pulse_threshold) {score=e->features.pulse; skill=PULSE;}
-        if(c->recoil&&fabs(e->features.recoil)>=k->recoil_threshold&&fabs(e->features.recoil)>fabs(score)) {score=e->features.recoil;skill=RECOIL;}
-        if(skill>=0) side=score>0?1:-1;
-        if(!side&&c->explore&&t->time_ms-(e->closed_ms?e->closed_ms:e->started_ms)>=(uint64_t)c->explore_ms) {
-            score=e->features.pulse;
-            side=fabs(score)>.01?(score>0?1:-1):((e->entries%2)?-1:1);
-            skill=EXPLORE; scale=k->explore_size;
-        }
-    }
+    side=deterministic_signal(e,c,k,t,&skill,&score,&scale);
     if(fresh_ai&&a->side&&a->confidence>=c->ai_confidence_min) {
         if(!side||c->ai_priority) {side=a->side;skill=AI_SKILL;score=side*a->confidence;scale=1;influence=AI_ENTRY_SIGNAL;}
         else if(side!=a->side) {scale*=.5;influence=AI_REDUCED_SIZE;} /* Disagreement reduces size; AI cannot veto risk exits. */

@@ -14,6 +14,7 @@ FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libcurl4 libjson-c5 libsqlite3-0 libpq5 libwebsockets17 ca-certificates && rm -rf /var/lib/apt/lists/* && useradd --uid 10001 --create-home trader
 WORKDIR /app
 COPY --from=build /app/build/perp /app/build/perp
+COPY --from=build /app/build/schedule-test /app/build/schedule-test
 COPY config config
 COPY knowledge knowledge
 COPY skills skills

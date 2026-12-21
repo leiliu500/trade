@@ -8,6 +8,9 @@ from psycopg2.extras import Json
 
 from supervisor.reviewer import run_cycle
 from supervisor.control import restore_baseline
+from supervisor.experiments import build_report, RISK_KEYS
+from psycopg2.extras import RealDictCursor
+from server import encode
 from test_supervisor import baseline_policy
 
 
@@ -22,6 +25,11 @@ CREATE TEMP TABLE policy_applications(version bigint primary key,applied_at time
 CREATE TEMP TABLE supervisor_reviews(id bigserial primary key,created_at timestamptz default now(),status text,summary text,metrics jsonb,proposal jsonb,policy_version bigint,evaluation jsonb);
 CREATE TEMP TABLE supervisor_memory(id bigserial primary key,created_at timestamptz default now(),review_id bigint,lesson text,evidence jsonb);
 CREATE TEMP TABLE supervisor_state(id integer primary key,updated_at timestamptz default now(),payload jsonb);
+CREATE TEMP TABLE schedule_experiments(id bigserial primary key,started_at timestamptz default now(),updated_at timestamptz default now(),status text,parent_policy bigint,policy jsonb,metadata jsonb,result jsonb);
+CREATE TEMP TABLE schedule_lanes(run_id bigint,lane text,summary jsonb);
+CREATE TEMP TABLE schedule_fills(id bigserial primary key,run_id bigint,lane text,time_ms bigint,kind text,side integer,price double precision,qty double precision,fee double precision,net double precision,reason text,entry_agent text,decision_agent text,request_id bigint);
+CREATE TEMP TABLE ai_request_audit(run_id text,lane text,request_id bigint,policy_version bigint,completed_ms bigint,payload jsonb);
+CREATE TEMP TABLE opportunity_observations(id bigserial,run_id text,lane text,policy_version bigint,time_ms bigint,payload jsonb);
 INSERT INTO identity VALUES(1,'PF_XBTUSD','kraken-unified-ws-paper',10000);
 INSERT INTO account VALUES(1,0,0,0,0,0,false,0,10000,0);
 INSERT INTO policy_control(id,version) VALUES(1,0);
@@ -151,6 +159,57 @@ class LifecycleTests(unittest.TestCase):
             with other,other.cursor() as cur:cur.execute('SELECT pg_advisory_lock(731846924)')
             with self.assertRaises(RuntimeError):restore_baseline(self.conn,lock_id=731846924)
         finally:other.close()
+
+    def paired_experiment(self):
+        now=int(time.time()*1000)
+        runtime={key:1 for key in RISK_KEYS};runtime.update(initial_balance=10000,policy_version=0,ai_model='gpt-4.1-mini',effective_policy=self.policy)
+        metadata={key:runtime[key] for key in RISK_KEYS};metadata['model']=runtime['ai_model']
+        with self.conn,self.conn.cursor() as cur:
+            cur.execute('UPDATE runtime SET payload=%s',(Json(runtime),))
+            cur.execute("INSERT INTO schedule_experiments(id,status,parent_policy,policy,metadata) VALUES(1,'completed',0,%s,%s)",(Json(self.policy),Json(metadata)))
+            for lane,price,net,drawdown in [('baseline',100,-.1,2),('event',100.3,.2,.1)]:
+                summary=dict(entries=20,closed=20,side=0,ai_entries=20,realized_net=20*net,fees=2,funding=0,balance=10000+20*net,equity=10000+20*net,requests=20,failures=0,audit_dropped=0,max_drawdown_usd=drawdown)
+                cur.execute('INSERT INTO schedule_lanes VALUES(1,%s,%s)',(lane,Json(summary)))
+                for i in range(20):
+                    stamp=now-1200000+i*60000
+                    for kind,side,px,value in [('open',1,100,0),('close',-1,price,net)]:
+                        cur.execute("INSERT INTO schedule_fills(run_id,lane,time_ms,kind,side,price,qty,fee,net,reason,entry_agent,decision_agent,request_id) VALUES(1,%s,%s,%s,%s,%s,1,.05,%s,'time_exit','ai','deterministic',0)",(lane,stamp,kind,side,px,value))
+                    cur.execute("INSERT INTO ai_request_audit VALUES('experiment-1',%s,%s,0,%s,%s)",(lane,i,stamp,Json(dict(valid=True,trigger='signal_change' if lane=='event' else 'interval',estimated_api_usd=.001,input_tokens=100,output_tokens=10,duration_ms=1000))))
+                    cur.execute("INSERT INTO opportunity_observations(run_id,lane,policy_version,time_ms,payload) VALUES('experiment-1',%s,0,%s,%s)",(lane,stamp,Json(dict(ai_state='eligible',ai_age_ms=3000 if lane=='event' else 7000))))
+        return runtime
+
+    def test_paired_report_checks_costs_and_promotes_without_model_guess(self):
+        runtime=self.paired_experiment()
+        with self.conn,self.conn.cursor(cursor_factory=RealDictCursor) as cur:
+            report=build_report(cur,runtime)
+        self.assertTrue(report['assessment']['eligible'],report['assessment'])
+        self.assertAlmostEqual(report['lanes']['event']['all_in_net'],3.98)
+        self.assertIn(b'"input_tokens":2000',encode(report))
+        state=self.cycle()
+        self.assertEqual(state['status'],'awaiting_application')
+        self.assertEqual(state['active']['schedule_experiment_id'],1)
+        self.assertEqual(self.calls,0)
+        self.assertNotIn('decision',state['latency'])
+        with self.conn,self.conn.cursor() as cur:
+            cur.execute('SELECT payload FROM policy_versions WHERE id=%s',(state['active']['version'],))
+            self.assertTrue(cur.fetchone()[0]['config']['ai_event_driven'])
+
+    def test_paired_report_rejects_missing_api_cost(self):
+        runtime=self.paired_experiment()
+        with self.conn,self.conn.cursor(cursor_factory=RealDictCursor) as cur:
+            cur.execute("UPDATE ai_request_audit SET payload=payload-'estimated_api_usd' WHERE lane='event' AND request_id=0")
+            report=build_report(cur,runtime)
+        self.assertFalse(report['assessment']['eligible'])
+        self.assertIsNone(report['lanes']['event']['all_in_net'])
+
+    def test_faster_production_trial_counts_api_cost_before_retention(self):
+        self.paired_experiment();state=self.cycle();version=state['active']['version'];self.ack(version)
+        self.add_trades(20,version,.1)
+        with self.conn,self.conn.cursor() as cur:
+            cur.execute("INSERT INTO ai_request_audit VALUES('test','production',1,%s,0,%s)",(version,Json(dict(estimated_api_usd=6))))
+        state=self.cycle()
+        self.assertEqual(state['status'],'rollback_pending')
+        self.assertAlmostEqual(state['trial']['net'],-4)
 
 
 if __name__=='__main__':unittest.main(verbosity=2)

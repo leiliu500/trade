@@ -59,7 +59,7 @@ function render(data){
   badge('risk-status',a.halted?'HALTED':!finite(r.daily_loss)?'AWAITING TELEMETRY':daily!==null&&daily>=r.daily_loss*100?'DAILY LIMIT':'WITHIN LIMITS',a.halted?'bad':!finite(r.daily_loss)?'muted':daily!==null&&daily>=r.daily_loss*100?'warn':'good');
   badge('tick-count',`${n(r.ticks,0)} TICKS`);
   text('trade-summary',`${n(a.entries,0)} entries · ${n(a.exits,0)} exits`);
-  renderChart();renderFills();renderDecisions();renderPerformance();renderSupervisor();renderAgentLatency();
+  renderChart();renderFills();renderDecisions();renderPerformance();renderSupervisor();renderAgentLatency();renderOpportunities();
 }
 
 function refreshStatus(){
@@ -152,6 +152,38 @@ function renderAgentLatency(){
       `Engine since ${utc(timings.started_ms)} UTC`;
     card.append(footer);container.append(card);
   }
+}
+
+function renderOpportunities(){
+  const experiment=snapshot.schedule_experiment,audit=snapshot.opportunity_audit||{};
+  const stale=experiment&&['running','draining'].includes(experiment.status)&&now()-Date.parse(experiment.updated_at)>90000;
+  badge('schedule-status',stale?'EXPERIMENT STALE':experiment?human(experiment.status).toUpperCase():'WAITING',stale?'warn':experiment?.assessment?.eligible?'good':'muted');
+  text('schedule-summary',experiment?`Experiment ${experiment.id} · fixed policy v${experiment.parent_policy} · 15-second interval vs event-triggered requests (minimum 5 seconds, at most 8 per minute). Main account: ${snapshot.runtime?.ai_event_driven?'event-triggered':'15-second interval'}.`:'Waiting for an isolated comparison. Main trading continues with its current policy.');
+  const container=$('schedule-lanes');container.replaceChildren();
+  for(const [name,label] of [['baseline','15-second baseline'],['event','Event-triggered AI']]){
+    const lane=experiment?.lanes?.[name],card=document.createElement('article');card.className='schedule-lane';card.dataset.lane=name;
+    const heading=document.createElement('h4');heading.textContent=label;card.append(heading);
+    const metrics=[['Closed trades',lane?n(lane.closed,0):'—'],['Trading net P&L',signed(lane?.net)],
+      ['Estimated AI API cost',lane?money(lane.api_usd,4):'—'],['Net after trading + API costs',lane?.cost_complete?signed(lane.all_in_net):'Awaiting complete cost records'],
+      ['Trading drawdown',money(lane?.max_drawdown_usd,4)],['AI-owned entries',lane?n(lane.ai_entries,0):'—'],
+      ['AI requests / failures',lane?`${n(lane.requests,0)} / ${n(lane.failures,0)}`:'—'],['Mean response time',timingValue(lane?.api_usage?.mean_response_ms)],
+      ['Mean advice age',timingValue(lane?.signal_observations?.mean_advice_age_ms)],
+      ['Expired / unavailable observations',lane?`${n(lane.signal_observations?.stale_observations||0,0)} / ${n(lane.signal_observations?.unavailable_observations||0,0)}`:'—']];
+    const list=document.createElement('dl');list.className='performance-stats';
+    for(const [label,value] of metrics){const row=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;row.append(dt,dd);list.append(row);}card.append(list);container.append(card);
+  }
+  const reasons=experiment?.assessment?.reasons||[];
+  text('schedule-gates',experiment?.assessment?.eligible?'Comparison passed the paper gates. A versioned production-paper trial can be considered when the reviewer is free.':experiment?`Not eligible for promotion: ${reasons.join('; ')}.`:'No validated schedule improvement yet.');
+  const groups=$('opportunity-groups');groups.replaceChildren();
+  for(const group of audit.groups||[]){const item=document.createElement('div');item.className='opportunity-group';
+    const label=document.createElement('strong');label.textContent=human(group.gate);
+    const value=document.createElement('span');value.textContent=`${n(group.observations,0)} observations · AI ${human(group.ai_state)}${finite(group.mean_advice_age_ms)?` · mean advice age ${timingValue(group.mean_advice_age_ms)}`:''}`;
+    item.append(label,value);groups.append(item);}
+  if(!audit.groups?.length){const empty=document.createElement('p');empty.className='empty';empty.textContent='No recorded observations in this window.';groups.append(empty);}
+  const recent=$('opportunity-recent');recent.replaceChildren();
+  for(const row of audit.recent||[]){const item=document.createElement('p'),p=row.payload;item.textContent=`${utc(row.time_ms)} UTC · ${human(p.gate)} · AI ${human(p.ai_state)} · age ${timingValue(p.ai_age_ms)} · policy v${row.policy_version}`;recent.append(item);}
+  const requests=$('request-recent');requests.replaceChildren();
+  for(const row of audit.requests||[]){const item=document.createElement('p'),p=row.payload;item.textContent=`AI request ${utc(p.started_ms)} → ${utc(row.completed_ms)} UTC · ${timingValue(p.duration_ms)} · ${human(p.trigger)} · ${p.valid?'valid response':'failed'} · ${n(p.input_tokens,0)} input / ${n(p.output_tokens,0)} output tokens · ${finite(p.estimated_api_usd)?money(p.estimated_api_usd,6):'cost unknown'}`;requests.append(item);}
 }
 
 function renderSupervisorStatus(){

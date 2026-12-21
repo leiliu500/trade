@@ -82,7 +82,7 @@ int config_load(Config *c, const char *path, char *error, size_t cap) {
 #define INT(name) if(!strcmp(key,#name)) { matched=true; if(!json_object_is_type(v,json_type_int)||json_object_get_int64(v)<0||json_object_get_int64(v)>INT_MAX) goto invalid; c->name=json_object_get_int(v); }
         STR(symbol) STR(db) STR(knowledge) STR(ai_skill) STR(ai_url) STR(ai_model) STR(ai_key_env) STR(ai_profile)
         BOOL(deterministic) BOOL(ai) BOOL(pulse) BOOL(recoil) BOOL(explore)
-        BOOL(ai_priority) BOOL(tool_market_features) BOOL(tool_skill_memory) BOOL(tool_costs)
+        BOOL(ai_priority) BOOL(tool_market_features) BOOL(tool_skill_memory) BOOL(tool_costs) BOOL(ai_event_driven)
         INT(poll_ms) INT(stale_ms) INT(warmup) INT(explore_ms) INT(cooldown_ms) INT(max_hold_ms)
         INT(ai_interval_ms) INT(ai_ttl_ms) INT(ai_timeout_ms)
         NUM(initial_balance) NUM(order_usd) NUM(leverage) NUM(risk_fraction) NUM(max_spread_bps)

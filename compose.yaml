@@ -99,5 +99,30 @@ services:
       options:
         max-size: 10m
         max-file: "3"
+  schedule-experiment:
+    image: perplab-system:1
+    restart: unless-stopped
+    init: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+      system:
+        condition: service_started
+    environment:
+      PERPLAB_DATABASE_URL: postgresql://perplab_experiment:${EXPERIMENT_DB_PASSWORD:-}@postgres:5432/perplab
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?Set OPENAI_API_KEY in .env}
+    entrypoint: ["/app/build/schedule-test"]
+    command: []
+    read_only: true
+    tmpfs:
+      - /tmp:mode=1777
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "3"
 volumes:
   postgres-data:

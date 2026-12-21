@@ -3,7 +3,7 @@ import copy
 import math
 
 BOOLS = ('deterministic', 'ai', 'pulse', 'recoil', 'explore', 'ai_priority',
-         'tool_market_features', 'tool_skill_memory', 'tool_costs')
+         'tool_market_features', 'tool_skill_memory', 'tool_costs', 'ai_event_driven')
 INTS = {'explore_ms': (15000, 300000), 'cooldown_ms': (1000, 120000), 'max_hold_ms': (30000, 600000)}
 NUMBERS = {'min_move_bps': (0, 30), 'ai_confidence_min': (.55, .95), 'memory_weight': (0, 1)}
 KNOWLEDGE = {'pulse_threshold': (.1, .95), 'recoil_threshold': (.1, .95), 'fast_ms': (500, 10000),
@@ -35,7 +35,9 @@ REVIEW_SCHEMA = object_schema({'action': {'type': 'string', 'enum': ['hold', 'tr
 def validate(policy):
     if not isinstance(policy, dict) or set(policy) != {'config', 'knowledge', 'lesson'}:
         raise ValueError('Invalid policy fields')
+    policy=copy.deepcopy(policy)
     c, k = policy['config'], policy['knowledge']
+    if isinstance(c,dict):c.setdefault('ai_event_driven',False)
     if not isinstance(c, dict) or set(c) != set(BOOLS) | set(INTS) | set(NUMBERS) | {'ai_profile'}:
         raise ValueError('Invalid configuration fields')
     if not isinstance(k, dict) or set(k) != set(KNOWLEDGE):
@@ -59,12 +61,14 @@ def validate(policy):
     return copy.deepcopy(policy)
 
 
-def validate_review(response, current):
+def validate_review(response, current, allow_schedule_change=False):
     if not isinstance(response, dict) or set(response) != {'action', 'summary', 'policy'}:
         raise ValueError('Invalid review fields')
     if response['action'] not in ('hold', 'trial') or not isinstance(response['summary'], str) or len(response['summary']) > 1000:
         raise ValueError('Invalid review')
     validate(response['policy'])
+    if response['policy']['config'].get('ai_event_driven',False)!=current['config'].get('ai_event_driven',False) and not allow_schedule_change:
+        raise ValueError('AI scheduling changes require a verified paired experiment')
     if response['action'] == 'trial':
         changes = sum(response['policy'][group][key] != value
                       for group in ('config', 'knowledge') for key, value in current[group].items())

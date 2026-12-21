@@ -231,8 +231,37 @@ static void test_latency(void) {
     step(&e,tick(0,50000),NULL);v=step(&e,tick(1,50000),&advice);CHECK(v.kind==1);CHECK(v.ai_input_ns==123);
     v=step(&e,tick(3,50000),NULL);CHECK(v.kind==2);CHECK(v.ai_input_ns==0);
 }
+static void test_schedule_and_opportunities(void) {
+    config_defaults(&c);knowledge_defaults(&k);AISchedule schedule={0};Features f={0};
+    uint64_t base=UINT64_C(100000)*NS_MS;
+    CHECK(ai_schedule_due(&c,&schedule,&f,0,base)==1);ai_schedule_started(&schedule,&f,0,base);
+    f.pulse=.8;CHECK(ai_schedule_due(&c,&schedule,&f,0,base+5000*NS_MS)==0);
+    CHECK(ai_schedule_due(&c,&schedule,&f,0,base+15000*NS_MS)==1);
+    c.ai_event_driven=true;CHECK(ai_schedule_due(&c,&schedule,&f,0,base+4999*NS_MS)==0);
+    CHECK(ai_schedule_due(&c,&schedule,&f,0,base+5000*NS_MS)==2);
+    memset(&schedule,0,sizeof(schedule));
+    for(unsigned n=0;n<8;n++) {f.pulse=n%2?.8:-.8;uint64_t stamp=base+n*5000*NS_MS;CHECK(ai_schedule_due(&c,&schedule,&f,0,stamp)>0);ai_schedule_started(&schedule,&f,0,stamp);}
+    f.pulse=-.8;CHECK(ai_schedule_due(&c,&schedule,&f,0,base+40000*NS_MS)==0);
+    CHECK(ai_schedule_due(&c,&schedule,&f,0,base+60000*NS_MS)>0);
+    ai_schedule_started(&schedule,&f,1,base+60000*NS_MS);
+    CHECK(ai_schedule_due(&c,&schedule,&f,0,base+65000*NS_MS)==2);
+    setup();c.ai=true;Engine e;engine_init(&e,&c);step(&e,tick(0,50000),NULL);
+    Engine before=e;Tick t=tick(1,50000);Advice a={.side=1,.confidence=.9,.valid=true,.observed_ms=t.time_ms,.expires_ms=t.time_ms+30000,.request_id=42};
+    Event v=step(&e,t,&a);json_object *o=opportunity_payload(&before,&e,&c,&k,&t,&a,&v),*value=NULL;
+    CHECK(json_object_object_get_ex(o,"gate",&value));CHECK(!strcmp(json_object_get_string(value),"ai_aligned"));json_object_put(o);
+    before=e;a.expires_ms=t.received_ms-1;v.kind=0;snprintf(v.reason,sizeof(v.reason),"hold");
+    o=opportunity_payload(&before,&e,&c,&k,&t,&a,&v);CHECK(json_object_object_get_ex(o,"gate",&value));CHECK(!strcmp(json_object_get_string(value),"position_open"));
+    CHECK(json_object_object_get_ex(o,"ai_state",&value));CHECK(!strcmp(json_object_get_string(value),"expired"));json_object_put(o);
+    a.valid=false;a.request_pending=true;o=opportunity_payload(&before,&e,&c,&k,&t,&a,&v);
+    CHECK(json_object_object_get_ex(o,"ai_state",&value));CHECK(!strcmp(json_object_get_string(value),"pending"));json_object_put(o);
+    config_defaults(&c);knowledge_defaults(&k);json_object *payload=policy_payload(&c,&k),*cfg=NULL;Config out;Knowledge out_k;char err[128];
+    json_object_object_get_ex(payload,"config",&cfg);json_object_object_del(cfg,"ai_event_driven");
+    c.ai_event_driven=true;CHECK(policy_validate(json_object_to_json_string(payload),&c,&k,&out,&out_k,err,sizeof(err))==0);CHECK(!out.ai_event_driven);
+    json_object_object_add(cfg,"ai_event_driven",json_object_new_boolean(true));json_object_object_del(cfg,"pulse");
+    CHECK(policy_validate(json_object_to_json_string(payload),&c,&k,&out,&out_k,err,sizeof(err))!=0);json_object_put(payload);
+}
 int main(void) {
     CHECK(curl_global_init(CURL_GLOBAL_DEFAULT)==0);
-    test_entries();test_accounting();test_bad_ticks();test_exits();test_ai();test_json_and_config();test_stream();test_memory();test_attribution();test_attribution_migration();test_costs_and_budget();test_adaptive_policy();test_latency();
+    test_entries();test_accounting();test_bad_ticks();test_exits();test_ai();test_json_and_config();test_stream();test_memory();test_attribution();test_attribution_migration();test_costs_and_budget();test_adaptive_policy();test_latency();test_schedule_and_opportunities();
     curl_global_cleanup();printf("PASS %u assertions: entries, toggles, costs, exits, risk, AI validation, data parsing, restart, atomic rollback\n",assertions);return 0;
 }

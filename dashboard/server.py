@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import psycopg2
 from psycopg2.extras import RealDictCursor
+from supervisor.experiments import build_report
 
 STATIC = Path(__file__).parent / 'static'
 INTERVAL = 2
@@ -101,8 +102,19 @@ def read_snapshot(conn):
         policy = cur.fetchone()
         cur.execute('SELECT count(*) AS count FROM supervisor_memory')
         memories = cur.fetchone()['count']
+        experiment=build_report(cur,runtime['payload'] if runtime else {})
+        cur.execute('''SELECT payload->>'gate' AS gate,payload->>'ai_state' AS ai_state,count(*) AS observations,
+                       avg((payload->>'ai_age_ms')::double precision) AS mean_advice_age_ms
+                       FROM opportunity_observations WHERE lane='production' AND time_ms>=extract(epoch FROM now()-interval '15 minutes')*1000
+                       GROUP BY payload->>'gate',payload->>'ai_state' ORDER BY observations DESC LIMIT 20''')
+        opportunity_groups=cur.fetchall()
+        cur.execute('''SELECT time_ms,policy_version,payload FROM opportunity_observations WHERE lane='production' ORDER BY time_ms DESC LIMIT 8''')
+        opportunity_recent=cur.fetchall()
+        cur.execute('''SELECT request_id,policy_version,completed_ms,payload FROM ai_request_audit WHERE lane='production' ORDER BY completed_ms DESC LIMIT 6''')
+        request_recent=cur.fetchall()
     return dict(identity=identity, account=account, runtime=runtime['payload'] if runtime else {},
                 fills=fills, stats=stats, history=history, decisions=decisions,
+                opportunity_audit=dict(groups=opportunity_groups,recent=opportunity_recent,requests=request_recent),schedule_experiment=experiment,
                 supervisor=dict(state=public_supervisor_state(supervisor['payload']) if supervisor else {}, updated_at=supervisor['updated_at'] if supervisor else None,
                                 reviews=reviews, requested_policy=policy, memories=memories),
                 agent_performance=agent_performance(performance_groups, exit_groups, account, fills[0] if fills else None))
@@ -199,19 +211,30 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 self.server.stream_slots.release()
             return
-        if path == '/api/fills.csv':
+        if path in ('/api/fills.csv','/api/opportunities.csv'):
             conn = None
             try:
                 conn = connect()
                 with conn, conn.cursor() as cur:
-                    cur.execute('SELECT '+FILL_COLUMNS+' FROM fills ORDER BY id DESC LIMIT 1000')
+                    if path=='/api/fills.csv':
+                        cur.execute('SELECT '+FILL_COLUMNS+' FROM fills ORDER BY id DESC LIMIT 1000')
+                    else:
+                        cur.execute('''SELECT run_id,time_ms,policy_version,payload->>'gate' AS entry_gate,
+                            payload->>'ai_state' AS ai_state,payload->>'ai_request_id' AS ai_request_id,
+                            payload->>'ai_input_ms' AS ai_input_ms,payload->>'ai_started_ms' AS ai_started_ms,
+                            payload->>'ai_completed_ms' AS ai_completed_ms,payload->>'ai_age_ms' AS ai_age_ms,
+                            payload->>'det_side' AS deterministic_side,payload->>'ai_side' AS ai_side,
+                            payload->>'ai_confidence' AS ai_confidence,payload->>'engine_reason' AS engine_reason,
+                            payload->>'bid' AS bid,payload->>'ask' AS ask,payload->>'position_before' AS position_before
+                            FROM opportunity_observations WHERE lane='production' ORDER BY time_ms DESC LIMIT 1000''')
                     output = io.StringIO()
                     writer = csv.writer(output)
                     writer.writerow([col.name for col in cur.description])
                     writer.writerows(cur.fetchall())
                 body = output.getvalue().encode()
                 self.response_headers(200, 'text/csv; charset=utf-8', len(body))
-                self.send_header('Content-Disposition', 'attachment; filename="perplab-fills.csv"')
+                filename='perplab-fills.csv' if path=='/api/fills.csv' else 'perplab-opportunities.csv'
+                self.send_header('Content-Disposition', 'attachment; filename="'+filename+'"')
                 self.end_headers()
                 self.wfile.write(body)
             except psycopg2.Error:

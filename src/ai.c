@@ -19,20 +19,23 @@ static json_object *message(const char *role,const char *content) {
     json_object_object_add(o,"content",json_object_new_string(content));return o;
 }
 static void *worker(void *arg) {
-    AIWorker *w=arg;CURL *curl=curl_easy_init();Buffer b={0};uint64_t last=0;
+    AIWorker *w=arg;CURL *curl=curl_easy_init();Buffer b={0};
     if(!curl)return NULL;
     for(;;) {
         pthread_mutex_lock(&w->mutex);
-        while(!w->stop&&(!w->pending||(last&&monotonic_ns()-last<(uint64_t)w->config.ai_interval_ms*NS_MS))) {
+        while(!w->stop&&(!w->pending||!ai_schedule_due(&w->config,&w->schedule,&w->features,w->position,monotonic_ns()))) {
             struct timespec until;clock_gettime(CLOCK_REALTIME,&until);until.tv_sec++;
             pthread_cond_timedwait(&w->cond,&w->mutex,&until);
         }
         if(w->stop) {pthread_mutex_unlock(&w->mutex);break;}
         Tick tick=w->tick;Features f=w->features;double equity=w->equity,realized=w->realized;uint64_t entries=w->entries;
         char learned[2048];snprintf(learned,sizeof(learned),"%s",w->skill_memory[0]?w->skill_memory:"{}");
-        w->pending=false;w->requests++;pthread_mutex_unlock(&w->mutex);
-        last=monotonic_ns();
-        uint64_t decision_start=last;
+        uint64_t decision_start=monotonic_ns();
+        AIRequestAudit audit={.request_id=decision_start,.input_ms=tick.time_ms,.started_ms=realtime_ms(),.pulse=f.pulse,.recoil=f.recoil,.pressure=f.pressure};
+        audit.queue_ms=tick.received_ns&&decision_start>=tick.received_ns?(double)(decision_start-tick.received_ns)/1e6:0;
+        audit.trigger=ai_schedule_due(&w->config,&w->schedule,&f,w->position,decision_start);
+        ai_schedule_started(&w->schedule,&f,w->position,decision_start);
+        w->pending=false;w->in_flight=true;w->requests++;pthread_mutex_unlock(&w->mutex);
         char features[512];snprintf(features,sizeof(features),"{\"pressure\":%.8g,\"pulse\":%.8g,\"recoil\":%.8g}",f.pressure,f.pulse,f.recoil);
         char snapshot[4096];snprintf(snapshot,sizeof(snapshot),
             "Read-only tool results: {\"symbol\":\"%s\",\"time_ms\":%llu,\"mid\":%.10g,\"features\":%s,\"skill_memory\":%s,\"spread_bps\":%.8g,\"hourly_funding\":%.8g,\"paper_equity\":%.10g,\"realized_net\":%.10g,\"entries\":%llu,\"roundtrip_fee_slippage_bps\":%.8g,\"stop_bps\":%.8g,\"take_bps\":%.8g,\"max_hold_ms\":%d,\"minimum_confidence\":%.8g}. Return only JSON with side and confidence. Costs also include spread and tick rounding.",
@@ -57,15 +60,28 @@ static void *worker(void *arg) {
                        json_object_object_get_ex(first,"message",&msg)&&json_object_object_get_ex(msg,"content",&content)&&json_object_is_type(content,json_type_string))
                         ok=advice_parse(json_object_get_string(content),tick.time_ms,(uint64_t)w->config.ai_ttl_ms,&advice);
                 }
-                if(response)json_object_put(response);
+                if(response) {
+                    json_object *usage=NULL,*details=NULL;double input=0,output=0,cached=0;
+                    if(json_object_object_get_ex(response,"usage",&usage)&&json_number(usage,"prompt_tokens",&input)&&json_number(usage,"completion_tokens",&output)&&input>=0&&output>=0&&input<1e9&&output<1e9) {
+                        if(json_object_object_get_ex(usage,"prompt_tokens_details",&details))json_number(details,"cached_tokens",&cached);
+                        audit.input_tokens=(uint64_t)input;audit.output_tokens=(uint64_t)output;
+                        audit.cached_tokens=cached>=0&&cached<=input?(uint64_t)cached:0;audit.usage_known=true;
+                    }
+                    json_object_put(response);
+                }
             }
             curl_slist_free_all(headers);memset(auth,0,sizeof(auth));
         }
         json_object_put(root);
         uint64_t completed_ns=monotonic_ns();advice.input_ns=tick.received_ns;
+        advice.request_id=audit.request_id;advice.request_started_ms=audit.started_ms;advice.completed_ms=realtime_ms();
+        audit.completed_ms=advice.completed_ms;audit.duration_ms=(double)(completed_ns-decision_start)/1e6;
+        audit.valid=ok;audit.side=advice.side;audit.confidence=advice.confidence;
         pthread_mutex_lock(&w->mutex);
         latency_record(&w->decision_latency,completed_ns-decision_start,realtime_ms());
-        if(ok)w->advice=advice;else {w->failures++;w->advice.valid=false;}
+        w->in_flight=false;w->advice=advice;if(!ok) {w->failures++;w->advice.valid=false;}
+        if(w->audit_count==AI_AUDIT_QUEUE) {w->audit_head=(w->audit_head+1)%AI_AUDIT_QUEUE;w->audit_count--;w->audit_dropped++;}
+        w->audit_queue[(w->audit_head+w->audit_count)%AI_AUDIT_QUEUE]=audit;w->audit_count++;
         pthread_mutex_unlock(&w->mutex);
         if(!ok)fprintf(stderr,"AI advice unavailable; deterministic agent remains independent. %s\n",err);
     }
@@ -88,7 +104,7 @@ int ai_start(AIWorker *w,const Config *c,char *error,size_t cap) {
 }
 void ai_submit(AIWorker *w,const Engine *e,const Tick *t) {
     if(!w->started)return;
-    pthread_mutex_lock(&w->mutex);w->tick=*t;w->features=e->features;w->equity=engine_equity(e,t->mark);w->realized=e->realized;w->entries=e->entries;
+    pthread_mutex_lock(&w->mutex);w->tick=*t;w->features=e->features;w->equity=engine_equity(e,t->mark);w->realized=e->realized;w->entries=e->entries;w->position=e->side;
     json_object *memory=json_object_new_object();
     for(int n=0;n<SKILLS;n++) {
         json_object *s=json_object_new_object();
@@ -103,7 +119,16 @@ void ai_submit(AIWorker *w,const Engine *e,const Tick *t) {
 Advice ai_latest(AIWorker *w) {
     Advice a={0};if(!w->started)return a;
     /* Never wait for the AI thread on the decision path. */
-    if(!pthread_mutex_trylock(&w->mutex)) {a=w->advice;pthread_mutex_unlock(&w->mutex);}return a;
+    if(!pthread_mutex_trylock(&w->mutex)) {a=w->advice;a.request_pending=w->in_flight;pthread_mutex_unlock(&w->mutex);}else a.lookup_busy=true;return a;
+}
+unsigned ai_audit_drain(AIWorker *w,AIRequestAudit *out,unsigned cap) {
+    bool locked=w->started;
+    if(locked&&pthread_mutex_trylock(&w->mutex))return 0;
+    unsigned count=0;while(w->audit_count&&count<cap) {
+        out[count++]=w->audit_queue[w->audit_head];w->audit_head=(w->audit_head+1)%AI_AUDIT_QUEUE;w->audit_count--;
+    }
+    if(locked)pthread_mutex_unlock(&w->mutex);
+    return count;
 }
 void ai_stop(AIWorker *w) {
     if(!w->started)return;

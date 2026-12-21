@@ -92,6 +92,7 @@ int main(int argc,char **argv) {
     signal(SIGINT,on_signal);signal(SIGTERM,on_signal);setvbuf(stdout,NULL,_IOLBF,0);
     Engine e;engine_init(&e,&c);Market market={0};Memory memory={.lock_fd=-1};AIWorker ai={0};
     EngineLatency latencies={.started_ms=realtime_ms()};
+    char audit_run[64];snprintf(audit_run,sizeof(audit_run),"production-%llu",(unsigned long long)monotonic_ns());
     Instrument instrument={.qty_step=.0001,.tick_size=1,.contract_size=1};FILE *input=NULL,*record=NULL;Stream *stream=NULL;
     const char *source=paper?"kraken-unified-ws-paper":input_path?"recorded-replay":"synthetic-replay";
     int status=1;uint64_t request_ns=0,decision_ns=0,durable_ns=0;bool opened=false;
@@ -130,6 +131,7 @@ int main(int argc,char **argv) {
                     if(policy_ack(&memory,proposed,"rejected",err)) {status=1;break;}
                 } else {
                     ai_stop(&ai);
+                    if(memory.pg&&audit_requests(memory.pg,audit_run,"production",policy_version,&ai)) {fprintf(stderr,"AI request audit commit failed\n");status=1;break;}
                     if(ai_start(&ai,&candidate,err,sizeof(err))) {
                         if(policy_ack(&memory,proposed,"rejected","AI worker could not start")||ai_start(&ai,&c,err,sizeof(err))) {status=1;break;}
                     } else {
@@ -163,14 +165,18 @@ int main(int argc,char **argv) {
         }
         Advice advice=ai_latest(&ai);
         Config decision_config=c;
+        Engine before=e;
         if(!supervised_ready)decision_config.deterministic=decision_config.ai=false;
         uint64_t start=monotonic_ns();Event v=engine_step(&e,&decision_config,&k,&instrument,&t,&advice);decision_ns=monotonic_ns()-start;v.decision_ns=decision_ns;v.policy_version=policy_version;
         latency_record(&latencies.decision,decision_ns>=v.execution_ns?decision_ns-v.execution_ns:0,realtime_ms());
         if(!supervised_ready&&!e.side&&!v.kind&&!strcmp(v.reason,"agents_disabled"))snprintf(v.reason,sizeof(v.reason),"supervisor_unavailable");
+        if(memory.pg&&valid) {v.audit=opportunity_payload(&before,&e,&decision_config,&k,&t,&advice,&v);v.audit_run=audit_run;}
         start=monotonic_ns();
-        if(memory_save(&memory,&e,&t,&v)) {fprintf(stderr,"durable commit failed; stopped, uncommitted state will not be reused\n");status=1;break;}
+        int saved=memory_save(&memory,&e,&t,&v);if(v.audit)json_object_put(v.audit);v.audit=NULL;
+        if(saved) {fprintf(stderr,"durable commit failed; stopped, uncommitted state will not be reused\n");status=1;break;}
         uint64_t committed_ns=monotonic_ns();durable_ns=committed_ns-start;
         latency_fill(&latencies,&v,&t,committed_ns,durable_ns,realtime_ms());
+        if(memory.pg&&audit_requests(memory.pg,audit_run,"production",policy_version,&ai)) {fprintf(stderr,"AI request audit unavailable; stopping to preserve trace completeness\n");status=1;break;}
         if(memory.pg&&(v.kind||monotonic_ns()-last_telemetry_ns>=UINT64_C(1000000000))) {
             if(pg_telemetry_save(&memory,&e,&c,&k,&t,&v,&ai,durable_ns,&latencies))
                 fprintf(stderr,"dashboard telemetry unavailable; account state remains committed\n");
@@ -181,7 +187,7 @@ int main(int argc,char **argv) {
         if(!quiet&&n%10==0) {printf("decision=%s pulse=%.3f recoil=%.3f spread_bps=%.3f\n",v.reason,e.features.pulse,e.features.recoil,e.features.spread_bps);summary(&e,source,request_ns,decision_ns,durable_ns);}
     }
     summary(&e,source,request_ns,decision_ns,durable_ns);
-    if(ai.started) {ai_stop(&ai);printf("ai_requests=%llu ai_failures=%llu\n",(unsigned long long)ai.requests,(unsigned long long)ai.failures);}
+    if(ai.started) {ai_stop(&ai);if(memory.pg&&audit_requests(memory.pg,audit_run,"production",policy_version,&ai))status=1;printf("ai_requests=%llu ai_failures=%llu\n",(unsigned long long)ai.requests,(unsigned long long)ai.failures);}
 cleanup:
     stream_stop(stream);
     if(ai.started)ai_stop(&ai);
