@@ -9,6 +9,7 @@
 #define N_ASSETS 37
 #define N_EVENTS 1024
 #define N_VERSION 3
+#define N_CHECKPOINT_VERSION 4
 #define N_CAPTURE 2048
 #define N_PATH 120
 typedef enum { CRYPTO, UNDERLYING, OPTION } AssetClass;
@@ -86,6 +87,11 @@ typedef struct {
   NCapture captures[N_CAPTURE];
 } NExtension;
 typedef struct {
+  uint64_t next_reset_ms;
+  double drawdown_pct;
+  bool enabled;
+} NDailyRisk;
+typedef struct {
   unsigned version;
   NConfig cfg;
   NAsset assets[N_ASSETS];
@@ -101,6 +107,7 @@ typedef struct {
   bool halted, storage_ok, stream_up[3];
   char stream_status[3][128];
   NExtension ext;
+  NDailyRisk daily_risk; /* appended to the exact version-3 checkpoint prefix */
 } NEngine;
 typedef struct {
   NAsset contracts[32];
@@ -124,6 +131,7 @@ extern NRuntime nr;
 const char *n_feature_name(int group, int index);
 void n_features(NEngine *e, int group, bool reset);
 double n_signal(const NEngine *e, int group, const NPolicy *policy);
+const char *n_qqq_entry_block(const NEngine *e, int direction);
 NPolicy n_baseline(int group);
 NExitPolicy n_exit_defaults(int group);
 bool n_exit_validate(json_object *o, NExitPolicy *p);
@@ -141,6 +149,10 @@ void n_quote(NEngine *e, int i, double bid, double ask, double bq, double aq,
              uint64_t source, uint64_t recv);
 void n_trade(NEngine *e, int i, double price, double qty, uint64_t at);
 void n_tick(NEngine *e, uint64_t now);
+bool n_resume_paper(NEngine *e);
+double n_drawdown_limit(const NEngine *e);
+bool n_daily_risk_pending(const NEngine *e);
+bool n_configure_daily_risk(NEngine *e, double percent);
 void n_disconnect(NEngine *e, int channel);
 void n_revalidate(NEngine *e);
 void n_publish(NEngine *e);
@@ -163,6 +175,7 @@ void *n_ai_worker(void *arg);
 void *n_http_worker(void *arg);
 void *n_storage_worker(void *arg);
 bool n_restore(NEngine *e);
+bool n_save(const NEngine *e);
 void n_storage_finish(void);
 json_object *n_member(json_object *o, const char *key);
 const char *n_string(json_object *o, const char *key);

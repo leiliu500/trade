@@ -33,7 +33,7 @@ int main(void) {
   snprintf(query,sizeof(query),"UPDATE %s.nova_perp_checkpoint SET version=2,state=$1 WHERE id=1",schema);
   PGresult *legacy=PQexecParams(db,query,1,types,values,lengths,formats,0);assert(PQresultStatus(legacy)==PGRES_COMMAND_OK);PQclear(legacy);
   n_init(restored,&c,200000);assert(n_restore(restored));
-  assert(restored->version==3&&restored->cash==e->cash&&restored->positions[0].qty==e->positions[0].qty);
+  assert(restored->version==N_CHECKPOINT_VERSION&&restored->cash==e->cash&&restored->positions[0].qty==e->positions[0].qty);
   assert(restored->halted&&restored->event_seq==e->event_seq&&restored->ext.trades[0].strategy_version==2);
   assert(restored->ext.performance[0][0].entries==0&&restored->stats[0][0].entries==e->stats[0][0].entries);
   n_storage_finish();
@@ -41,6 +41,39 @@ int main(void) {
   /* The schema contains only this test's data; keep it for inspection. */
   snprintf(query,sizeof(query),"SELECT count(*) FROM %s.nova_perp_events",schema);
   PGresult *r=PQexec(db,query);assert(PQresultStatus(r)==PGRES_TUPLES_OK&&strtoull(PQgetvalue(r,0,0),NULL,10)==e->event_seq);PQclear(r);
-  printf("NOVA: v2 migration, v3 recovery, cash, open position, sampled capture, events, latched risk and changed-config rejection passed (%s)\n",schema);
+  /* Resume is an explicit transaction; preserve balances, history and the new peak on restart. */
+  c.capital-=1;n_init(restored,&c,200000);assert(n_restore(restored));
+  assert(!n_resume_paper(restored)); /* migrated open position cannot be reset */
+  for(int g=0;g<N_GROUPS;g++)restored->positions[g]=(NPosition){.asset=-1};
+  restored->cash=restored->equity=9800;restored->max_dd=2.5;
+  uint64_t before=restored->event_seq;double historic=restored->stats[0][0].net;
+  /* A second owner cannot obtain the live advisory lock. */
+  r=PQexec(db,"SELECT pg_try_advisory_lock(734829105)");
+  assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"f"));PQclear(r);
+  assert(n_resume_paper(restored)&&n_save(restored));n_storage_finish();
+  n_init(restored,&c,300000);assert(n_restore(restored));
+  assert(!restored->halted&&restored->peak==9800&&restored->cash==9800&&restored->max_dd==2.5);
+  assert(restored->event_seq==before+1&&restored->stats[0][0].net==historic&&!n_resume_paper(restored));
+  snprintf(query,sizeof(query),"SELECT count(*) FROM %s.nova_perp_events WHERE payload->>'kind'='risk_resume'",schema);
+  r=PQexec(db,query);assert(PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"1"));PQclear(r);
+  n_storage_finish();
+  /* A real v3-sized checkpoint retains the entire strategy extension on upgrade. */
+  *e=*restored;e->version=3;lengths[0]=(int)offsetof(NEngine,daily_risk);
+  snprintf(query,sizeof(query),"UPDATE %s.nova_perp_checkpoint SET version=3,state=$1 WHERE id=1",schema);
+  r=PQexecParams(db,query,1,types,values,lengths,formats,0);assert(PQresultStatus(r)==PGRES_COMMAND_OK);PQclear(r);
+  n_init(restored,&c,400000);assert(n_restore(restored));
+  assert(restored->version==N_CHECKPOINT_VERSION&&!restored->daily_risk.enabled);
+  assert(restored->cash==e->cash&&!memcmp(&restored->ext,&e->ext,sizeof(e->ext)));
+  assert(n_configure_daily_risk(restored,10));uint64_t deadline=restored->daily_risk.next_reset_ms;
+  restored->cash=8700;n_tick(restored,restored->now_ms+1);assert(restored->halted);
+  assert(n_save(restored));n_storage_finish();
+  n_init(restored,&c,500000);assert(n_restore(restored));
+  assert(restored->halted&&n_drawdown_limit(restored)==10&&restored->daily_risk.next_reset_ms==deadline);
+  n_tick(restored,deadline);assert(!restored->halted&&restored->peak==8700);
+  assert(n_save(restored));uint64_t renewed_seq=restored->event_seq;n_storage_finish();
+  n_init(restored,&c,600000);assert(n_restore(restored));
+  assert(!restored->halted&&restored->peak==8700&&restored->daily_risk.next_reset_ms==deadline+86400000);
+  n_tick(restored,deadline+1);assert(restored->event_seq==renewed_seq);n_storage_finish();
+  printf("NOVA: v2/v3 migration, v4 recovery, cash, positions, capture, events, manual resume, daily renewal, lock and configuration checks passed (%s)\n",schema);
   PQfinish(db);free(e);free(restored);return 0;
 }

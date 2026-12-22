@@ -13,6 +13,8 @@ build/test-nova: $(NCORE) nova/tests/core.c nova/include/nova.h nova/Makefile | 
 	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tests/core.c -o $@ $(NLIBS)
 test: build/test-nova
 	./build/test-nova
+build/audit-nova-qqq: $(NCORE) nova/tools/audit_qqq_entries.c nova/include/nova.h nova/Makefile | build
+	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tools/audit_qqq_entries.c -o $@ $(NLIBS)
 build/test-nova-codec: $(NCORE) nova/src/codec.c nova/tests/codec.c nova/include/nova.h nova/Makefile | build
 	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/src/codec.c nova/tests/codec.c -o $@ $(NLIBS) -lmsgpackc
 codec-test: build/test-nova-codec

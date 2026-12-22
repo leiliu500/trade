@@ -42,7 +42,7 @@ bool n_config(NConfig *c) {
     c->funding_bps_hour >= 0 && c->funding_bps_hour <= 100;
 }
 void n_init(NEngine *e, const NConfig *c, uint64_t now) {
-  memset(e, 0, sizeof(*e)); e->version = N_VERSION; e->cfg = *c;
+  memset(e, 0, sizeof(*e)); e->version = N_CHECKPOINT_VERSION; e->cfg = *c;
   e->cash = e->equity = e->peak = c->capital; e->started_ms = e->now_ms = now;
   e->storage_ok = true; e->ext.since_ms=now;
   for(int g=0;g<N_GROUPS;g++)e->ext.exits[g]=n_exit_defaults(g);
@@ -119,6 +119,25 @@ static double available(const NEngine *e,int current) {
   }
   return fmax(0,fmin(e->cash,e->equity)-reserved);
 }
+static bool flat(const NEngine *e) {
+  for(int g=0;g<N_GROUPS;g++)if(e->positions[g].asset>=0||e->positions[g].qty!=0||e->positions[g].pending!=0)return false;
+  return true;
+}
+static void risk_event(NEngine *e,const char *kind,const char *reason) {
+  n_event(e,0,0,-1,kind,reason,e->peak,0,0,0,0,0);
+  NEvent *v=&e->events[(e->event_seq-1)%N_EVENTS];strcpy(v->symbol,"PORTFOLIO");
+  memset(&e->ext.event_meta[(v->seq-1)%N_EVENTS],0,sizeof(NTradeMeta));
+}
+double n_drawdown_limit(const NEngine *e){return e->daily_risk.enabled?e->daily_risk.drawdown_pct:e->cfg.drawdown_pct;}
+bool n_daily_risk_pending(const NEngine *e){return e->daily_risk.enabled&&e->now_ms>=e->daily_risk.next_reset_ms;}
+bool n_configure_daily_risk(NEngine *e,double percent) {
+  if(!e->storage_ok||!isfinite(percent)||percent<=0||percent>10)return false;
+  if(e->daily_risk.enabled&&e->daily_risk.drawdown_pct==percent)return true;
+  if(!e->daily_risk.enabled)e->daily_risk.next_reset_ms=(e->now_ms/86400000+1)*86400000;
+  e->daily_risk.enabled=true;e->daily_risk.drawdown_pct=percent;
+  char reason[64];snprintf(reason,sizeof(reason),"Authorized %.2f%% daily limit; renew at 00:00 UTC",percent);
+  risk_event(e,"risk_config",reason);return true;
+}
 static void mark(NEngine *e) {
   e->equity = e->cash;
   for (int g = 0; g < N_GROUPS; g++) {
@@ -133,7 +152,14 @@ static void mark(NEngine *e) {
   e->peak = fmax(e->peak, e->equity);
   double dd = e->peak > 0 ? 100 * (e->peak - e->equity) / e->peak : 100;
   e->max_dd = fmax(e->max_dd, dd);
-  if (dd >= e->cfg.drawdown_pct) e->halted = true;
+  if (dd >= n_drawdown_limit(e)) e->halted = true;
+  /* Do not forgive an unclosed loss or mark stale overnight positions as flat.
+     Pending fills are cancelled; existing positions keep their normal management. */
+  if(n_daily_risk_pending(e)&&e->storage_ok&&flat(e)&&isfinite(e->cash)&&e->cash>0) {
+    e->peak=e->equity=e->cash;e->halted=false;
+    e->daily_risk.next_reset_ms=(e->now_ms/86400000+1)*86400000;
+    risk_event(e,"risk_daily_reset","Daily paper risk renewed after UTC midnight; account flat");
+  }
 }
 static void skip(NEngine *e, int g, int agent, Reason r) {
   e->stats[g][agent].skipped[r]++;e->ext.performance[g][agent].skipped[r]++;
@@ -199,8 +225,16 @@ static void manage(NEngine *e, int g, int quote_asset) {
   NStats *st = &e->stats[g][p->owner];
   NTradeMeta *m=&e->ext.trades[g];
   if (p->pending == 1 && e->now_ms >= p->due_ms) {
+    if(g==4) {
+      double current=position_signal(e,g);
+      const char *blocked=n_qqq_entry_block(e,a->direction);
+      if(current*a->direction<m->policy.threshold||blocked) {
+        skip(e,g,p->owner,WEAK_SIGNAL);
+        clear_pending(e,g,blocked?blocked:"QQQ score below frozen threshold");return;
+      }
+    }
     double limit = g < 3 ? .005 : .08;
-    if (e->halted || !e->storage_ok || (g >= 3 && !session(e, true)) ||
+    if (e->halted || !e->storage_ok || n_daily_risk_pending(e) || (g >= 3 && !session(e, true)) ||
         !fresh(e, &e->assets[g]) || (a->ask - a->bid) / a->mid > limit ||
         (p->owner && m->policy.expires_ms <= e->now_ms) ||
         position_signal(e, g) * (g < 3 ? p->side : a->direction) < 0 ||
@@ -226,10 +260,15 @@ static void manage(NEngine *e, int g, int quote_asset) {
     p->target_bps=g<3?fmax(costs*m->exits.target_cost_multiple,e->ext.features[g].noise_bps*5):
       fmax(g==3?1200:1800,costs*m->exits.target_cost_multiple);
     m->entry_seq=e->event_seq+1;
+    if(g==4) {
+      /* Intent events retain intent features; fills record the evidence actually used. */
+      p->signal=position_signal(e,g);
+      memcpy(m->entry_features,e->ext.features[g].features,sizeof(m->entry_features));
+    }
     e->ext.performance[g][p->owner].entries++;
     e->cash -= (g<3?0:price*qty*mult) + p->entry_fee;
     st->entries++; st->fees += p->entry_fee; e->fills++; e->fill_ms += e->now_ms - p->intent_ms;
-    n_event(e, g, p->owner, p->asset, "entry", "Next-quote paper fill", price, qty, 0, p->entry_fee, p->signal, e->now_ms - p->intent_ms);
+    n_event(e, g, p->owner, p->asset, "entry", g==4?"QQQ sustained entry v3.1":"Next-quote paper fill", price, qty, 0, p->entry_fee, p->signal, e->now_ms - p->intent_ms);
   }
   if (p->qty <= 0) return;
   double price = (p->side>0?a->bid:a->ask) * (1 - p->side*e->cfg.slippage_bps / 10000);
@@ -287,6 +326,7 @@ static void decide(NEngine *e, int g) {
     double s = signal(e, g, j); e->stats[g][j].signal = s;
     if (p->asset >= 0) { skip(e, g, j, ALLOCATED); continue; }
     if (e->halted || !e->storage_ok) { skip(e, g, j, RISK_LIMIT); continue; }
+    if(n_daily_risk_pending(e)) {skip(e,g,j,RISK_LIMIT);snprintf(e->stats[g][j].reason,64,"Daily renewal waiting for flat account");continue;}
     if (!fresh(e, a)) { skip(e, g, j, WAIT_DATA); continue; }
     if (a->samples < 20 || e->now_ms - a->start_ms < e->cfg.warmup_ms) { skip(e, g, j, WARMUP); continue; }
     if (g >= 3 && !session(e, true)) { skip(e, g, j, SESSION_CLOSED); continue; }
@@ -294,6 +334,10 @@ static void decide(NEngine *e, int g) {
     if (p->last_close_ms && e->now_ms - p->last_close_ms < e->cfg.cooldown_ms) { skip(e, g, j, COOLDOWN); continue; }
     double threshold = j ? e->policies[g].threshold : n_baseline(g).threshold;
     if (fabs(s) < threshold) { skip(e, g, j, WEAK_SIGNAL); continue; }
+    if(g==4) {
+      const char *blocked=n_qqq_entry_block(e,s>0?1:-1);
+      if(blocked){skip(e,g,j,WEAK_SIGNAL);snprintf(e->stats[g][j].reason,64,"%s",blocked);continue;}
+    }
     int i = select_asset(e, g, s);
     if (i < 0) { skip(e, g, j, NO_CONTRACT); continue; }
     NAsset *x = &e->assets[i];
@@ -306,7 +350,7 @@ static void decide(NEngine *e, int g) {
       .policy=j?e->policies[g]:n_baseline(g),.exits=j?e->ext.exits[g]:n_exit_defaults(g)};
     memcpy(m->entry_features,e->ext.features[g].features,sizeof(m->entry_features));
     snprintf(e->stats[g][j].reason, 64, "Entry queued; waiting for next quote");
-    n_event(e, g, j, i, "entry_intent", "Asset policy signal", side>0?x->ask:x->bid, 0, 0, 0, s, 0);
+    n_event(e, g, j, i, "entry_intent", g==4?"QQQ sustained entry v3.1":"Asset policy signal", side>0?x->ask:x->bid, 0, 0, 0, s, 0);
   }
 }
 void n_quote(NEngine *e, int i, double bid, double ask, double bq, double aq, uint64_t source, uint64_t recv) {
@@ -377,6 +421,15 @@ void n_tick(NEngine *e, uint64_t now) {
     if (p->pending == 1 && now - p->intent_ms > (g < 3 ? 30000ULL : 10000ULL)) clear_pending(e, g, "Entry quote timeout");
   }
   accrue(e); mark(e);
+}
+/* Explicit operator action only. Never invoked by ticks, reconnects or startup. */
+bool n_resume_paper(NEngine *e) {
+  if(!e->halted||!e->storage_ok||!isfinite(e->cash)||e->cash<=0)return false;
+  if(!flat(e))return false;
+  char reason[64];snprintf(reason,sizeof(reason),"Authorized resume; prior peak %.6f",e->peak);
+  e->equity=e->peak=e->cash;e->halted=false;
+  risk_event(e,"risk_resume",reason);
+  return true;
 }
 void n_disconnect(NEngine *e, int ch) {
   e->stream_up[ch] = false;

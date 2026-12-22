@@ -20,6 +20,32 @@ double n_signal(const NEngine *e,int g,const NPolicy *p) {
   const double *f=e->ext.features[g].features;
   return bounded(p->weights[0]*f[0]+p->weights[1]*f[1]+p->weights[2]*f[2]);
 }
+/* Entry-only QQQ confirmation, shared by both agents and repeated at fill.
+   Use observed history only; quote bursts cannot manufacture elapsed evidence.
+   These fixed research defaults are not a calibrated profitability estimate. */
+const char *n_qqq_entry_block(const NEngine *e,int direction) {
+  const NFeatures *f=&e->ext.features[4];const NAsset *a=&e->assets[4];
+  if(!a->valid||!f->sampled_ms||e->now_ms<f->sampled_ms||e->now_ms-f->sampled_ms>2000)
+    return "QQQ sampled path stale";
+  uint64_t count=f->count<N_PATH?f->count:N_PATH,first_ms=0,last_ms=0;
+  double first=0,prior=0;unsigned observations=0;
+  for(uint64_t k=f->count-count;k<f->count;k++) {
+    unsigned i=k%N_PATH;uint64_t at=f->times[i];
+    if(at>e->now_ms||e->now_ms-at>60000)continue;
+    if(last_ms&&at-last_ms>5000){observations=0;first_ms=0;first=prior=0;}
+    if(!observations){first=f->prices[i];first_ms=at;}
+    last_ms=at;observations++;
+    if(e->now_ms-at>=5000)prior=f->prices[i];
+  }
+  if(observations<20||!first_ms||last_ms-first_ms<20000||prior<=0||first<=0)
+    return "QQQ needs observed path warmup";
+  if(direction*f->features[1]<.20)return "QQQ direction too noisy";
+  double noise=fmax(2,f->noise_bps),spread=(a->ask-a->bid)/a->mid*10000;
+  double established=direction*log(prior/first)*10000;
+  if(established<fmax(noise,spread))return "QQQ move not sustained";
+  if(direction*log(a->mid/prior)*10000 < -noise)return "QQQ setup retracing";
+  return NULL;
+}
 /* One observation per elapsed second: quote frequency cannot multiply evidence.
    Gaps are not interpolated; sparse paths are explicitly observable. */
 void n_features(NEngine *e,int g,bool reset) {

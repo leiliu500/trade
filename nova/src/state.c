@@ -64,6 +64,7 @@ static json_object *asset_json(const NEngine *e, const NAsset *a) {
 json_object *n_agent_context(const NEngine *e, int g) {
   json_object *o = json_object_new_object(), *agents = json_object_new_array();
   STR(o,"asset",n_groups[g]);NUM(o,"strategy_version",N_VERSION);
+  if(g==4)STR(o,"entry_rules","QQQ sustained entry v3.1: observed 20s path, directional efficiency >=0.20, move established 5s earlier above noise/spread, no material retracement; frozen threshold rechecked at fill. Existing v3 totals include earlier entry rules; use entry-event reason for cohorts.");
   const NFeatures *f=&e->ext.features[g];json_object *features=json_object_new_array();
   for(int k=0;k<3;k++){json_object *v=json_object_new_object();STR(v,"name",n_feature_name(g,k));NUM(v,"value",f->features[k]);json_object_array_add(features,v);}
   json_object_object_add(o,"features",features);NUM(o,"noise_bps",f->noise_bps);NUM(o,"observed_range_bps",f->range_bps);
@@ -128,7 +129,11 @@ json_object *n_json(const NEngine *e) {
   STR(o,"profitability","Unproven; forward results include configured trading costs, exclude AI/hosting");
   NUM(o,"now_ms",e->now_ms); NUM(o,"started_ms",e->started_ms); NUM(o,"capital",e->cfg.capital);
   NUM(o,"cash",e->cash); NUM(o,"equity",e->equity); NUM(o,"net",e->equity-e->cfg.capital);
-  NUM(o,"max_drawdown_pct",e->max_dd); NUM(o,"drawdown_limit_pct",e->cfg.drawdown_pct);
+  NUM(o,"max_drawdown_pct",e->max_dd); NUM(o,"drawdown_limit_pct",n_drawdown_limit(e));
+  NUM(o,"checkpoint_version",e->version);BOOL(o,"daily_risk_enabled",e->daily_risk.enabled);
+  NUM(o,"risk_next_reset_ms",e->daily_risk.next_reset_ms);BOOL(o,"risk_renewal_pending",n_daily_risk_pending(e));
+  STR(o,"risk_reset_schedule",e->daily_risk.enabled?"00:00 UTC daily; waits until flat with healthy storage":"Explicit operator resume only");
+  NUM(o,"risk_peak",e->peak);NUM(o,"current_drawdown_pct",e->peak>0?100*(e->peak-e->equity)/e->peak:0);
   BOOL(o,"halted",e->halted); BOOL(o,"storage_ok",e->storage_ok); NUM(o,"ticks",e->ticks); NUM(o,"invalid",e->invalid);
   NUM(o,"mean_decision_ns",e->ticks ? (double)e->decision_ns/e->ticks : 0);
   NUM(o,"max_decision_ns",e->decision_max_ns);
@@ -213,9 +218,16 @@ bool n_exit_validate(json_object *o,NExitPolicy *p) {
 }
 bool n_upgrade(NEngine *e,const void *data,size_t len) {
   unsigned version=0;if(len<sizeof(version))return false;memcpy(&version,data,sizeof(version));
-  if(version==N_VERSION&&len==sizeof(*e)){memcpy(e,data,len);return true;}
+  if(version==N_CHECKPOINT_VERSION&&len==sizeof(*e)){
+    memcpy(e,data,len);
+    return !e->daily_risk.enabled||(isfinite(e->daily_risk.drawdown_pct)&&e->daily_risk.drawdown_pct>0&&
+      e->daily_risk.drawdown_pct<=10&&e->daily_risk.next_reset_ms&&e->daily_risk.next_reset_ms%86400000==0);
+  }
+  if(version==3&&len==offsetof(NEngine,daily_risk)) {
+    memset(e,0,sizeof(*e));memcpy(e,data,len);e->version=N_CHECKPOINT_VERSION;return true;
+  }
   if(version!=2||len!=offsetof(NEngine,ext))return false;
-  memset(e,0,sizeof(*e));memcpy(e,data,len);e->version=N_VERSION;
+  memset(e,0,sizeof(*e));memcpy(e,data,len);e->version=N_CHECKPOINT_VERSION;
   e->ext.since_ms=n_wall();e->ext.since_seq=e->event_seq;
   for(int g=0;g<N_GROUPS;g++) {
     e->ext.exits[g]=n_exit_defaults(g);

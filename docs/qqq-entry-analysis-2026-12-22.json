@@ -1,0 +1,182 @@
+{
+  "as_of_utc": "2026-12-22T16:27:51.810000+00:00",
+  "qqq": {
+    "closed": 9,
+    "wins": 4,
+    "net": -163.18199999999982,
+    "win_sum": 33.58300000000014,
+    "loss_sum": 196.76499999999993,
+    "profit_factor": 0.17067567910959852,
+    "mean_win": 8.395750000000035,
+    "mean_loss": -39.35299999999999
+  },
+  "portfolio": {
+    "cash": 9834.630330138369,
+    "equity": 9834.630330138369,
+    "max_drawdown_pct": 2.03541109580737,
+    "halted": true
+  },
+  "sampled_diagnostic": {
+    "interpretation": "Sampled eligibility observations, not independent trades or counterfactual profit. Contract availability, fill delay, risk, allocation and AI policies are not simulated.",
+    "samples": 6929,
+    "baseline_score_eligible": 524,
+    "sustained_entry_eligible": 130,
+    "blocked": {
+      "QQQ move not sustained": 8,
+      "QQQ direction too noisy": 386
+    }
+  },
+  "trades": [
+    {
+      "entry_seq": 1116.0,
+      "exit_seq": 1126.0,
+      "symbol": "QQQ261223C00670000",
+      "agent": 0.0,
+      "net": 4.667000000000044,
+      "reason": "Protect net gain",
+      "entry_features": [
+        0.8737856356437775,
+        0.4535018322256693,
+        0.0
+      ],
+      "mfe_net_bps": 898.6687510982669,
+      "mae_net_bps": -918.7859397817397,
+      "held_seconds": 38.493
+    },
+    {
+      "entry_seq": 1132.0,
+      "exit_seq": 1135.0,
+      "symbol": "QQQ261223P00669000",
+      "agent": 1.0,
+      "net": -0.37399999999998523,
+      "reason": "Protect net gain",
+      "entry_features": [
+        -0.613191155038056,
+        -0.05763436890926371,
+        -0.6871267731454415
+      ],
+      "mfe_net_bps": 450.99026171777155,
+      "mae_net_bps": -468.18222562383835,
+      "held_seconds": 89.882
+    },
+    {
+      "entry_seq": 1146.0,
+      "exit_seq": 1160.0,
+      "symbol": "QQQ261223C00670000",
+      "agent": 0.0,
+      "net": -60.33600000000001,
+      "reason": "Protective stop",
+      "entry_features": [
+        0.34017656588753065,
+        0.14901344905984884,
+        0.4160453282045021
+      ],
+      "mfe_net_bps": 0.0,
+      "mae_net_bps": -1630.3766273772274,
+      "held_seconds": 118.178
+    },
+    {
+      "entry_seq": 1162.0,
+      "exit_seq": 1169.0,
+      "symbol": "QQQ261223P00668000",
+      "agent": 1.0,
+      "net": 4.643000000000065,
+      "reason": "Protect net gain",
+      "entry_features": [
+        -0.6058859092303386,
+        -0.18276609706189692,
+        -0.48291937351190517
+      ],
+      "mfe_net_bps": 375.3351893723835,
+      "mae_net_bps": -778.0495183014666,
+      "held_seconds": 70.749
+    },
+    {
+      "entry_seq": 1173.0,
+      "exit_seq": 1177.0,
+      "symbol": "QQQ261223P00668000",
+      "agent": 0.0,
+      "net": 14.635000000000066,
+      "reason": "Protect net gain",
+      "entry_features": [
+        -0.9999981978840609,
+        -0.5362419850782633,
+        -0.9864472488977396
+      ],
+      "mfe_net_bps": 361.2857675378521,
+      "mae_net_bps": -749.3809879999295,
+      "held_seconds": 34.347
+    },
+    {
+      "entry_seq": 1181.0,
+      "exit_seq": 1186.0,
+      "symbol": "QQQ261223P00668000",
+      "agent": 1.0,
+      "net": -70.36400000000002,
+      "reason": "Protective stop",
+      "entry_features": [
+        -0.3463506457010556,
+        -0.039605467666475526,
+        -0.7408055338705114
+      ],
+      "mfe_net_bps": 103.82193224276514,
+      "mae_net_bps": -1580.8973036853308,
+      "held_seconds": 95.431
+    },
+    {
+      "entry_seq": 1192.0,
+      "exit_seq": 1194.0,
+      "symbol": "QQQ261223P00668000",
+      "agent": 0.0,
+      "net": 9.63799999999997,
+      "reason": "Protect net gain",
+      "entry_features": [
+        -0.4520242338336537,
+        -0.042775165437707506,
+        -0.5056034998039476
+      ],
+      "mfe_net_bps": 490.8018396320737,
+      "mae_net_bps": -133.94821035792734,
+      "held_seconds": 18.143
+    },
+    {
+      "entry_seq": 1201.0,
+      "exit_seq": 1205.0,
+      "symbol": "QQQ261223P00667000",
+      "agent": 1.0,
+      "net": -5.3449999999999545,
+      "reason": "Protect net gain",
+      "entry_features": [
+        -0.8311478821327924,
+        -0.047982562339915984,
+        -0.37765552823778414
+      ],
+      "mfe_net_bps": 401.31699687459746,
+      "mae_net_bps": -831.066663379652,
+      "held_seconds": 79.042
+    },
+    {
+      "entry_seq": 1207.0,
+      "exit_seq": 1217.0,
+      "symbol": "QQQ261223P00667000",
+      "agent": 0.0,
+      "net": -60.34599999999999,
+      "reason": "Portfolio drawdown stop",
+      "entry_features": [
+        -0.3900231628373934,
+        -0.14021341236123727,
+        -0.4130331465068381
+      ],
+      "mfe_net_bps": 0.0,
+      "mae_net_bps": -1527.441347173603,
+      "held_seconds": 126.763
+    }
+  ],
+  "limitations": [
+    "Nine historical trades are insufficient to establish a profitable policy.",
+    "Entry rules selected after inspecting this session; no held-out profitability result.",
+    "Sampled diagnostic does not reconstruct tick-complete fills, costs, contracts or AI decisions.",
+    "Aggregate strategy-v3 totals include the older QQQ entry rules.",
+    "Portfolio risk latch preserved; no post-change trades claimed."
+  ]
+}

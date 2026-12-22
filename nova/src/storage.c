@@ -66,8 +66,9 @@ static bool persist(const NEngine *e) {
     ok=r&&PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);json_object_put(samples);
   }
   if(ok) {
-    const char *values[]={(const char *)e};int lengths[]={(int)sizeof(*e)},formats[]={1};Oid types[]={17};
-    PGresult *r=PQexecParams(db,"INSERT INTO nova_perp_checkpoint(id,version,state) VALUES(1,3,$1) ON CONFLICT(id) DO UPDATE SET version=3,state=EXCLUDED.state",1,types,values,lengths,formats,0);
+    char version[16];snprintf(version,sizeof(version),"%u",e->version);
+    const char *values[]={(const char *)e,version};int lengths[]={(int)sizeof(*e),0},formats[]={1,0};Oid types[]={17,23};
+    PGresult *r=PQexecParams(db,"INSERT INTO nova_perp_checkpoint(id,version,state) VALUES(1,$2,$1) ON CONFLICT(id) DO UPDATE SET version=EXCLUDED.version,state=EXCLUDED.state",2,types,values,lengths,formats,0);
     ok=r&&PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);
   }
   if(ok) {
@@ -79,6 +80,7 @@ static bool persist(const NEngine *e) {
   if(ok){saved_seq=e->event_seq;saved_capture=e->ext.capture_seq;}
   return ok;
 }
+bool n_save(const NEngine *e){return db&&persist(e);}
 void *n_storage_worker(void *arg) {
   (void)arg;NEngine *e=malloc(sizeof(*e));if(!e){atomic_store(&nr.storage_failed,true);return NULL;}
   do {

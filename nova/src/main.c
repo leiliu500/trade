@@ -39,13 +39,31 @@ static int replay(const char *path) {
 int main(int argc,char **argv) {
   if(argc==2&&!strcmp(argv[1],"bench"))return bench();
   if(argc==3&&!strcmp(argv[1],"replay"))return replay(argv[2]);
-  if(argc<2||strcmp(argv[1],"paper")){fprintf(stderr,"Usage: nova paper [seconds] | bench | replay file.jsonl. Broker live execution is not implemented.\n");return 2;}
+  bool resume=argc==2&&!strcmp(argv[1],"resume-paper");
+  bool daily=argc==3&&!strcmp(argv[1],"daily-paper-risk");double daily_percent=0;
+  if(daily){char *end;daily_percent=strtod(argv[2],&end);if(!*argv[2]||*end){fputs("Invalid daily risk percentage\n",stderr);return 2;}}
+  if(!resume&&!daily&&(argc<2||strcmp(argv[1],"paper"))){fprintf(stderr,"Usage: nova paper [seconds] | resume-paper | daily-paper-risk percent | bench | replay file.jsonl. Broker live execution is not implemented.\n");return 2;}
   NConfig c;if(!n_config(&c)){fprintf(stderr,"Invalid NOVA configuration\n");return 2;}
   NEngine *e=malloc(sizeof(*e));if(!e)return 1;n_init(e,&c,n_wall());
   const char *key=getenv("ALPACA_API_KEY"),*secret=getenv("ALPACA_API_SECRET"),*ai=getenv("OPENAI_API_KEY");
   nr.credentials=key&&*key&&secret&&*secret;nr.ai_enabled=ai&&*ai;
   snprintf(nr.ai_status,128,"%s",nr.ai_enabled?"Waiting for asset warmup":"OPENAI_API_KEY not configured; deterministic agents active");
   if(!n_restore(e)){fprintf(stderr,"NOVA persistence startup failed (database, exclusive lock, checkpoint ABI or configuration mismatch). Existing history was not reset.\n");n_storage_finish();free(e);return 1;}
+  if(daily) {
+    bool ok=n_configure_daily_risk(e,daily_percent)&&n_save(e);
+    if(ok)printf("{\"daily_risk_enabled\":true,\"drawdown_limit_pct\":%.6f,\"next_reset_ms\":%llu,\"event_seq\":%llu,\"halted\":%s}\n",
+      n_drawdown_limit(e),(unsigned long long)e->daily_risk.next_reset_ms,(unsigned long long)e->event_seq,e->halted?"true":"false");
+    else fputs("Daily paper risk configuration failed; percentage must be positive and at most 10, with healthy exclusive persistence.\n",stderr);
+    n_storage_finish();free(e);return ok?0:1;
+  }
+  if(resume) {
+    double previous_peak=e->peak;
+    bool ok=n_resume_paper(e)&&n_save(e);
+    if(ok)printf("{\"resumed\":true,\"event_seq\":%llu,\"cash\":%.10f,\"previous_risk_peak\":%.10f,\"risk_peak\":%.10f,\"historical_max_drawdown_pct\":%.10f,\"drawdown_limit_pct\":%.10f}\n",
+      (unsigned long long)e->event_seq,e->cash,previous_peak,e->peak,e->max_dd,n_drawdown_limit(e));
+    else fputs("Paper resume rejected or persistence failed; requires an exclusively locked, halted, flat account with healthy storage and positive cash.\n",stderr);
+    n_storage_finish();free(e);return ok?0:1;
+  }
   signal(SIGINT,stop);signal(SIGTERM,stop);signal(SIGPIPE,SIG_IGN);curl_global_init(CURL_GLOBAL_DEFAULT);
   n_publish(e);pthread_t threads[4];void *(*workers[])(void *)={n_storage_worker,n_http_worker,n_catalog_worker,n_ai_worker};
   unsigned count=0;for(;count<4;count++)if(pthread_create(&threads[count],NULL,workers[count],NULL))break;
