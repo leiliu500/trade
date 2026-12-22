@@ -13,9 +13,25 @@ static void clock_refresh(NCatalog *c) {
   long status;json_object *o=n_get("https://paper-api.alpaca.markets/v2/clock",&status);
   if(o) {
     uint64_t now=n_wall();bool open=json_object_get_boolean(n_member(o,"is_open"));
-    c->checked_ms=now;
-    c->market_open_ms=open?now-1:n_timestamp(n_member(o,"next_open"));
-    c->market_close_ms=open?n_timestamp(n_member(o,"next_close")):0;
+    uint64_t close=open?n_timestamp(n_member(o,"next_close")):0;
+    if(!open) {c->market_open_ms=n_timestamp(n_member(o,"next_open"));c->market_close_ms=0;c->checked_ms=now;}
+    else if(c->market_close_ms==close&&c->market_open_ms&&c->market_open_ms<now)c->checked_ms=now;
+    else {
+      /* Calendar hours are Eastern. Subtract the same-day open-to-close duration
+         from the timezone-qualified clock close; this handles DST and early closes. */
+      char day[16],url[256];date_at(close,day);
+      snprintf(url,sizeof(url),"https://paper-api.alpaca.markets/v2/calendar?start=%s&end=%s",day,day);
+      json_object *calendar=n_get(url,&status);
+      if(json_object_is_type(calendar,json_type_array)&&json_object_array_length(calendar)==1) {
+        json_object *row=json_object_array_get_idx(calendar,0);int oh,om,ch,cm;
+        if(!strcmp(n_string(row,"date"),day)&&sscanf(n_string(row,"open"),"%d:%d",&oh,&om)==2&&
+          sscanf(n_string(row,"close"),"%d:%d",&ch,&cm)==2&&oh>=0&&oh<24&&ch>=0&&ch<24&&om>=0&&om<60&&cm>=0&&cm<60&&ch*60+cm>oh*60+om) {
+          c->market_open_ms=close-(uint64_t)((ch-oh)*60+cm-om)*60000;
+          c->market_close_ms=close;c->checked_ms=now;
+        }
+      }
+      json_object_put(calendar);
+    }
     json_object_put(o);
   }
 }

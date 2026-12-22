@@ -8,7 +8,9 @@
 #define N_GROUPS 5
 #define N_ASSETS 37
 #define N_EVENTS 1024
-#define N_VERSION 2
+#define N_VERSION 3
+#define N_CAPTURE 2048
+#define N_PATH 120
 typedef enum { CRYPTO, UNDERLYING, OPTION } AssetClass;
 typedef enum { WAIT_DATA, WARMUP, WEAK_SIGNAL, WIDE_SPREAD, NO_CONTRACT,
                COOLDOWN, RISK_LIMIT, SESSION_CLOSED, AI_EXPIRED, NO_LIQUIDITY,
@@ -52,6 +54,37 @@ typedef struct {
   char symbol[32], kind[24], reason[64];
   double price, qty, net, fee, signal, funding;
 } NEvent;
+/* Append-only checkpoint extension: the version-2 prefix remains byte-compatible. */
+typedef struct { double min_hold_s, reversal_s, target_cost_multiple; } NExitPolicy;
+typedef struct {
+  double prices[N_PATH], features[3], noise_bps, range_bps, efficiency;
+  uint64_t times[N_PATH], count, sampled_ms, session_ms, observed_ms;
+  double volume, turnover, quote_sum, quote_count, anchor, reclaim;
+  double opening_high, opening_low;
+  bool partial_session;
+} NFeatures;
+typedef struct {
+  unsigned strategy_version;
+  NPolicy policy;
+  NExitPolicy exits;
+  double entry_features[3], entry_underlying, entry_spread_bps, cost_bps, entry_price, entry_fee;
+  double mfe_bps, mae_bps, exit_features[3];
+  uint64_t entry_seq, reversal_since_ms, reversal_last_ms, opened_ms;
+} NTradeMeta;
+typedef struct {
+  uint64_t seq, at_ms, source_ms;
+  int asset;
+  double bid, ask, bq, aq, flow, features[3];
+  char symbol[32];
+} NCapture;
+typedef struct {
+  uint64_t since_ms, since_seq, capture_seq, capture_at[N_ASSETS];
+  NFeatures features[N_GROUPS];
+  NTradeMeta trades[N_GROUPS], event_meta[N_EVENTS];
+  NExitPolicy exits[N_GROUPS];
+  NStats performance[N_GROUPS][2];
+  NCapture captures[N_CAPTURE];
+} NExtension;
 typedef struct {
   unsigned version;
   NConfig cfg;
@@ -67,6 +100,7 @@ typedef struct {
   double cash, equity, peak, max_dd;
   bool halted, storage_ok, stream_up[3];
   char stream_status[3][128];
+  NExtension ext;
 } NEngine;
 typedef struct {
   NAsset contracts[32];
@@ -79,6 +113,7 @@ typedef struct {
   NEngine snapshot;
   NCatalog catalog;
   NPolicy proposals[N_GROUPS];
+  NExitPolicy proposal_exits[N_GROUPS];
   bool proposal_ready[N_GROUPS];
   atomic_bool stop, workers_stop, storage_failed;
   char ai_status[128];
@@ -86,6 +121,15 @@ typedef struct {
   bool credentials, ai_enabled;
 } NRuntime;
 extern NRuntime nr;
+const char *n_feature_name(int group, int index);
+void n_features(NEngine *e, int group, bool reset);
+double n_signal(const NEngine *e, int group, const NPolicy *policy);
+NPolicy n_baseline(int group);
+NExitPolicy n_exit_defaults(int group);
+bool n_exit_validate(json_object *o, NExitPolicy *p);
+bool n_upgrade(NEngine *e, const void *data, size_t len);
+json_object *n_event_detail(const NEngine *e, const NEvent *v);
+json_object *n_capture_json(const NCapture *v);
 uint64_t n_wall(void);
 uint64_t n_mono(void);
 void n_defaults(NConfig *c);

@@ -8,11 +8,11 @@ static bool read_text(const char *path,char *out,size_t cap) {
   size_t n=fread(out,1,cap-1,f);bool ok=!ferror(f)&&feof(f);out[n]=0;fclose(f);return ok;
 }
 static json_object *schema(void) {
-  return json_tokener_parse("{\"type\":\"object\",\"properties\":{\"weights\":{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":3,\"maxItems\":3},\"threshold\":{\"type\":\"number\"},\"rationale\":{\"type\":\"string\"}},\"required\":[\"weights\",\"threshold\",\"rationale\"],\"additionalProperties\":false}");
+  return json_tokener_parse("{\"type\":\"object\",\"properties\":{\"weights\":{\"type\":\"array\",\"items\":{\"type\":\"number\"},\"minItems\":3,\"maxItems\":3},\"threshold\":{\"type\":\"number\"},\"min_hold_s\":{\"type\":\"number\"},\"reversal_s\":{\"type\":\"number\"},\"target_cost_multiple\":{\"type\":\"number\"},\"rationale\":{\"type\":\"string\"}},\"required\":[\"weights\",\"threshold\",\"min_hold_s\",\"reversal_s\",\"target_cost_multiple\",\"rationale\"],\"additionalProperties\":false}");
 }
 static const char *select_model(const NEngine *e,int g) {
   /* Cost-aware router: routine bounded policy selection vs. loss diagnosis. */
-  const NStats *s=&e->stats[g][1];
+  const NStats *s=&e->ext.performance[g][1];
   return s->closed>=10&&s->net<0?"gpt-6.2-sol":"gpt-6-luna";
 }
 static json_object *output(json_object *response) {
@@ -62,11 +62,11 @@ void *n_ai_worker(void *arg) {
       json_object_object_add(format,"schema",schema());json_object_object_add(text,"format",format);json_object_object_add(body,"text",text);
       pthread_mutex_lock(&nr.mu);snprintf(nr.ai_status,128,"Reviewing %s using %s",n_groups[g],model);nr.ai_calls++;pthread_mutex_unlock(&nr.mu);
       long status;json_object *response=n_response(body,&status),*proposal=response?output(response):NULL;
-      NPolicy p={0};bool valid=proposal&&n_policy_validate(proposal,&p);
+      NPolicy p={0};NExitPolicy exits={0};bool valid=proposal&&n_policy_validate(proposal,&p)&&n_exit_validate(proposal,&exits);
       pthread_mutex_lock(&nr.mu);
       if(valid) {
         p.expires_ms=n_wall()+3600000;snprintf(p.model,64,"%s",model);
-        nr.proposals[g]=p;nr.proposal_ready[g]=true;
+        nr.proposals[g]=p;nr.proposal_exits[g]=exits;nr.proposal_ready[g]=true;
         snprintf(nr.ai_status,128,"%s policy validated; %s",n_groups[g],model);
       } else {nr.ai_errors++;snprintf(nr.ai_status,128,"%s review failed (HTTP %ld / output validation); deterministic agents continue",n_groups[g],status);}
       if(response)nr.ai_tokens+=(uint64_t)n_number(n_member(response,"usage"),"total_tokens");

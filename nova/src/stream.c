@@ -102,7 +102,7 @@ static int callback(struct lws *wsi,enum lws_callback_reasons reason,void *user,
       if(s->channel==0) {
         json_object *success=n_member(o,"success");
         if(success&&!json_object_get_boolean(success)) {
-          snprintf(e->stream_status[0],128,"Kraken subscription error; retrying");fatal=true;
+          snprintf(e->stream_status[0],128,"Kraken subscription error: %.88s",n_string(o,"error"));fatal=true;
         } else if(!strcmp(n_string(o,"method"),"subscribe")&&success) {
           json_object *result=n_member(o,"result");int g=n_find(e,n_string(result,"symbol"));
           const char *channel=n_string(result,"channel");
@@ -139,7 +139,12 @@ static int callback(struct lws *wsi,enum lws_callback_reasons reason,void *user,
   case LWS_CALLBACK_CLIENT_CLOSED:
     s->wsi=NULL;s->connecting=false;s->stage=0;s->used=0;
     n_disconnect(e,s->channel);
-    if(strncmp(e->stream_status[s->channel],"Alpaca stream error",19))snprintf(e->stream_status[s->channel],128,"Disconnected; retrying");
+    if(s->channel==0&&reason==LWS_CALLBACK_CLIENT_CONNECTION_ERROR&&in)
+      snprintf(e->stream_status[0],128,"Kraken connection error: %.88s",(const char *)in);
+    else if(strncmp(e->stream_status[s->channel],"Alpaca stream error",19)&&strncmp(e->stream_status[s->channel],"Kraken ",7))
+      snprintf(e->stream_status[s->channel],128,"Disconnected; retrying");
+    else if(s->channel==0&&!strncmp(e->stream_status[0],"Kraken perpetual",16))
+      snprintf(e->stream_status[0],128,"Kraken disconnected; retrying");
     s->retry_ms=n_wall()+(uint64_t)s->backoff*1000;s->backoff=s->backoff<30?s->backoff*2:60;
     break;
   default:break;
@@ -177,6 +182,7 @@ int n_stream(NEngine *e,unsigned seconds) {
         cc.local_protocol_name="nova";cc.opaque_user_data=s;cc.pwsi=&s->wsi;s->connecting=true;
         if(!lws_client_connect_via_info(&cc)){s->connecting=false;s->retry_ms=now+5000;}
       }
+      now=n_wall(); /* Connect callbacks can advance timestamps synchronously. */
       if(s->wsi&&!s->connecting) {
         if(now-s->last_rx>60000)lws_set_timeout(s->wsi,PENDING_TIMEOUT_USER_OK,LWS_TO_KILL_ASYNC);
         else if(s->stage==3&&now-s->last_ping>20000)lws_callback_on_writable(s->wsi);

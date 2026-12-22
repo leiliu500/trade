@@ -1,7 +1,7 @@
-# Deterministic specialists
+# Deterministic specialists — strategy v3
 
-Fixed tools: validate_quote → update_asset_features → evaluate_policy → select_contract → risk_and_cash_check → queue_paper_intent → fill_on_later_quote → attribute_outcome.
+C operates on bounded in-memory state with no allocation or database/network calls on the quote path. Each root has independent one-second sampled path state. Kraken features are cost-scaled displacement, path persistence and actual taker-flow response. SPY uses anchor acceptance/reclaim/range rejection; QQQ uses range expansion/efficiency/pullback resumption. Each combines three features with its own fixed weights; missing flow does not block otherwise qualifying movement.
 
-The C quote function uses preallocated arrays. It performs no heap allocation, lock, network, file or database operation. Each market owns its features, two agent records, one portfolio position and persistent outcome memory. Deterministic and AI agents alternate priority after a completed trade; one cannot duplicate the other's position.
+Freeze policy and exit parameters at entry. Crypto profit targets adapt to observed costs and price variation; stops remain capped at 100 bps. Reversal requires minimum age plus persistent adverse score, and data gaps restart confirmation. Protect gains only after net favorable movement exceeds costs. Maintain hard funding, freshness, liquidity, session, cash, drawdown and maximum-hold controls. No forced trades, historical-win prerequisite, profit promises or live order submission.
 
-There is no positive-history prerequisite, lifetime exploratory-loss allowance, or many-stage promotion gate. Twenty quotes and twenty seconds establish initial features. Risk limits, executable-size checks and data freshness still apply. Every evaluated skip is counted and shown. Counters count evaluations, not independent missed opportunities.
+Record strategy version, paired entry/exit details and measured excursions. Keep lifetime losses and separately report strategy-v3 results. PostgreSQL persists bounded sampled quotes asynchronously; those records are not a tick-complete replay feed.

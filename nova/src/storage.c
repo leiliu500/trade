@@ -5,7 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 static PGconn *db;
-static uint64_t saved_seq;
+static uint64_t saved_seq,saved_capture;
 static bool command(const char *sql) {
   PGresult *r=PQexec(db,sql);bool ok=r&&PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);return ok;
 }
@@ -23,20 +23,20 @@ bool n_restore(NEngine *e) {
   PQclear(r);if(!locked)return false;
   if(!command("CREATE TABLE IF NOT EXISTS nova_perp_checkpoint (id integer PRIMARY KEY CHECK(id=1), version integer NOT NULL, state bytea NOT NULL);"
               "CREATE TABLE IF NOT EXISTS nova_perp_events (seq bigint PRIMARY KEY, at_ms bigint NOT NULL, payload jsonb NOT NULL);"
-              "CREATE TABLE IF NOT EXISTS nova_perp_equity (at_ms bigint PRIMARY KEY, value double precision NOT NULL)"))return false;
-  r=PQexecParams(db,"SELECT state FROM nova_perp_checkpoint WHERE id=1 AND version=2",0,NULL,NULL,NULL,NULL,1);
+              "CREATE TABLE IF NOT EXISTS nova_perp_equity (at_ms bigint PRIMARY KEY, value double precision NOT NULL);"
+              "CREATE TABLE IF NOT EXISTS nova_market_samples (seq bigint PRIMARY KEY, at_ms bigint NOT NULL, payload jsonb NOT NULL)"))return false;
+  r=PQexecParams(db,"SELECT state FROM nova_perp_checkpoint WHERE id=1",0,NULL,NULL,NULL,NULL,1);
   if(!r||PQresultStatus(r)!=PGRES_TUPLES_OK){PQclear(r);return false;}
   if(PQntuples(r)) {
     NEngine *old=malloc(sizeof(*old));if(!old){PQclear(r);return false;}
-    if(PQgetlength(r,0,0)!=(int)sizeof(*old)){free(old);PQclear(r);return false;}
-    memcpy(old,PQgetvalue(r,0,0),sizeof(*old));
-    bool ok=old->version==N_VERSION&&same_config(&old->cfg,&e->cfg);
-    if(ok){*e=*old;saved_seq=e->event_seq;e->now_ms=n_wall();n_revalidate(e);}
+    bool ok=n_upgrade(old,PQgetvalue(r,0,0),(size_t)PQgetlength(r,0,0))&&same_config(&old->cfg,&e->cfg);
+    if(ok){*e=*old;saved_seq=e->event_seq;saved_capture=e->ext.capture_seq;e->now_ms=n_wall();n_revalidate(e);}
     free(old);PQclear(r);return ok;
   }
   PQclear(r);
   r=PQexec(db,"SELECT count(*) FROM nova_perp_checkpoint");
   bool empty=r&&PQresultStatus(r)==PGRES_TUPLES_OK&&!strcmp(PQgetvalue(r,0,0),"0");PQclear(r);
+  if(empty)saved_seq=saved_capture=0;
   return empty;
 }
 static bool persist(const NEngine *e) {
@@ -44,15 +44,30 @@ static bool persist(const NEngine *e) {
   if(!command("BEGIN"))return false;
   bool ok=true;
   for(uint64_t s=saved_seq+1;s<=e->event_seq&&ok;s++) {
-    const NEvent *v=&e->events[(s-1)%N_EVENTS];json_object *o=n_event_json(v);
+    const NEvent *v=&e->events[(s-1)%N_EVENTS];json_object *o=n_event_detail(e,v);
     char seq[32],at[32];snprintf(seq,sizeof(seq),"%llu",(unsigned long long)v->seq);snprintf(at,sizeof(at),"%llu",(unsigned long long)v->at_ms);
     const char *values[]={seq,at,json_object_to_json_string_ext(o,JSON_C_TO_STRING_PLAIN)};
     PGresult *r=PQexecParams(db,"INSERT INTO nova_perp_events(seq,at_ms,payload) VALUES($1,$2,$3::jsonb)",3,NULL,values,NULL,NULL,0);
     ok=r&&PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);json_object_put(o);
   }
+  if(ok&&e->ext.capture_seq>saved_capture) {
+    json_object *samples=json_object_new_array();
+    uint64_t start=saved_capture+1;
+    if(e->ext.capture_seq-start>=N_CAPTURE)start=e->ext.capture_seq-N_CAPTURE+1;
+    for(uint64_t seq=start;seq<=e->ext.capture_seq;seq++) {
+      const NCapture *v=&e->ext.captures[(seq-1)%N_CAPTURE];
+      json_object *row=json_object_new_object();
+      json_object_object_add(row,"seq",json_object_new_int64((int64_t)seq));
+      json_object_object_add(row,"at_ms",json_object_new_int64((int64_t)v->at_ms));
+      json_object_object_add(row,"payload",n_capture_json(v));json_object_array_add(samples,row);
+    }
+    const char *values[]={json_object_to_json_string_ext(samples,JSON_C_TO_STRING_PLAIN)};
+    PGresult *r=PQexecParams(db,"INSERT INTO nova_market_samples SELECT * FROM jsonb_to_recordset($1::jsonb) AS x(seq bigint,at_ms bigint,payload jsonb)",1,NULL,values,NULL,NULL,0);
+    ok=r&&PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);json_object_put(samples);
+  }
   if(ok) {
     const char *values[]={(const char *)e};int lengths[]={(int)sizeof(*e)},formats[]={1};Oid types[]={17};
-    PGresult *r=PQexecParams(db,"INSERT INTO nova_perp_checkpoint(id,version,state) VALUES(1,2,$1) ON CONFLICT(id) DO UPDATE SET version=2,state=EXCLUDED.state",1,types,values,lengths,formats,0);
+    PGresult *r=PQexecParams(db,"INSERT INTO nova_perp_checkpoint(id,version,state) VALUES(1,3,$1) ON CONFLICT(id) DO UPDATE SET version=3,state=EXCLUDED.state",1,types,values,lengths,formats,0);
     ok=r&&PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);
   }
   if(ok) {
@@ -61,7 +76,7 @@ static bool persist(const NEngine *e) {
     ok=r&&PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);
   }
   if(ok)ok=command("COMMIT");else command("ROLLBACK");
-  if(ok)saved_seq=e->event_seq;
+  if(ok){saved_seq=e->event_seq;saved_capture=e->ext.capture_seq;}
   return ok;
 }
 void *n_storage_worker(void *arg) {

@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
+#include <stddef.h>
 NRuntime nr = {.mu = PTHREAD_MUTEX_INITIALIZER};
 json_object *n_member(json_object *o, const char *key) {
   json_object *v = NULL; if (json_object_is_type(o,json_type_object)) json_object_object_get_ex(o, key, &v); return v;
@@ -23,6 +24,32 @@ json_object *n_event_json(const NEvent *v) {
   NUM(o,"side",v->side);NUM(o,"funding",v->funding);
   return o;
 }
+static json_object *vector(const double *v) {
+  json_object *a=json_object_new_array();for(int k=0;k<3;k++)json_object_array_add(a,json_object_new_double(v[k]));return a;
+}
+static json_object *meta_json(const NTradeMeta *m) {
+  json_object *o=json_object_new_object();
+  NUM(o,"strategy_version",m->strategy_version);NUM(o,"entry_seq",m->entry_seq);NUM(o,"opened_ms",m->opened_ms);
+  NUM(o,"policy_revision",m->policy.revision);STR(o,"model",m->policy.model);STR(o,"rationale",m->policy.rationale);
+  NUM(o,"threshold",m->policy.threshold);json_object_object_add(o,"weights",vector(m->policy.weights));
+  json_object_object_add(o,"entry_features",vector(m->entry_features));json_object_object_add(o,"exit_features",vector(m->exit_features));
+  NUM(o,"entry_price",m->entry_price);NUM(o,"entry_fee",m->entry_fee);
+  NUM(o,"entry_underlying",m->entry_underlying);NUM(o,"entry_spread_bps",m->entry_spread_bps);NUM(o,"round_trip_cost_bps",m->cost_bps);
+  NUM(o,"mfe_net_bps",m->mfe_bps);NUM(o,"mae_net_bps",m->mae_bps);
+  NUM(o,"min_hold_s",m->exits.min_hold_s);NUM(o,"reversal_s",m->exits.reversal_s);NUM(o,"target_cost_multiple",m->exits.target_cost_multiple);
+  return o;
+}
+json_object *n_event_detail(const NEngine *e,const NEvent *v) {
+  json_object *o=n_event_json(v);const NTradeMeta *m=&e->ext.event_meta[(v->seq-1)%N_EVENTS];
+  json_object_object_add(o,"decision",meta_json(m));
+  NUM(o,"held_ms",m->opened_ms&&v->at_ms>=m->opened_ms?v->at_ms-m->opened_ms:0);
+  return o;
+}
+json_object *n_capture_json(const NCapture *v) {
+  json_object *o=json_object_new_object();NUM(o,"seq",v->seq);NUM(o,"recv_ms",v->at_ms);NUM(o,"source_ms",v->source_ms);
+  STR(o,"symbol",v->symbol);NUM(o,"bid",v->bid);NUM(o,"ask",v->ask);NUM(o,"bid_qty",v->bq);NUM(o,"ask_qty",v->aq);
+  NUM(o,"flow",v->flow);json_object_object_add(o,"features",vector(v->features));return o;
+}
 static json_object *asset_json(const NEngine *e, const NAsset *a) {
   json_object *o = json_object_new_object();
   STR(o,"symbol",a->symbol); NUM(o,"group",a->group); NUM(o,"kind",a->kind);
@@ -36,7 +63,20 @@ static json_object *asset_json(const NEngine *e, const NAsset *a) {
 }
 json_object *n_agent_context(const NEngine *e, int g) {
   json_object *o = json_object_new_object(), *agents = json_object_new_array();
-  STR(o,"asset",n_groups[g]);
+  STR(o,"asset",n_groups[g]);NUM(o,"strategy_version",N_VERSION);
+  const NFeatures *f=&e->ext.features[g];json_object *features=json_object_new_array();
+  for(int k=0;k<3;k++){json_object *v=json_object_new_object();STR(v,"name",n_feature_name(g,k));NUM(v,"value",f->features[k]);json_object_array_add(features,v);}
+  json_object_object_add(o,"features",features);NUM(o,"noise_bps",f->noise_bps);NUM(o,"observed_range_bps",f->range_bps);
+  NUM(o,"anchor",f->anchor);NUM(o,"observed_since_ms",f->observed_ms);NUM(o,"opening_high",f->opening_high);NUM(o,"opening_low",f->opening_low);
+  STR(o,"anchor_source",g<3?"Not used":f->volume>0?"Observed IEX trade VWAP (single venue)":"Observed quote average (no trade volume)");
+  BOOL(o,"partial_session",f->partial_session);
+  json_object *contracts=json_object_new_array();
+  if(g>=3)for(int i=5;i<N_ASSETS;i++)if(e->assets[i].group==g&&e->assets[i].eligible)json_object_array_add(contracts,asset_json(e,&e->assets[i]));
+  json_object_object_add(o,"option_candidates",contracts);
+  STR(o,"option_sensitivity_status","Greeks/IV unavailable; no modeled sensitivity or executable edge claimed");
+  json_object *position=meta_json(&e->ext.trades[g]);
+  NUM(position,"qty",e->positions[g].qty);NUM(position,"side",e->positions[g].side);NUM(position,"pending",e->positions[g].pending);
+  BOOL(position,"active",e->positions[g].asset>=0);json_object_object_add(o,"open_position_policy",position);
   json_object *cost=json_object_new_object();
   NUM(cost,"fee_bps_per_side",g<3?e->cfg.crypto_fee_bps:0);NUM(cost,"option_fee_per_contract",g>=3?e->cfg.option_fee:0);
   NUM(cost,"slippage_bps",e->cfg.slippage_bps);NUM(cost,"estimated_funding_bps_hour",g<3?e->cfg.funding_bps_hour:0);
@@ -44,6 +84,10 @@ json_object *n_agent_context(const NEngine *e, int g) {
   json_object_object_add(o,"market_snapshot",asset_json(e,&e->assets[g]));
   for (int j = 0; j < 2; j++) {
     const NStats *s = &e->stats[g][j]; json_object *a = json_object_new_object(), *skips = json_object_new_object();
+    const NStats *cur=&e->ext.performance[g][j];json_object *v3=json_object_new_object();
+    NUM(v3,"entries",cur->entries);NUM(v3,"closed",cur->closed);NUM(v3,"wins",cur->wins);NUM(v3,"net",cur->net);
+    NUM(v3,"gross",cur->gross);NUM(v3,"fees",cur->fees);NUM(v3,"funding",cur->funding);NUM(v3,"win_sum",cur->win_sum);NUM(v3,"loss_sum",cur->loss_sum);
+    json_object_object_add(a,"current_strategy",v3);
     NUM(a,"group",g); NUM(a,"agent",j); STR(a,"name",j ? "AI policy agent" : "Deterministic specialist");
     NUM(a,"entries",s->entries); NUM(a,"closed",s->closed); NUM(a,"wins",s->wins);
     NUM(a,"net",s->net); NUM(a,"gross",s->gross); NUM(a,"fees",s->fees);
@@ -51,7 +95,7 @@ json_object *n_agent_context(const NEngine *e, int g) {
     NUM(a,"win_sum",s->win_sum); NUM(a,"loss_sum",s->loss_sum);
     NUM(a,"signal",s->signal); STR(a,"reason",s->reason);
     NUM(a,"mean_trade_net",s->closed ? s->net / s->closed : 0);
-    for (int r = 0; r < N_REASONS; r++) NUM(skips,n_reasons[r],s->skipped[r]);
+    for (int r = 0; r < N_REASONS; r++) NUM(skips,n_reasons[r],cur->skipped[r]);
     json_object_object_add(a,"skips",skips); json_object_array_add(agents,a);
   }
   json_object_object_add(o,"performance",agents);
@@ -59,7 +103,7 @@ json_object *n_agent_context(const NEngine *e, int g) {
   unsigned added = 0;
   for (uint64_t seq=e->event_seq; seq && e->event_seq-seq<N_EVENTS && added<30; seq--) {
     const NEvent *v=&e->events[(seq-1)%N_EVENTS];
-    if (v->group==g && !strcmp(v->kind,"exit")) {json_object_array_add(memory,n_event_json(v)); added++;}
+    if (v->group==g && !strcmp(v->kind,"exit")) {json_object_array_add(memory,n_event_detail(e,v)); added++;}
   }
   json_object_object_add(o,"execution_memory",memory);
   const NPolicy *p=&e->policies[g];
@@ -67,6 +111,8 @@ json_object *n_agent_context(const NEngine *e, int g) {
   for(int k=0;k<3;k++)json_object_array_add(weights,json_object_new_double(p->weights[k]));
   json_object_object_add(policy,"weights",weights); NUM(policy,"threshold",p->threshold);
   STR(policy,"model",p->model); STR(policy,"rationale",p->rationale);
+  NUM(policy,"min_hold_s",e->ext.exits[g].min_hold_s);NUM(policy,"reversal_s",e->ext.exits[g].reversal_s);
+  NUM(policy,"target_cost_multiple",e->ext.exits[g].target_cost_multiple);
   NUM(policy,"revision",p->revision); NUM(policy,"expires_ms",p->expires_ms);
   json_object_object_add(o,"ai_policy",policy);
   return o;
@@ -76,7 +122,9 @@ json_object *n_json(const NEngine *e) {
     *positions=json_object_new_array(), *events=json_object_new_array(), *streams=json_object_new_array();
   STR(o,"system","NOVA"); STR(o,"execution","Kraken perpetuals + Alpaca options — local paper simulator");
   STR(o,"crypto_venue","Kraken perpetual futures");STR(o,"options_venue","Alpaca free IEX + indicative options");
-  STR(o,"ledger","nova_perp_v2");
+  STR(o,"ledger","nova_perp_v2"); /* Ledger identity remains stable through strategy migration. */
+  NUM(o,"strategy_version",N_VERSION);NUM(o,"strategy_since_ms",e->ext.since_ms);NUM(o,"strategy_since_seq",e->ext.since_seq);
+  NUM(o,"captured_samples",e->ext.capture_seq);STR(o,"capture_mode","At most one quote per instrument per second; sampled, not tick-complete");
   STR(o,"profitability","Unproven; forward results include configured trading costs, exclude AI/hosting");
   NUM(o,"now_ms",e->now_ms); NUM(o,"started_ms",e->started_ms); NUM(o,"capital",e->cfg.capital);
   NUM(o,"cash",e->cash); NUM(o,"equity",e->equity); NUM(o,"net",e->equity-e->cfg.capital);
@@ -99,6 +147,8 @@ json_object *n_json(const NEngine *e) {
     json_object_array_add(groups,n_agent_context(e,g));
     const NPosition *p=&e->positions[g]; if(p->asset<0)continue;
     const NAsset *a=&e->assets[p->asset]; json_object *v=json_object_new_object();
+    json_object_object_add(v,"decision",meta_json(&e->ext.trades[g]));
+    NUM(v,"stop_bps",p->stop_bps);NUM(v,"target_bps",p->target_bps);
     NUM(v,"group",g); NUM(v,"agent",p->owner); STR(v,"symbol",a->symbol); NUM(v,"qty",p->qty);
     NUM(v,"entry",p->entry); NUM(v,"pending",p->pending); NUM(v,"opened_ms",p->opened_ms);
     NUM(v,"side",p->side);NUM(v,"funding",p->funding);NUM(v,"entry_fee",p->entry_fee);
@@ -107,7 +157,7 @@ json_object *n_json(const NEngine *e) {
       (g>=3 ? e->cfg.option_fee*p->qty : px*p->qty*e->cfg.crypto_fee_bps/10000));
     json_object_array_add(positions,v);
   }
-  for(uint64_t s=e->event_seq;s && e->event_seq-s<150;s--)json_object_array_add(events,n_event_json(&e->events[(s-1)%N_EVENTS]));
+  for(uint64_t s=e->event_seq;s && e->event_seq-s<150;s--)json_object_array_add(events,n_event_detail(e,&e->events[(s-1)%N_EVENTS]));
   for(int ch=0;ch<3;ch++) {
     json_object *v=json_object_new_object(); BOOL(v,"connected",e->stream_up[ch]); STR(v,"status",e->stream_status[ch]);
     json_object_array_add(streams,v);
@@ -123,7 +173,7 @@ void n_publish(NEngine *e) {
   for(int g=0;g<N_GROUPS;g++) if(nr.proposal_ready[g]) {
     NPolicy *p=&nr.proposals[g];
     if(p->expires_ms>e->now_ms) {
-      p->revision=e->policies[g].revision+1; e->policies[g]=*p;
+      p->revision=e->policies[g].revision+1; e->policies[g]=*p; e->ext.exits[g]=nr.proposal_exits[g];
       n_event(e,g,1,g,"ai_policy","Validated bounded policy",0,0,0,0,p->threshold,0);
     }
     nr.proposal_ready[g]=false;
@@ -147,4 +197,31 @@ bool n_policy_validate(json_object *o, NPolicy *p) {
   if(fabs(sum-1)>.001||!isfinite(p->threshold)||p->threshold<.18||p->threshold>.65)return false;
   snprintf(p->rationale,sizeof(p->rationale),"%s",n_string(o,"rationale"));
   return *p->rationale != 0;
+}
+
+bool n_exit_validate(json_object *o,NExitPolicy *p) {
+  const char *keys[]={"min_hold_s","reversal_s","target_cost_multiple"};
+  double *values[]={&p->min_hold_s,&p->reversal_s,&p->target_cost_multiple};
+  const double lo[]={120,15,2},hi[]={600,90,4};
+  for(int k=0;k<3;k++) {
+    json_object *v=n_member(o,keys[k]);
+    if(!json_object_is_type(v,json_type_int)&&!json_object_is_type(v,json_type_double))return false;
+    *values[k]=json_object_get_double(v);
+    if(!isfinite(*values[k])||*values[k]<lo[k]||*values[k]>hi[k])return false;
+  }
+  return true;
+}
+bool n_upgrade(NEngine *e,const void *data,size_t len) {
+  unsigned version=0;if(len<sizeof(version))return false;memcpy(&version,data,sizeof(version));
+  if(version==N_VERSION&&len==sizeof(*e)){memcpy(e,data,len);return true;}
+  if(version!=2||len!=offsetof(NEngine,ext))return false;
+  memset(e,0,sizeof(*e));memcpy(e,data,len);e->version=N_VERSION;
+  e->ext.since_ms=n_wall();e->ext.since_seq=e->event_seq;
+  for(int g=0;g<N_GROUPS;g++) {
+    e->ext.exits[g]=n_exit_defaults(g);
+    NTradeMeta *m=&e->ext.trades[g];m->strategy_version=2;m->policy=e->policies[g];m->opened_ms=e->positions[g].opened_ms;m->entry_price=e->positions[g].entry;m->entry_fee=e->positions[g].entry_fee;
+    /* Existing positions retain v2 exits; v2 AI weights cannot be reused for v3 feature meanings. */
+    memset(&e->policies[g],0,sizeof(e->policies[g]));
+  }
+  return true;
 }

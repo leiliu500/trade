@@ -1,0 +1,96 @@
+#include "nova.h"
+#include <math.h>
+#include <string.h>
+static double bounded(double x) { return fmax(-1, fmin(1,x)); }
+const char *n_feature_name(int g,int k) {
+  static const char *names[3][3]={{"Cost-scaled displacement","Path persistence","Taker-flow response"},
+    {"Anchor acceptance","Anchor reclaim","Range rejection"},
+    {"Range expansion","Directional efficiency","Pullback resumption"}};
+  return names[g<3?0:g-2][k];
+}
+NPolicy n_baseline(int g) {
+  static const double weights[5][3]={{.50,.35,.15},{.45,.35,.20},{.40,.35,.25},{.50,.30,.20},{.45,.35,.20}};
+  NPolicy p={.threshold=.25,.revision=1};memcpy(p.weights,weights[g],sizeof(p.weights));
+  strcpy(p.model,"C specialist v3");return p;
+}
+NExitPolicy n_exit_defaults(int g) {
+  return (NExitPolicy){.min_hold_s=g<3?180:g==3?120:180,.reversal_s=g<3?30:g==3?20:30,.target_cost_multiple=g<3?2.5:2};
+}
+double n_signal(const NEngine *e,int g,const NPolicy *p) {
+  const double *f=e->ext.features[g].features;
+  return bounded(p->weights[0]*f[0]+p->weights[1]*f[1]+p->weights[2]*f[2]);
+}
+/* One observation per elapsed second: quote frequency cannot multiply evidence.
+   Gaps are not interpolated; sparse paths are explicitly observable. */
+void n_features(NEngine *e,int g,bool reset) {
+  NFeatures *f=&e->ext.features[g];const NAsset *a=&e->assets[g];
+  if(reset) {
+    uint64_t session=f->session_ms,observed=f->observed_ms;
+    double volume=f->volume,turnover=f->turnover,qs=f->quote_sum,qc=f->quote_count;
+    double oh=f->opening_high,ol=f->opening_low;
+    memset(f,0,sizeof(*f));f->session_ms=session;f->observed_ms=observed;
+    f->volume=volume;f->turnover=turnover;f->quote_sum=qs;f->quote_count=qc;
+    f->opening_high=oh;f->opening_low=ol;f->partial_session=true;
+  }
+  if(g>=3&&e->market_open_ms&&f->session_ms!=e->market_open_ms) {
+    memset(f,0,sizeof(*f));f->session_ms=e->market_open_ms;
+  }
+  if(g>=3&&(e->now_ms<e->market_open_ms||e->now_ms>=e->market_close_ms)) {
+    memset(f->features,0,sizeof(f->features));return;
+  }
+  if(f->sampled_ms&&e->now_ms-f->sampled_ms<1000)return;
+  double dt=f->sampled_ms?(double)(e->now_ms-f->sampled_ms)/1000:1;
+  if(!f->observed_ms) {f->observed_ms=e->now_ms;f->partial_session=g>=3&&e->now_ms>e->market_open_ms+5000;}
+  bool regular=g<3||(e->now_ms>=e->market_open_ms&&e->now_ms<e->market_close_ms);
+  if(regular) {
+    f->quote_sum+=a->mid;f->quote_count++;
+    if(g>=3&&e->now_ms<e->market_open_ms+300000) {
+      f->opening_high=fmax(f->opening_high,a->mid);
+      f->opening_low=f->opening_low?fmin(f->opening_low,a->mid):a->mid;
+    }
+  }
+  f->anchor=f->volume>0?f->turnover/f->volume:f->quote_count?f->quote_sum/f->quote_count:a->mid;
+  double first=a->mid,previous=a->mid,recent=a->mid,hi=a->mid,lo=a->mid,path=0,sq=0;
+  unsigned n=0;uint64_t first_ms=e->now_ms,prev_ms=0;
+  uint64_t count=f->count<N_PATH?f->count:N_PATH;
+  for(uint64_t k=f->count-count;k<f->count;k++) {
+    unsigned i=k%N_PATH;
+    if(e->now_ms-f->times[i]>60000)continue;
+    double px=f->prices[i];
+    if(!n) {first=previous=px;first_ms=f->times[i];hi=lo=px;}
+    else {double step=log(px/previous)*10000;path+=fabs(step);sq+=step*step/fmax(1,(double)(f->times[i]-prev_ms)/1000);}
+    previous=px;prev_ms=f->times[i];hi=fmax(hi,px);lo=fmin(lo,px);n++;
+    if(e->now_ms-f->times[i]>=5000)recent=px;
+  }
+  double step=log(a->mid/previous)*10000;path+=fabs(step);
+  sq+=step*step/fmax(1,dt);
+  double move=log(a->mid/first)*10000, short_move=log(a->mid/recent)*10000;
+  f->noise_bps=fmax(.5,sqrt(sq/fmax(1,n))*sqrt(10));
+  f->range_bps=(fmax(hi,a->mid)/fmin(lo,a->mid)-1)*10000;
+  f->efficiency=path>0?bounded(move/path):0;
+  double noise=fmax(2,f->noise_bps), strength=fmin(1,f->range_bps/noise);
+  if(g<3) {
+    double costs=2*e->cfg.crypto_fee_bps+2*e->cfg.slippage_bps+(a->ask-a->bid)/a->mid*10000;
+    double scale=fmax(4,costs), evidence=fmin(1,f->range_bps/scale);
+    f->features[0]=tanh(move/scale);
+    f->features[1]=f->efficiency*evidence;
+    /* Flow helps only with observed price response; static book pressure cannot open a position. */
+    f->features[2]=bounded(a->flow)*evidence;
+  } else if(g==3) {
+    double distance=(a->mid/f->anchor-1)*10000;
+    f->reclaim*=exp(-dt/45);
+    if((previous-f->anchor)*(a->mid-f->anchor)<0)f->reclaim=tanh(short_move/noise);
+    f->features[0]=tanh(distance/noise)*fabs(f->efficiency);
+    f->features[1]=f->reclaim;
+    double range=fmax(hi-lo,a->mid*noise/10000), location=fmax(0,fmin(1,(a->mid-lo)/range));
+    f->features[2]=bounded((short_move>0?(1-location): -location)*fabs(tanh(short_move/noise)));
+  } else {
+    double break_bps=(a->mid>hi?(a->mid/hi-1):a->mid<lo?(a->mid/lo-1):0)*10000;
+    f->features[0]=tanh(break_bps/noise*3);
+    f->features[1]=f->efficiency*strength;
+    double pullback=move>0?(hi/a->mid-1)*10000:(a->mid/lo-1)*10000;
+    f->features[2]=(move*short_move>0?tanh(short_move/noise)*exp(-fmax(0,pullback)/(noise*3)):0);
+  }
+  if(n<2||e->now_ms-first_ms<2000)memset(f->features,0,sizeof(f->features));
+  unsigned slot=f->count++%N_PATH;f->prices[slot]=a->mid;f->times[slot]=e->now_ms;f->sampled_ms=e->now_ms;
+}

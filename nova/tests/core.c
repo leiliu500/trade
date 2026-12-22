@@ -4,6 +4,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <stddef.h>
 static NEngine e;
 static void init(void){NConfig c;n_defaults(&c);n_init(&e,&c,100000);}
 static void quote(int i,double mid,uint64_t at){n_quote(&e,i,mid-.001,mid+.001,1000,100,at,at);}
@@ -25,7 +26,8 @@ static void independent(void) {
   init();trend(3,101000,80,100);
   assert(e.assets[4].samples==0&&e.assets[4].impulse==0);
   assert(e.stats[4][0].entries==0);
-  init();for(int k=0;k<80;k++) {
+  init();e.market_open_ms=100000;e.market_close_ms=10000000;e.calendar_checked_ms=100000;
+  for(int k=0;k<80;k++) {
     uint64_t t=101000+(uint64_t)k*1000;quote(3,100+k*.02,t);quote(4,100+k*.02,t);
   }
   assert(fabs(e.stats[3][0].signal-e.stats[4][0].signal)>.05);
@@ -126,6 +128,56 @@ static void kraken_routing(void) {
   n_feed(&e,o,at+1000);assert(e.ticks==ticks);json_object_put(o);
   assert(!strcmp(n_groups[0],"PF_XBTUSD")&&!strcmp(n_groups[1],"PF_ETHUSD")&&!strcmp(n_groups[2],"PF_SOLUSD"));
 }
+static void policy_freeze(void) {
+  init();e.policies[0]=(NPolicy){.weights={.6,.3,.1},.threshold=.2,.expires_ms=900000,.revision=7};e.next_owner[0]=1;
+  trend(0,101000,35,100);assert(e.positions[0].qty>0);
+  NTradeMeta old=e.ext.trades[0];assert(old.policy.revision==7);
+  nr.proposals[0]=(NPolicy){.weights={0,0,1},.threshold=.65,.expires_ms=900000};
+  nr.proposal_exits[0]=(NExitPolicy){600,90,4};nr.proposal_ready[0]=true;n_publish(&e);
+  assert(e.policies[0].revision==8&&e.ext.exits[0].min_hold_s==600);
+  assert(memcmp(&old.policy,&e.ext.trades[0].policy,sizeof(NPolicy))==0);
+  assert(e.ext.trades[0].exits.min_hold_s==180);
+  NPosition *p=&e.positions[0];assert(p->target_bps<150&&p->target_bps>=2*e.ext.trades[0].cost_bps);
+  json_object *ctx=n_agent_context(&e,0);assert(json_object_array_length(n_member(ctx,"features"))==3);json_object_put(ctx);
+}
+static void persistent_exit(void) {
+  init();e.market_open_ms=100000;e.market_close_ms=10000000;e.calendar_checked_ms=100000;
+  NAsset a={.kind=OPTION,.group=3,.direction=1,.strike=101,.expiry_ms=90000000};strcpy(a.symbol,"SPY261224C00101000");int i=n_contract(&e,&a);
+  for(int k=0;k<40;k++){uint64_t t=101000+k*1000;quote(i,2,t);quote(3,100+k*.02,t);}
+  NPosition *p=&e.positions[3];assert(p->qty>0);uint64_t start=p->opened_ms+130000;
+  /* Stable executable premium isolates the reversal timer from stop/target exits. */
+  for(int k=0;k<30;k++) {
+    uint64_t t=start+k*1000;e.calendar_checked_ms=t;e.assets[3].recv_ms=e.assets[3].source_ms=t;
+    for(int j=0;j<3;j++)e.ext.features[3].features[j]=k==10?1:-1;
+    quote(i,2,t);
+  }
+  assert(p->qty>0&&p->pending==0); /* one contrary observation restarts confirmation */
+  for(int k=30;k<33;k++) {
+    uint64_t t=start+k*1000;e.assets[3].recv_ms=e.assets[3].source_ms=t;quote(i,2,t);
+  }
+  assert(e.stats[3][0].closed==1&&e.ext.performance[3][0].closed==1);
+  const NEvent *v=&e.events[(e.event_seq-1)%N_EVENTS];assert(!strcmp(v->reason,"Persistent reversal"));
+  json_object *o=n_event_detail(&e,v),*m=n_member(o,"decision");
+  assert(n_number(o,"held_ms")>=150000&&n_number(m,"entry_price")>0&&n_number(m,"entry_seq")>0);
+  assert(n_number(m,"strategy_version")==3&&n_number(m,"mae_net_bps")<0);json_object_put(o);
+}
+static void migration_and_sampling(void) {
+  init();trend(0,101000,35,100);NEngine *copy=malloc(sizeof(*copy));assert(copy);
+  e.version=2;assert(n_upgrade(copy,&e,offsetof(NEngine,ext)));
+  assert(copy->version==3&&copy->cash==e.cash&&copy->positions[0].qty==e.positions[0].qty);
+  assert(copy->stats[0][0].entries==e.stats[0][0].entries&&copy->ext.performance[0][0].entries==0);
+  assert(copy->ext.trades[0].strategy_version==2&&copy->policies[0].expires_ms==0);
+  assert(!n_upgrade(copy,&e,offsetof(NEngine,ext)-1));free(copy);
+  init();trend(0,101000,25,100);uint64_t n=e.ext.features[0].count,c=e.ext.capture_seq;
+  double f[3];memcpy(f,e.ext.features[0].features,sizeof(f));
+  for(int k=1;k<100;k++)quote(0,100.5+k*.00001,125000+k);
+  assert(e.ext.features[0].count==n&&e.ext.capture_seq==c);
+  assert(!memcmp(f,e.ext.features[0].features,sizeof(f)));
+  init();for(int k=0;k<100;k++)quote(0,100,101000+k*1000);
+  assert(e.stats[0][0].entries==0); /* static one-sided book alone is not price evidence */
+  NExitPolicy exits;json_object *o=json_tokener_parse("{\"min_hold_s\":180,\"reversal_s\":30,\"target_cost_multiple\":2.5}");
+  assert(n_exit_validate(o,&exits));json_object_object_add(o,"reversal_s",json_object_new_int(0));assert(!n_exit_validate(o,&exits));json_object_put(o);
+}
 int main(void){accounting();independent();validity();options();puts_and_session();ai_and_risk();timeouts();
-  sparse_liquidity();futures_short_and_funding();kraken_routing();
+  sparse_liquidity();futures_short_and_funding();kraken_routing();policy_freeze();persistent_exit();migration_and_sampling();
   json_object *o=n_json(&e);assert(o);json_object_put(o);puts("NOVA: accounting, costs, losses, independent SPY/QQQ policies, whole contracts, puts, sessions, AI validation, drawdown, freshness and reconnect tests passed");return 0;}

@@ -44,7 +44,8 @@ bool n_config(NConfig *c) {
 void n_init(NEngine *e, const NConfig *c, uint64_t now) {
   memset(e, 0, sizeof(*e)); e->version = N_VERSION; e->cfg = *c;
   e->cash = e->equity = e->peak = c->capital; e->started_ms = e->now_ms = now;
-  e->storage_ok = true;
+  e->storage_ok = true; e->ext.since_ms=now;
+  for(int g=0;g<N_GROUPS;g++)e->ext.exits[g]=n_exit_defaults(g);
   for (int g = 0; g < N_GROUPS; g++) {
     NAsset *a = &e->assets[g];
     snprintf(a->symbol, sizeof(a->symbol), "%s", n_groups[g]);
@@ -83,6 +84,11 @@ void n_event(NEngine *e, int g, int owner, int i, const char *kind, const char *
   snprintf(v->kind, 24, "%s", kind); snprintf(v->reason, 64, "%s", reason);
   v->side=e->positions[g].side;
   if(!strcmp(kind,"exit"))v->funding=e->positions[g].funding;
+  e->ext.event_meta[(v->seq-1)%N_EVENTS]=e->ext.trades[g];
+  if(!strcmp(kind,"ai_policy")) {
+    NTradeMeta *m=&e->ext.event_meta[(v->seq-1)%N_EVENTS];memset(m,0,sizeof(*m));
+    m->strategy_version=N_VERSION;m->policy=e->policies[g];m->exits=e->ext.exits[g];
+  }
 }
 static bool fresh(const NEngine *e, const NAsset *a) {
   return a->valid && e->now_ms >= a->recv_ms && e->now_ms - a->recv_ms <= 5000 &&
@@ -130,16 +136,16 @@ static void mark(NEngine *e) {
   if (dd >= e->cfg.drawdown_pct) e->halted = true;
 }
 static void skip(NEngine *e, int g, int agent, Reason r) {
-  e->stats[g][agent].skipped[r]++;
+  e->stats[g][agent].skipped[r]++;e->ext.performance[g][agent].skipped[r]++;
   snprintf(e->stats[g][agent].reason, 64, "%s", n_reasons[r]);
 }
-static double signal(const NEngine *e, int g, int agent) {
+static double legacy_signal(const NEngine *e, int g, int agent) {
   const NAsset *a = &e->assets[g];
   /* Every root uses only its own book, price path and trade flow. */
   double trend = tanh(a->impulse), absorption = tanh(.7 * a->pressure + .6 * a->flow),
     elasticity = -tanh(a->stretch) * (1 - fmin(.85, fabs(trend)));
   if (agent) {
-    const double *w = e->policies[g].weights;
+    const double *w = e->ext.trades[g].policy.weights;
     return w[0] * trend + w[1] * absorption + w[2] * elasticity;
   }
   switch (g) {
@@ -149,6 +155,13 @@ static double signal(const NEngine *e, int g, int agent) {
   case 3: return .35 * trend + .30 * absorption + .35 * elasticity; /* SPY balance/reclaim */
   default: return .65 * trend + .25 * absorption + .10 * elasticity; /* QQQ acceleration */
   }
+}
+static double signal(const NEngine *e,int g,int agent) {
+  NPolicy p=agent?e->policies[g]:n_baseline(g);return n_signal(e,g,&p);
+}
+static double position_signal(const NEngine *e,int g) {
+  return e->ext.trades[g].strategy_version==2?legacy_signal(e,g,e->positions[g].owner):
+    n_signal(e,g,&e->ext.trades[g].policy);
 }
 static bool session(const NEngine *e, bool entry) {
   return e->calendar_checked_ms && e->now_ms >= e->calendar_checked_ms &&
@@ -165,7 +178,10 @@ static int select_asset(NEngine *e, int g, double s) {
         a->aq < 1 || a->ask * 100 + e->cfg.option_fee > e->cfg.option_size) continue;
     double spread = (a->ask - a->bid) / a->mid;
     if (spread > .08) continue;
-    double rank = fabs(a->strike / e->assets[g].mid - 1) + spread * .2;
+    /* Penalize expensive spread and distant strikes/expiry independently of underlying score.
+       No synthetic Greeks or option-flow signal is inferred from indicative data. */
+    double dte=(double)(a->expiry_ms-e->now_ms)/86400000;
+    double rank = fabs(a->strike / e->assets[g].mid - 1) + spread * .5 + fabs(dte-(g==3?3:4))*.001;
     if (rank < score) { best = i; score = rank; }
   }
   return best;
@@ -181,12 +197,13 @@ static void manage(NEngine *e, int g, int quote_asset) {
   NAsset *a = &e->assets[p->asset];
   if (!fresh(e, a)) return;
   NStats *st = &e->stats[g][p->owner];
+  NTradeMeta *m=&e->ext.trades[g];
   if (p->pending == 1 && e->now_ms >= p->due_ms) {
     double limit = g < 3 ? .005 : .08;
     if (e->halted || !e->storage_ok || (g >= 3 && !session(e, true)) ||
         !fresh(e, &e->assets[g]) || (a->ask - a->bid) / a->mid > limit ||
-        (p->owner && e->policies[g].expires_ms <= e->now_ms) ||
-        signal(e, g, p->owner) * (g < 3 ? p->side : a->direction) < 0 ||
+        (p->owner && m->policy.expires_ms <= e->now_ms) ||
+        position_signal(e, g) * (g < 3 ? p->side : a->direction) < 0 ||
         (g >= 3 && (!a->eligible || a->expiry_ms <= e->now_ms + 3600000))) {
       clear_pending(e, g, "Entry eligibility changed"); return;
     }
@@ -201,9 +218,15 @@ static void manage(NEngine *e, int g, int quote_asset) {
     }
     p->qty = qty; p->entry = price; p->entry_fee = fee(e, a, price, qty);
     p->opened_ms = p->accrued_ms = e->now_ms; p->pending = 0;
-    p->stop_bps = g < 3 ? 100 : 1500;
-    double costs = 2 * e->cfg.crypto_fee_bps + 2 * e->cfg.slippage_bps + (a->ask - a->bid) / a->mid * 10000;
-    p->target_bps = g < 3 ? fmax(150, costs + 80) : 2500;
+    double costs=(g<3?2*e->cfg.crypto_fee_bps:2*e->cfg.option_fee/(a->mid*100)*10000)+
+      2*e->cfg.slippage_bps+(a->ask-a->bid)/a->mid*10000;
+    m->cost_bps=costs;m->entry_price=p->entry;m->entry_fee=p->entry_fee;m->opened_ms=p->opened_ms;m->entry_underlying=e->assets[g].mid;
+    m->entry_spread_bps=(a->ask-a->bid)/a->mid*10000;
+    p->stop_bps=g<3?fmin(100,fmax(costs*2,e->ext.features[g].noise_bps*4)):(g==3?1200:1500);
+    p->target_bps=g<3?fmax(costs*m->exits.target_cost_multiple,e->ext.features[g].noise_bps*5):
+      fmax(g==3?1200:1800,costs*m->exits.target_cost_multiple);
+    m->entry_seq=e->event_seq+1;
+    e->ext.performance[g][p->owner].entries++;
     e->cash -= (g<3?0:price*qty*mult) + p->entry_fee;
     st->entries++; st->fees += p->entry_fee; e->fills++; e->fill_ms += e->now_ms - p->intent_ms;
     n_event(e, g, p->owner, p->asset, "entry", "Next-quote paper fill", price, qty, 0, p->entry_fee, p->signal, e->now_ms - p->intent_ms);
@@ -211,6 +234,15 @@ static void manage(NEngine *e, int g, int quote_asset) {
   if (p->qty <= 0) return;
   double price = (p->side>0?a->bid:a->ask) * (1 - p->side*e->cfg.slippage_bps / 10000);
   double change = p->side * (price / p->entry - 1) * 10000;
+  double net_bps=(p->side*(price-p->entry)*p->qty*multiplier(a)-p->entry_fee-
+    fee(e,a,price,p->qty)-p->funding)/(p->entry*p->qty*multiplier(a))*10000;
+  m->mfe_bps=fmax(m->mfe_bps,net_bps);m->mae_bps=fmin(m->mae_bps,net_bps);
+  memcpy(m->exit_features,e->ext.features[g].features,sizeof(m->exit_features));
+  bool reversed=fresh(e,&e->assets[g])&&position_signal(e,g)*(g<3?p->side:a->direction)<-.35;
+  if(reversed) {
+    if(!m->reversal_since_ms||e->now_ms-m->reversal_last_ms>5000)m->reversal_since_ms=e->now_ms;
+    m->reversal_last_ms=e->now_ms;
+  } else m->reversal_since_ms=m->reversal_last_ms=0;
   if (!p->pending) {
     const char *why = NULL;
     if (e->halted) why = "Portfolio drawdown stop";
@@ -219,8 +251,11 @@ static void manage(NEngine *e, int g, int quote_asset) {
     else if (change <= -p->stop_bps) why = "Protective stop";
     else if (change >= p->target_bps) why = "Profit target";
     else if (e->now_ms - p->opened_ms >= (g < 3 ? 3600000ULL : 1200000ULL)) why = "Maximum holding time";
-    else if (e->now_ms - p->opened_ms >= 120000 && fresh(e, &e->assets[g]) &&
-             signal(e, g, p->owner) * (g < 3 ? p->side : a->direction) < -.35) why = "Signal reversal";
+    else if(m->strategy_version==2 && e->now_ms-p->opened_ms>=120000 && reversed)why="Signal reversal";
+    else if(m->strategy_version==N_VERSION && e->now_ms-p->opened_ms>=(uint64_t)(m->exits.min_hold_s*1000) &&
+      m->reversal_since_ms && e->now_ms-m->reversal_since_ms>=(uint64_t)(m->exits.reversal_s*1000))why="Persistent reversal";
+    else if(m->strategy_version==N_VERSION && m->mfe_bps>=m->cost_bps*1.5 && net_bps>0 &&
+      net_bps<=m->mfe_bps-fmax(m->cost_bps,m->mfe_bps*.5))why="Protect net gain";
     if (why) {
       p->pending = -1; p->due_ms = e->now_ms + e->cfg.fill_delay_ms; p->intent_ms = e->now_ms;
       snprintf(p->exit_reason, 32, "%s", why);
@@ -237,6 +272,10 @@ static void manage(NEngine *e, int g, int quote_asset) {
     st->win_sum += fmax(0, net); st->loss_sum += fmax(0, -net); st->sum_sq += net * net;
     e->fills++; e->fill_ms += e->now_ms - p->intent_ms;
     n_event(e, g, p->owner, p->asset, "exit", p->exit_reason, price, p->qty, net, f, p->signal, e->now_ms - p->intent_ms);
+    if(m->strategy_version==N_VERSION) {
+      NStats *v=&e->ext.performance[g][p->owner];v->closed++;v->wins+=net>0;v->net+=net;v->gross+=gross;
+      v->fees+=p->entry_fee+f;v->funding+=p->funding;v->win_sum+=fmax(0,net);v->loss_sum+=fmax(0,-net);
+    }
     e->next_owner[g] = 1 - p->owner;
     *p = (NPosition){.asset = -1, .last_close_ms = e->now_ms};
   }
@@ -253,7 +292,7 @@ static void decide(NEngine *e, int g) {
     if (g >= 3 && !session(e, true)) { skip(e, g, j, SESSION_CLOSED); continue; }
     if (j && e->policies[g].expires_ms <= e->now_ms) { skip(e, g, j, AI_EXPIRED); continue; }
     if (p->last_close_ms && e->now_ms - p->last_close_ms < e->cfg.cooldown_ms) { skip(e, g, j, COOLDOWN); continue; }
-    double threshold = j ? e->policies[g].threshold : (g == 3 ? .22 : .25);
+    double threshold = j ? e->policies[g].threshold : n_baseline(g).threshold;
     if (fabs(s) < threshold) { skip(e, g, j, WEAK_SIGNAL); continue; }
     int i = select_asset(e, g, s);
     if (i < 0) { skip(e, g, j, NO_CONTRACT); continue; }
@@ -263,6 +302,9 @@ static void decide(NEngine *e, int g) {
     if ((side>0?x->aq:x->bq) <= 0 || available(e,g) < (g < 3 ? 1 : x->ask * 100 + e->cfg.option_fee)) { skip(e, g, j, NO_LIQUIDITY); continue; }
     *p = (NPosition){.asset = i, .owner = j, .pending = 1, .side=side, .signal = s,
       .due_ms = e->now_ms + e->cfg.fill_delay_ms, .intent_ms = e->now_ms, .last_close_ms = p->last_close_ms};
+    NTradeMeta *m=&e->ext.trades[g];*m=(NTradeMeta){.strategy_version=N_VERSION,
+      .policy=j?e->policies[g]:n_baseline(g),.exits=j?e->ext.exits[g]:n_exit_defaults(g)};
+    memcpy(m->entry_features,e->ext.features[g].features,sizeof(m->entry_features));
     snprintf(e->stats[g][j].reason, 64, "Entry queued; waiting for next quote");
     n_event(e, g, j, i, "entry_intent", "Asset policy signal", side>0?x->ask:x->bid, 0, 0, 0, s, 0);
   }
@@ -299,6 +341,15 @@ void n_quote(NEngine *e, int i, double bid, double ask, double bq, double aq, ui
   a->stretch = clamp((mid / a->slow - 1) / (noise * 3), -8, 8);
   a->bid = bid; a->ask = ask; a->bq = bq; a->aq = aq; a->mid = mid;
   a->source_ms = source; a->recv_ms = recv; a->valid = true; a->samples++; e->ticks++;
+  if(i<N_GROUPS)n_features(e,i,reset);
+  /* Bounded sampled capture; the storage worker performs all JSON/SQL work. */
+  if(!e->ext.capture_at[i]||recv-e->ext.capture_at[i]>=1000) {
+    NCapture *c=&e->ext.captures[e->ext.capture_seq%N_CAPTURE];
+    *c=(NCapture){.seq=++e->ext.capture_seq,.at_ms=recv,.source_ms=source,.asset=i,
+      .bid=bid,.ask=ask,.bq=bq,.aq=aq,.flow=a->flow};
+    memcpy(c->features,e->ext.features[a->group].features,sizeof(c->features));
+    memcpy(c->symbol,a->symbol,sizeof(c->symbol));e->ext.capture_at[i]=recv;
+  }
   accrue(e); mark(e); manage(e, a->group, i); mark(e); decide(e, a->group);
   uint64_t elapsed = n_mono() - start; e->decision_ns += elapsed;
   if (elapsed > e->decision_max_ns) e->decision_max_ns = elapsed;
@@ -313,6 +364,10 @@ void n_trade(NEngine *e, int i, double price, double qty, uint64_t at) {
   double weight = fmin(.5, qty / fmax(1e-8, a->bq + a->aq));
   a->flow = clamp((1 - weight) * a->flow + weight * side, -1, 1);
   a->last_trade = price; a->trade_ms = at;
+  if(i>=3&&i<N_GROUPS&&at>=e->market_open_ms&&at<e->market_close_ms) {
+    NFeatures *f=&e->ext.features[i];
+    if(f->session_ms==e->market_open_ms){f->turnover+=price*qty;f->volume+=qty;}
+  }
 }
 void n_tick(NEngine *e, uint64_t now) {
   if (now < e->now_ms) return;
