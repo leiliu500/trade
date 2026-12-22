@@ -1,0 +1,384 @@
+{
+  "as_of_utc": "2026-12-22T17:33:12.231000+00:00",
+  "watermark": 1375.0,
+  "reconciled": true,
+  "cohorts": [
+    {
+      "entry_rule": "Next-quote paper fill",
+      "closed": 9,
+      "wins": 4,
+      "net": -163.18199999999982,
+      "fees": 1.7999999999999998,
+      "mean_net": -18.131333333333313,
+      "profit_factor": 0.17067567910959852,
+      "exit_reasons": {
+        "Protect net gain": 6,
+        "Protective stop": 2,
+        "Portfolio drawdown stop": 1
+      }
+    },
+    {
+      "entry_rule": "QQQ sustained entry v3.1",
+      "closed": 8,
+      "wins": 7,
+      "net": 53.48640000000007,
+      "fees": 1.5999999999999999,
+      "mean_net": 6.685800000000008,
+      "profit_factor": 2.1552038427313818,
+      "exit_reasons": {
+        "Protective stop": 1,
+        "Protect net gain": 6,
+        "Profit target": 1
+      }
+    }
+  ],
+  "open_positions": [],
+  "trades": [
+    {
+      "entry_seq": 1116.0,
+      "exit_seq": 1126.0,
+      "entry_rule": "Next-quote paper fill",
+      "agent": 0.0,
+      "symbol": "QQQ261223C00670000",
+      "net": 4.667000000000044,
+      "gross": 4.8670000000000435,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 38.493,
+      "entry_features": [
+        0.8737856356437775,
+        0.4535018322256693,
+        0.0
+      ],
+      "mfe_net_bps": 898.6687510982669,
+      "mae_net_bps": -918.7859397817397
+    },
+    {
+      "entry_seq": 1132.0,
+      "exit_seq": 1135.0,
+      "entry_rule": "Next-quote paper fill",
+      "agent": 1.0,
+      "symbol": "QQQ261223P00669000",
+      "net": -0.37399999999998523,
+      "gross": -0.17399999999998528,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 89.882,
+      "entry_features": [
+        -0.613191155038056,
+        -0.05763436890926371,
+        -0.6871267731454415
+      ],
+      "mfe_net_bps": 450.99026171777155,
+      "mae_net_bps": -468.18222562383835
+    },
+    {
+      "entry_seq": 1146.0,
+      "exit_seq": 1160.0,
+      "entry_rule": "Next-quote paper fill",
+      "agent": 0.0,
+      "symbol": "QQQ261223C00670000",
+      "net": -60.33600000000001,
+      "gross": -60.13600000000001,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protective stop",
+      "hold_seconds": 118.178,
+      "entry_features": [
+        0.34017656588753065,
+        0.14901344905984884,
+        0.4160453282045021
+      ],
+      "mfe_net_bps": 0.0,
+      "mae_net_bps": -1630.3766273772274
+    },
+    {
+      "entry_seq": 1162.0,
+      "exit_seq": 1169.0,
+      "entry_rule": "Next-quote paper fill",
+      "agent": 1.0,
+      "symbol": "QQQ261223P00668000",
+      "net": 4.643000000000065,
+      "gross": 4.843000000000064,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 70.749,
+      "entry_features": [
+        -0.6058859092303386,
+        -0.18276609706189692,
+        -0.48291937351190517
+      ],
+      "mfe_net_bps": 375.3351893723835,
+      "mae_net_bps": -778.0495183014666
+    },
+    {
+      "entry_seq": 1173.0,
+      "exit_seq": 1177.0,
+      "entry_rule": "Next-quote paper fill",
+      "agent": 0.0,
+      "symbol": "QQQ261223P00668000",
+      "net": 14.635000000000066,
+      "gross": 14.835000000000065,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 34.347,
+      "entry_features": [
+        -0.9999981978840609,
+        -0.5362419850782633,
+        -0.9864472488977396
+      ],
+      "mfe_net_bps": 361.2857675378521,
+      "mae_net_bps": -749.3809879999295
+    },
+    {
+      "entry_seq": 1181.0,
+      "exit_seq": 1186.0,
+      "entry_rule": "Next-quote paper fill",
+      "agent": 1.0,
+      "symbol": "QQQ261223P00668000",
+      "net": -70.36400000000002,
+      "gross": -70.16400000000003,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protective stop",
+      "hold_seconds": 95.431,
+      "entry_features": [
+        -0.3463506457010556,
+        -0.039605467666475526,
+        -0.7408055338705114
+      ],
+      "mfe_net_bps": 103.82193224276514,
+      "mae_net_bps": -1580.8973036853308
+    },
+    {
+      "entry_seq": 1192.0,
+      "exit_seq": 1194.0,
+      "entry_rule": "Next-quote paper fill",
+      "agent": 0.0,
+      "symbol": "QQQ261223P00668000",
+      "net": 9.63799999999997,
+      "gross": 9.837999999999969,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 18.143,
+      "entry_features": [
+        -0.4520242338336537,
+        -0.042775165437707506,
+        -0.5056034998039476
+      ],
+      "mfe_net_bps": 490.8018396320737,
+      "mae_net_bps": -133.94821035792734
+    },
+    {
+      "entry_seq": 1201.0,
+      "exit_seq": 1205.0,
+      "entry_rule": "Next-quote paper fill",
+      "agent": 1.0,
+      "symbol": "QQQ261223P00667000",
+      "net": -5.3449999999999545,
+      "gross": -5.144999999999955,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 79.042,
+      "entry_features": [
+        -0.8311478821327924,
+        -0.047982562339915984,
+        -0.37765552823778414
+      ],
+      "mfe_net_bps": 401.31699687459746,
+      "mae_net_bps": -831.066663379652
+    },
+    {
+      "entry_seq": 1207.0,
+      "exit_seq": 1217.0,
+      "entry_rule": "Next-quote paper fill",
+      "agent": 0.0,
+      "symbol": "QQQ261223P00667000",
+      "net": -60.34599999999999,
+      "gross": -60.14599999999999,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Portfolio drawdown stop",
+      "hold_seconds": 126.763,
+      "entry_features": [
+        -0.3900231628373934,
+        -0.14021341236123727,
+        -0.4130331465068381
+      ],
+      "mfe_net_bps": 0.0,
+      "mae_net_bps": -1527.441347173603
+    },
+    {
+      "entry_seq": 1299.0,
+      "exit_seq": 1301.0,
+      "entry_rule": "QQQ sustained entry v3.1",
+      "agent": 1.0,
+      "symbol": "QQQ261223C00668000",
+      "net": -46.300399999999996,
+      "gross": -46.10039999999999,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protective stop",
+      "hold_seconds": 305.63,
+      "entry_features": [
+        0.5880683933406783,
+        0.22556698302316644,
+        0.7161280823372281
+      ],
+      "mfe_net_bps": 25.18474407308307,
+      "mae_net_bps": -1689.4577288921778
+    },
+    {
+      "entry_seq": 1303.0,
+      "exit_seq": 1305.0,
+      "entry_rule": "QQQ sustained entry v3.1",
+      "agent": 0.0,
+      "symbol": "QQQ261223P00665000",
+      "net": 7.688000000000029,
+      "gross": 7.888000000000028,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 63.373,
+      "entry_features": [
+        -0.8097038242106601,
+        -0.25846913267810934,
+        -0.5374992495911515
+      ],
+      "mfe_net_bps": 568.2341792511077,
+      "mae_net_bps": -264.7658874022293
+    },
+    {
+      "entry_seq": 1312.0,
+      "exit_seq": 1316.0,
+      "entry_rule": "QQQ sustained entry v3.1",
+      "agent": 1.0,
+      "symbol": "QQQ261223P00664000",
+      "net": 52.67660000000005,
+      "gross": 52.87660000000005,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Profit target",
+      "hold_seconds": 31.869,
+      "entry_features": [
+        -0.9999937640045532,
+        -0.4075641328599658,
+        -0.9772891581348271
+      ],
+      "mfe_net_bps": 2044.8250775376853,
+      "mae_net_bps": -188.32403732019318
+    },
+    {
+      "entry_seq": 1328.0,
+      "exit_seq": 1330.0,
+      "entry_rule": "QQQ sustained entry v3.1",
+      "agent": 0.0,
+      "symbol": "QQQ261223C00666000",
+      "net": 5.689199999999973,
+      "gross": 5.889199999999972,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 64.137,
+      "entry_features": [
+        0.27363377203127653,
+        0.2081282092127864,
+        0.5751653862822047
+      ],
+      "mfe_net_bps": 535.9293104882679,
+      "mae_net_bps": -266.6692938784509
+    },
+    {
+      "entry_seq": 1332.0,
+      "exit_seq": 1339.0,
+      "entry_rule": "QQQ sustained entry v3.1",
+      "agent": 1.0,
+      "symbol": "QQQ261223P00663000",
+      "net": 12.686200000000026,
+      "gross": 12.886200000000025,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 704.569,
+      "entry_features": [
+        -0.48355098025796067,
+        -0.20105718229502778,
+        -0.27419419169284176
+      ],
+      "mfe_net_bps": 923.6857664438354,
+      "mae_net_bps": -1269.681315535453
+    },
+    {
+      "entry_seq": 1345.0,
+      "exit_seq": 1350.0,
+      "entry_rule": "QQQ sustained entry v3.1",
+      "agent": 0.0,
+      "symbol": "QQQ261223C00666000",
+      "net": 0.6933999999999998,
+      "gross": 0.8933999999999997,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 29.76,
+      "entry_features": [
+        0.9729711689595203,
+        0.2301886534515767,
+        0.8349594745368063
+      ],
+      "mfe_net_bps": 101.22035743227255,
+      "mae_net_bps": -86.67439444441885
+    },
+    {
+      "entry_seq": 1354.0,
+      "exit_seq": 1366.0,
+      "entry_rule": "QQQ sustained entry v3.1",
+      "agent": 1.0,
+      "symbol": "QQQ261223P00664000",
+      "net": 19.656000000000006,
+      "gross": 19.85600000000001,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 342.537,
+      "entry_features": [
+        -0.9784030679170198,
+        -0.2906311525973713,
+        -0.8661926387233783
+      ],
+      "mfe_net_bps": 1132.6877481646527,
+      "mae_net_bps": -438.11237752449506
+    },
+    {
+      "entry_seq": 1368.0,
+      "exit_seq": 1372.0,
+      "entry_rule": "QQQ sustained entry v3.1",
+      "agent": 0.0,
+      "symbol": "QQQ261223C00666000",
+      "net": 0.6973999999999816,
+      "gross": 0.8973999999999815,
+      "fees": 0.2,
+      "funding": 0.0,
+      "reason": "Protect net gain",
+      "hold_seconds": 71.019,
+      "entry_features": [
+        0.17996923671312468,
+        0.225817424906507,
+        0.6027965704653364
+      ],
+      "mfe_net_bps": 144.37737452509543,
+      "mae_net_bps": -207.0445285942824
+    }
+  ],
+  "limitations": [
+    "Descriptive paper outcomes; small dependent samples and no randomized comparison.",
+    "Closed results exclude open-position P&L, AI costs and hosting.",
+    "Indicative quotes do not establish executable profits.",
+    "No alternative entry or exit performance is inferred."
+  ]
+}

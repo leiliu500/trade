@@ -299,6 +299,35 @@ static void daily_risk(void) {
   init();assert(n_configure_daily_risk(&e,10));e.cash=0;e.halted=true;n_tick(&e,day);
   assert(e.halted&&n_daily_risk_pending(&e));
 }
-int main(void){accounting();independent();validity();options();puts_and_session();ai_and_risk();timeouts();paper_resume();daily_risk();
+static void entry_feedback(void) {
+  int i=qqq_pending(1,1);quote(i,2,140201);
+  uint64_t entry_seq=e.ext.trades[4].entry_seq;NEvent *entry=&e.events[(entry_seq-1)%N_EVENTS];
+  json_object *ctx=n_agent_context(&e,4),*position=n_member(ctx,"open_position_policy");
+  assert(!strcmp(n_string(position,"symbol"),e.assets[i].symbol)&&n_number(position,"option_direction")==1);
+  assert(n_number(position,"unrealized_net")<0&&json_object_get_boolean(n_member(position,"mark_fresh")));
+  assert(!strcmp(n_string(position,"entry_rule"),N_QQQ_ENTRY_RULE));json_object_put(ctx);
+  quote(i,2.5,141000);quote(i,2.5,141201);assert(e.stats[4][1].closed==1&&e.stats[4][1].net>0);
+  NStats stats;uint64_t unmatched;n_entry_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&stats,&unmatched);
+  assert(stats.closed==1&&stats.wins==1&&stats.entries==1&&unmatched==0);
+  assert(fabs(stats.net-e.stats[4][1].net)<1e-9&&fabs(stats.fees-e.stats[4][1].fees)<1e-9);
+  NEvent *exit=&e.events[(e.event_seq-1)%N_EVENTS];assert(!strcmp(n_entry_rule(&e,exit),N_QQQ_ENTRY_RULE));
+  strcpy(entry->reason,"Next-quote paper fill");
+  n_entry_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&stats,&unmatched);assert(stats.closed==0&&unmatched==0);
+  n_entry_rule_stats(&e,4,1,"Next-quote paper fill",&stats,&unmatched);assert(stats.closed==1);
+  ctx=n_agent_context(&e,4);json_object *agents=n_member(ctx,"performance"),*ai=json_object_array_get_idx(agents,1);
+  assert(n_number(n_member(ai,"entry_rule_performance"),"closed")==0);
+  assert(n_number(n_member(ai,"earlier_entry_rule_performance"),"closed")==1);json_object_put(ctx);
+  entry->agent=0;n_entry_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&stats,&unmatched);assert(unmatched==1&&stats.closed==0);
+  entry->agent=1;strcpy(entry->reason,N_QQQ_ENTRY_RULE);
+  /* An exit can remain in the ring after its entry is evicted. Do not relabel it. */
+  NEvent old_exit=*exit;NTradeMeta old_meta=e.ext.event_meta[(exit->seq-1)%N_EVENTS];
+  memset(e.events,0,sizeof(e.events));memset(e.ext.event_meta,0,sizeof(e.ext.event_meta));
+  e.event_seq=entry_seq+N_EVENTS+1;old_exit.seq=e.event_seq;
+  e.events[(e.event_seq-1)%N_EVENTS]=old_exit;e.ext.event_meta[(e.event_seq-1)%N_EVENTS]=old_meta;
+  n_entry_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&stats,&unmatched);assert(stats.closed==0&&unmatched==1);
+  json_object *detail=n_event_detail(&e,&e.events[(e.event_seq-1)%N_EVENTS]);
+  assert(!json_object_get_boolean(n_member(detail,"entry_rule_matched")));json_object_put(detail);
+}
+int main(void){accounting();independent();validity();options();puts_and_session();ai_and_risk();timeouts();paper_resume();daily_risk();entry_feedback();
   sparse_liquidity();futures_short_and_funding();kraken_routing();policy_freeze();persistent_exit();migration_and_sampling();qqq_entries();
   json_object *o=n_json(&e);assert(o);json_object_put(o);puts("NOVA: accounting, costs, losses, independent SPY/QQQ policies, whole contracts, puts, sessions, AI validation, drawdown, freshness and reconnect tests passed");return 0;}

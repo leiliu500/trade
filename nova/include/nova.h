@@ -12,6 +12,7 @@
 #define N_CHECKPOINT_VERSION 4
 #define N_CAPTURE 2048
 #define N_PATH 120
+#define N_QQQ_ENTRY_RULE "QQQ sustained entry v3.1"
 typedef enum { CRYPTO, UNDERLYING, OPTION } AssetClass;
 typedef enum { WAIT_DATA, WARMUP, WEAK_SIGNAL, WIDE_SPREAD, NO_CONTRACT,
                COOLDOWN, RISK_LIMIT, SESSION_CLOSED, AI_EXPIRED, NO_LIQUIDITY,
@@ -137,6 +138,9 @@ NExitPolicy n_exit_defaults(int group);
 bool n_exit_validate(json_object *o, NExitPolicy *p);
 bool n_upgrade(NEngine *e, const void *data, size_t len);
 json_object *n_event_detail(const NEngine *e, const NEvent *v);
+const char *n_entry_rule(const NEngine *e, const NEvent *event);
+void n_entry_rule_stats(const NEngine *e, int group, int agent, const char *rule,
+                       NStats *stats, uint64_t *unmatched_closes);
 json_object *n_capture_json(const NCapture *v);
 uint64_t n_wall(void);
 uint64_t n_mono(void);

@@ -268,7 +268,7 @@ static void manage(NEngine *e, int g, int quote_asset) {
     e->ext.performance[g][p->owner].entries++;
     e->cash -= (g<3?0:price*qty*mult) + p->entry_fee;
     st->entries++; st->fees += p->entry_fee; e->fills++; e->fill_ms += e->now_ms - p->intent_ms;
-    n_event(e, g, p->owner, p->asset, "entry", g==4?"QQQ sustained entry v3.1":"Next-quote paper fill", price, qty, 0, p->entry_fee, p->signal, e->now_ms - p->intent_ms);
+    n_event(e, g, p->owner, p->asset, "entry", g==4?N_QQQ_ENTRY_RULE:"Next-quote paper fill", price, qty, 0, p->entry_fee, p->signal, e->now_ms - p->intent_ms);
   }
   if (p->qty <= 0) return;
   double price = (p->side>0?a->bid:a->ask) * (1 - p->side*e->cfg.slippage_bps / 10000);
@@ -350,7 +350,7 @@ static void decide(NEngine *e, int g) {
       .policy=j?e->policies[g]:n_baseline(g),.exits=j?e->ext.exits[g]:n_exit_defaults(g)};
     memcpy(m->entry_features,e->ext.features[g].features,sizeof(m->entry_features));
     snprintf(e->stats[g][j].reason, 64, "Entry queued; waiting for next quote");
-    n_event(e, g, j, i, "entry_intent", g==4?"QQQ sustained entry v3.1":"Asset policy signal", side>0?x->ask:x->bid, 0, 0, 0, s, 0);
+    n_event(e, g, j, i, "entry_intent", g==4?N_QQQ_ENTRY_RULE:"Asset policy signal", side>0?x->ask:x->bid, 0, 0, 0, s, 0);
   }
 }
 void n_quote(NEngine *e, int i, double bid, double ask, double bq, double aq, uint64_t source, uint64_t recv) {
