@@ -1,0 +1,2 @@
+# PF_ETHUSD
+ETH balanced expansion policy: 0.45 trend + 0.35 absorption + 0.20 reversion. Every input and memory item is ETH-specific; no BTC confirmation gate. Use 10/60-second time-decayed means. Prefer sustained pressure with local price expansion; penalize extension in weak trends. Experimental hypothesis, not demonstrated edge. Long/short Kraken linear perpetual futures, $100 cap, 5 bps taker fee per side, one-hour maximum hold and the same independent portfolio protections as BTC.

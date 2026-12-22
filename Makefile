@@ -23,3 +23,11 @@ bench: build/flux
 	./build/flux bench
 clean:
 	rm -f build/flux build/test-flux build/test-flux-san
+
+.PHONY: nova nova-test nova-bench
+nova:
+	$(MAKE) -f nova/Makefile
+nova-test:
+	$(MAKE) -f nova/Makefile test
+nova-bench:
+	$(MAKE) -f nova/Makefile bench

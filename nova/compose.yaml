@@ -1,0 +1,50 @@
+name: nova
+services:
+  postgres:
+    image: postgres:16-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nova
+      POSTGRES_USER: nova
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes: [nova-postgres:/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD-SHELL, pg_isready -U nova -d nova]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+  system:
+    build:
+      context: ..
+      dockerfile: nova/Dockerfile
+    image: nova-system:1
+    restart: unless-stopped
+    init: true
+    environment:
+      ALPACA_API_KEY: ${ALPACA_API_KEY:-}
+      ALPACA_API_SECRET: ${ALPACA_API_SECRET:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      FLUX_DATABASE_URL: postgresql://nova:${POSTGRES_PASSWORD}@postgres:5432/nova?connect_timeout=5
+      PORT: "8080"
+      NOVA_CAPITAL: ${NOVA_CAPITAL:-10000}
+      NOVA_CRYPTO_SIZE: ${NOVA_CRYPTO_SIZE:-100}
+      NOVA_OPTION_SIZE: ${NOVA_OPTION_SIZE:-500}
+    ports: ["${NOVA_PORT:-3002}:8080"]
+    depends_on:
+      postgres: {condition: service_healthy}
+    read_only: true
+    tmpfs: [/tmp:mode=1777]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    stop_grace_period: 60s
+    healthcheck:
+      test: [CMD, curl, -fsS, http://localhost:8080/health]
+      interval: 30s
+      timeout: 5s
+      start_period: 60s
+      retries: 3
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: "3"}
+volumes:
+  nova-postgres:

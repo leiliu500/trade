@@ -1,0 +1,2 @@
+# PF_SOLUSD
+SOL flow release policy: 0.40 trend + 0.50 absorption + 0.10 reversion. SOL's own quote pressure and exchange-provided taker direction carry more weight. Smooth pressure over three seconds and decay flow over twenty seconds. Avoid treating isolated small prints as persistent demand. Experimental, not proven. Long/short Kraken linear perpetual futures, $100 cap, 5 bps fee each side, 100 bps stop, at least 150 bps target, one-hour maximum hold. Model funding as a one-bp/hour cost on both directions; do not invent funding credits.

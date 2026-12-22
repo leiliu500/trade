@@ -16,11 +16,16 @@ services:
       retries: 12
   system:
     build: .
-    image: flux-system:2
+    image: flux-system:3
     restart: unless-stopped
     init: true
     environment:
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ALPACA_API_KEY: ${ALPACA_API_KEY:-}
+      ALPACA_API_SECRET: ${ALPACA_API_SECRET:-}
+      NOVA_CAPITAL: ${NOVA_CAPITAL:-10000}
+      NOVA_CRYPTO_SIZE: ${NOVA_CRYPTO_SIZE:-100}
+      NOVA_OPTION_SIZE: ${NOVA_OPTION_SIZE:-500}
       OPENAI_MODEL: ${OPENAI_MODEL:-gpt-6.1-terra}
       KRAKEN_PROTOCOL: ${KRAKEN_PROTOCOL:-unified}
       FLUX_DATABASE_URL: postgresql://flux:${POSTGRES_PASSWORD}@postgres:5432/flux?connect_timeout=5

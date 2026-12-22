@@ -1,0 +1,28 @@
+CC ?= cc
+NFLAGS = -Inova/include $(shell pkg-config --cflags json-c libpq libcurl) -std=c17 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700 -Wall -Wextra -Wpedantic -Werror
+NLIBS = $(shell pkg-config --libs json-c libpq libcurl) -lm -lpthread
+NCORE = nova/src/engine.c nova/src/state.c nova/src/feed.c
+NSRC = $(NCORE) nova/src/codec.c nova/src/api.c nova/src/catalog.c nova/src/stream.c nova/src/ai.c nova/src/storage.c nova/src/http.c nova/src/main.c
+.PHONY: all test sanitize bench
+all: build/nova build/test-nova-pg
+build:
+	mkdir -p build
+build/nova: $(NSRC) nova/include/nova.h nova/Makefile | build
+	$(CC) $(NFLAGS) -O3 -g $(NSRC) -o $@ $(NLIBS) -lwebsockets -lmsgpackc
+build/test-nova: $(NCORE) nova/tests/core.c nova/include/nova.h nova/Makefile | build
+	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tests/core.c -o $@ $(NLIBS)
+test: build/test-nova
+	./build/test-nova
+build/test-nova-codec: $(NCORE) nova/src/codec.c nova/tests/codec.c nova/include/nova.h nova/Makefile | build
+	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/src/codec.c nova/tests/codec.c -o $@ $(NLIBS) -lmsgpackc
+codec-test: build/test-nova-codec
+	./build/test-nova-codec
+build/test-nova-pg: $(NCORE) nova/src/storage.c nova/tests/storage.c nova/include/nova.h nova/Makefile | build
+	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/src/storage.c nova/tests/storage.c -o $@ $(NLIBS)
+sanitize: | build
+	$(CC) $(NFLAGS) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(NCORE) nova/tests/core.c -o build/test-nova-san $(NLIBS)
+	ASAN_OPTIONS=detect_leaks=1 ./build/test-nova-san
+	$(CC) $(NFLAGS) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(NCORE) nova/src/codec.c nova/tests/codec.c -o build/test-nova-codec-san $(NLIBS) -lmsgpackc
+	ASAN_OPTIONS=detect_leaks=1 ./build/test-nova-codec-san
+bench: build/nova
+	./build/nova bench

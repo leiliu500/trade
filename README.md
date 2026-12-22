@@ -1,3 +1,13 @@
+# Current deployment: NOVA crypto + SPY/QQQ options
+
+The existing Docker service, PostgreSQL database and port-3001 dashboard now run the new C17 NOVA engine, with separate **Crypto** and **Options** tabs. Kraken perpetual-futures WebSocket and Alpaca free IEX/indicative option streams feed independent deterministic and AI policies. Execution is **local paper simulation**, not broker orders; indicative option quotes are modified and option trades delayed. Profitability is unproven.
+
+See [NOVA setup, architecture, policies and validation](nova/README.md). Start with `docker-compose up -d --build system`. Credentials belong in the untracked `.env` file (`ALPACA_API_KEY`, `ALPACA_API_SECRET`, `OPENAI_API_KEY`). The supplied key ID is not committed. Existing `flux_*` history remains in the same database; the current Kraken/Alpaca ledger uses `nova_perp_*` tables. The brief Alpaca spot trial is retained separately in `nova_*` tables and is no longer active.
+
+The documentation below describes the **retained legacy FLUX engine**, not the current dashboard or execution policy. Its executable remains `/app/build/flux` for rollback.
+
+---
+
 # FLUX — C perpetual trading laboratory
 
 A clean replacement for the previous system. The entire backend is C17: WebSocket ingestion, deterministic agents, AI orchestration, risk, simulated execution, PostgreSQL persistence, recording/replay, and the dashboard HTTP server. The browser uses plain HTML/CSS/JavaScript.

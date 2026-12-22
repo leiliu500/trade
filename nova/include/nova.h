@@ -1,0 +1,126 @@
+#ifndef NOVA_H
+#define NOVA_H
+#include <json-c/json.h>
+#include <pthread.h>
+#include <stdatomic.h>
+#include <stdbool.h>
+#include <stdint.h>
+#define N_GROUPS 5
+#define N_ASSETS 37
+#define N_EVENTS 1024
+#define N_VERSION 2
+typedef enum { CRYPTO, UNDERLYING, OPTION } AssetClass;
+typedef enum { WAIT_DATA, WARMUP, WEAK_SIGNAL, WIDE_SPREAD, NO_CONTRACT,
+               COOLDOWN, RISK_LIMIT, SESSION_CLOSED, AI_EXPIRED, NO_LIQUIDITY,
+               ALLOCATED, N_REASONS } Reason;
+extern const char *n_groups[N_GROUPS], *n_reasons[N_REASONS];
+typedef struct {
+  double capital, crypto_size, option_size, crypto_fee_bps, option_fee,
+         slippage_bps, drawdown_pct, funding_bps_hour;
+  uint64_t warmup_ms, cooldown_ms, fill_delay_ms;
+} NConfig;
+typedef struct {
+  char symbol[32];
+  AssetClass kind;
+  int group, direction;
+  double strike;
+  uint64_t expiry_ms;
+  bool eligible, valid;
+  double bid, ask, bq, aq, mid, fast, slow, variance, pressure, flow,
+         impulse, stretch, last_trade;
+  uint64_t source_ms, recv_ms, start_ms, samples, trade_ms, trade_id;
+} NAsset;
+typedef struct {
+  int asset, owner, pending, side; /* pending: 1 entry, -1 exit; side: long +1 / short -1 */
+  double qty, entry, entry_fee, signal, stop_bps, target_bps, funding;
+  uint64_t opened_ms, due_ms, intent_ms, last_close_ms, accrued_ms;
+  char exit_reason[32];
+} NPosition;
+typedef struct {
+  uint64_t entries, closed, wins, skipped[N_REASONS];
+  double net, gross, fees, win_sum, loss_sum, sum_sq, signal, funding;
+  char reason[64];
+} NStats;
+typedef struct {
+  double weights[3], threshold;
+  uint64_t expires_ms, revision;
+  char model[64], rationale[240];
+} NPolicy;
+typedef struct {
+  uint64_t seq, at_ms, latency_ms;
+  int group, agent, side;
+  char symbol[32], kind[24], reason[64];
+  double price, qty, net, fee, signal, funding;
+} NEvent;
+typedef struct {
+  unsigned version;
+  NConfig cfg;
+  NAsset assets[N_ASSETS];
+  NPosition positions[N_GROUPS];
+  NStats stats[N_GROUPS][2];
+  NPolicy policies[N_GROUPS];
+  int next_owner[N_GROUPS];
+  NEvent events[N_EVENTS];
+  uint64_t event_seq, now_ms, started_ms, ticks, invalid, decision_ns,
+           decision_max_ns, latency_buckets[32], fill_ms, fills,
+           market_open_ms, market_close_ms, calendar_checked_ms;
+  double cash, equity, peak, max_dd;
+  bool halted, storage_ok, stream_up[3];
+  char stream_status[3][128];
+} NEngine;
+typedef struct {
+  NAsset contracts[32];
+  unsigned count;
+  uint64_t revision, market_open_ms, market_close_ms, checked_ms;
+  char status[128];
+} NCatalog;
+typedef struct {
+  pthread_mutex_t mu;
+  NEngine snapshot;
+  NCatalog catalog;
+  NPolicy proposals[N_GROUPS];
+  bool proposal_ready[N_GROUPS];
+  atomic_bool stop, workers_stop, storage_failed;
+  char ai_status[128];
+  uint64_t ai_calls, ai_errors, ai_tokens;
+  bool credentials, ai_enabled;
+} NRuntime;
+extern NRuntime nr;
+uint64_t n_wall(void);
+uint64_t n_mono(void);
+void n_defaults(NConfig *c);
+bool n_config(NConfig *c);
+void n_init(NEngine *e, const NConfig *c, uint64_t now);
+int n_find(const NEngine *e, const char *symbol);
+int n_contract(NEngine *e, const NAsset *contract);
+void n_quote(NEngine *e, int i, double bid, double ask, double bq, double aq,
+             uint64_t source, uint64_t recv);
+void n_trade(NEngine *e, int i, double price, double qty, uint64_t at);
+void n_tick(NEngine *e, uint64_t now);
+void n_disconnect(NEngine *e, int channel);
+void n_revalidate(NEngine *e);
+void n_publish(NEngine *e);
+void n_event(NEngine *e, int group, int agent, int asset, const char *kind,
+             const char *reason, double price, double qty, double net, double fee,
+             double signal, uint64_t latency);
+json_object *n_json(const NEngine *e);
+json_object *n_event_json(const NEvent *v);
+json_object *n_agent_context(const NEngine *e, int group);
+bool n_policy_validate(json_object *o, NPolicy *p);
+uint64_t n_timestamp(json_object *v);
+int n_feed(NEngine *e, json_object *messages, uint64_t recv);
+int n_kraken_feed(NEngine *e, json_object *message, uint64_t recv);
+json_object *n_decode(const void *data, size_t len, bool packed);
+int n_stream(NEngine *e, unsigned seconds);
+json_object *n_get(const char *url, long *status);
+json_object *n_response(json_object *body, long *status);
+void *n_catalog_worker(void *arg);
+void *n_ai_worker(void *arg);
+void *n_http_worker(void *arg);
+void *n_storage_worker(void *arg);
+bool n_restore(NEngine *e);
+void n_storage_finish(void);
+json_object *n_member(json_object *o, const char *key);
+const char *n_string(json_object *o, const char *key);
+double n_number(json_object *o, const char *key);
+#endif
