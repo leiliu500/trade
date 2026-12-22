@@ -1,0 +1,81 @@
+{
+  "verified_at_utc": "2026-12-22T23:25:28.614000+00:00",
+  "checkpoint_before": 4.0,
+  "checkpoint_after": 5.0,
+  "persisted_checkpoint_bytes": 1039168,
+  "healthy": true,
+  "storage_ok": true,
+  "halted": false,
+  "options_session_open": false,
+  "reconciliation": {
+    "cash_reconciled": true,
+    "positions_retained_or_closed_with_recorded_fills": true,
+    "agent_counters_reconciled": true,
+    "new_events": 0
+  },
+  "daily_risk": {
+    "daily_risk_enabled": true,
+    "drawdown_limit_pct": 10.0,
+    "risk_next_reset_ms": 1797984000000.0,
+    "risk_peak": 9936.985557715876,
+    "max_drawdown_pct": 2.03541109580737
+  },
+  "full_ledger_qqq_cohorts": [
+    {
+      "entry_rule": "Next-quote paper fill",
+      "closed": 9,
+      "wins": 4,
+      "net": -163.18199999999982,
+      "fees": 1.7999999999999998,
+      "mean_net": -18.131333333333313,
+      "profit_factor": 0.17067567910959852,
+      "exit_reasons": {
+        "Protect net gain": 6,
+        "Protective stop": 2,
+        "Portfolio drawdown stop": 1
+      }
+    },
+    {
+      "entry_rule": "QQQ sustained entry v3.1",
+      "closed": 46,
+      "wins": 43,
+      "net": 163.60200000000083,
+      "fees": 9.2,
+      "mean_net": 3.5565652173913223,
+      "profit_factor": 4.483680561470475,
+      "exit_reasons": {
+        "Protective stop": 1,
+        "Protect net gain": 44,
+        "Profit target": 1
+      }
+    }
+  ],
+  "full_ledger_qqq_cohorts_match_api": true,
+  "candidate_expiries": {
+    "SPY": [
+      "2026-12-23",
+      "2026-12-24"
+    ],
+    "QQQ": [
+      "2026-12-23",
+      "2026-12-28"
+    ]
+  },
+  "validation": {
+    "core": "passed",
+    "codec": "passed in container",
+    "address_undefined_sanitizers": "passed in container",
+    "postgres_migration_recovery_and_missing_ledger_rejection": "passed",
+    "postgres_test_schema": "nova_cohorts_8_1797981899295",
+    "actual_checkpoint_migration_and_second_restore": "passed in isolated flux_test schema nova_options_v5_fixture_20261222",
+    "javascript_syntax": "passed",
+    "diff_whitespace": "passed"
+  },
+  "backup": "data/nova-before-options-v5-20261222.dump",
+  "limitations": [
+    "The options session was closed at deployment; no new live-session SPY fills were observed.",
+    "Paper simulator using indicative quotes; no profitability improvement established.",
+    "New contract universe must be evaluated prospectively.",
+    "Rollback requires coordinated binary and checkpoint/ledger handling; v4 binaries cannot read v5."
+  ]
+}

@@ -315,8 +315,9 @@ static void entry_feedback(void) {
   n_entry_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&stats,&unmatched);assert(stats.closed==0&&unmatched==0);
   n_entry_rule_stats(&e,4,1,"Next-quote paper fill",&stats,&unmatched);assert(stats.closed==1);
   ctx=n_agent_context(&e,4);json_object *agents=n_member(ctx,"performance"),*ai=json_object_array_get_idx(agents,1);
-  assert(n_number(n_member(ai,"entry_rule_performance"),"closed")==0);
-  assert(n_number(n_member(ai,"earlier_entry_rule_performance"),"closed")==1);json_object_put(ctx);
+  /* Durable feedback is unaffected by rewriting or evicting the recent ring. */
+  assert(n_number(n_member(ai,"entry_rule_performance"),"closed")==1);
+  assert(n_number(n_member(ai,"earlier_entry_rule_performance"),"closed")==0);json_object_put(ctx);
   entry->agent=0;n_entry_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&stats,&unmatched);assert(unmatched==1&&stats.closed==0);
   entry->agent=1;strcpy(entry->reason,N_QQQ_ENTRY_RULE);
   /* An exit can remain in the ring after its entry is evicted. Do not relabel it. */
@@ -327,7 +328,95 @@ static void entry_feedback(void) {
   n_entry_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&stats,&unmatched);assert(stats.closed==0&&unmatched==1);
   json_object *detail=n_event_detail(&e,&e.events[(e.event_seq-1)%N_EVENTS]);
   assert(!json_object_get_boolean(n_member(detail,"entry_rule_matched")));json_object_put(detail);
+  n_rule_stats(&e,1,N_QQQ_ENTRY_RULE,&stats);assert(stats.closed==1&&stats.wins==1);
+}
+static int spy_pending(int direction,int agent) {
+  init();e.market_open_ms=100000;e.market_close_ms=10000000;e.calendar_checked_ms=100000;
+  if(agent){e.policies[3]=n_baseline(3);e.policies[3].threshold=.4;e.policies[3].expires_ms=900000;e.next_owner[3]=1;}
+  for(int k=0;k<40;k++)quote(3,100+direction*k*.02,101000+k*1000);
+  NAsset a={.kind=OPTION,.group=3,.direction=direction,.strike=100,.expiry_ms=90000000};
+  strcpy(a.symbol,direction>0?"SPY261224C00100000":"SPY261224P00100000");
+  int i=n_contract(&e,&a);quote(i,2,140001);
+  assert(e.positions[3].pending==1&&e.positions[3].owner==agent);return i;
+}
+static void spy_fill_revalidation(void) {
+  for(int direction=-1;direction<=1;direction+=2)for(int agent=0;agent<2;agent++) {
+    int i=spy_pending(direction,agent);uint64_t intent=e.event_seq;
+    NEvent before=e.events[(intent-1)%N_EVENTS];NTradeMeta meta=e.ext.event_meta[(intent-1)%N_EVENTS];
+    for(int k=0;k<3;k++)e.ext.features[3].features[k]=direction*.8;
+    double actual=n_signal(&e,3,&e.ext.trades[3].policy);quote(i,2,140201);
+    assert(e.positions[3].qty>=1&&e.positions[3].signal==actual);
+    assert(!memcmp(e.ext.trades[3].entry_features,e.ext.features[3].features,sizeof(meta.entry_features)));
+    assert(!memcmp(&before,&e.events[(intent-1)%N_EVENTS],sizeof(before)));
+    assert(!memcmp(&meta,&e.ext.event_meta[(intent-1)%N_EVENTS],sizeof(meta)));
+    assert(e.events[(e.ext.trades[3].entry_seq-1)%N_EVENTS].signal==actual);
+    for(int scenario=0;scenario<3;scenario++) {
+      i=spy_pending(direction,agent);e.policies[3].threshold=.18;
+      /* Same-direction subthreshold, zero, and opposite direction all cancel. */
+      for(int k=0;k<3;k++)e.ext.features[3].features[k]=direction*(scenario==0?.2:scenario==1?0:-.8);
+      double cash=e.cash;quote(i,2,140201);
+      assert(e.positions[3].asset==-1&&e.stats[3][agent].entries==0&&e.cash==cash);
+      assert(!strcmp(e.events[(e.event_seq-1)%N_EVENTS].reason,"SPY score below frozen threshold"));
+    }
+  }
+}
+static void durable_rule_totals(void) {
+  int i=qqq_pending(1,1);quote(i,2,140201);assert(e.rule_totals.open&&n_rule_totals_valid(&e));
+  uint64_t seq=e.ext.trades[4].entry_seq;
+  for(int k=0;k<N_EVENTS+5;k++)n_event(&e,0,0,0,"ai_policy","ring rollover",0,0,0,0,0,0);
+  assert(e.event_seq-seq>N_EVENTS);
+  json_object *ctx=n_agent_context(&e,4);
+  assert(!strcmp(n_string(n_member(ctx,"open_position_policy"),"entry_rule"),N_QQQ_ENTRY_RULE));json_object_put(ctx);
+  quote(i,2.5,141000);quote(i,2.5,141201);
+  assert(e.stats[4][1].closed==1&&n_rule_totals_valid(&e));
+  NStats s;n_rule_stats(&e,1,N_QQQ_ENTRY_RULE,&s);assert(s.closed==1&&s.entries==1);
+  assert(fabs(s.net-e.stats[4][1].net)<1e-9);
+  NEngine *copy=malloc(sizeof(*copy));assert(copy&&n_upgrade(copy,&e,sizeof(e)));
+  assert(n_rule_totals_valid(copy)&&!memcmp(&copy->rule_totals,&e.rule_totals,sizeof(e.rule_totals)));
+  e.version=4;assert(n_configure_daily_risk(&e,10));
+  assert(n_upgrade(copy,&e,offsetof(NEngine,rule_totals))&&copy->version==5&&!copy->rule_totals.ready);
+  assert(!memcmp(&copy->daily_risk,&e.daily_risk,sizeof(e.daily_risk))&&copy->cash==e.cash);
+  assert(!n_upgrade(copy,&e,offsetof(NEngine,rule_totals)-1));free(copy);
+  NRuleTotals totals={.ready=true};NEvent entry={.seq=1,.group=4,.agent=0,.side=1,.price=2,.qty=1,.fee=.1};
+  strcpy(entry.symbol,"QQQ261224C00100000");strcpy(entry.kind,"entry");strcpy(entry.reason,"Next-quote paper fill");
+  assert(n_rule_record(&totals,&entry,1));NRuleTotals before=totals;
+  assert(!n_rule_record(&totals,&entry,1)&&!memcmp(&before,&totals,sizeof(totals)));
+  NEvent exit=entry;exit.seq=2;strcpy(exit.kind,"exit");exit.price=1.5;exit.net=-50.2;
+  assert(!n_rule_record(&totals,&exit,99));exit.agent=1;assert(!n_rule_record(&totals,&exit,1));exit.agent=0;
+  exit.net=1;assert(!n_rule_record(&totals,&exit,1));assert(!memcmp(&before,&totals,sizeof(totals)));
+  exit.net=-50.2;assert(n_rule_record(&totals,&exit,1));assert(totals.stats[0][0].closed==1&&totals.stats[1][0].closed==0);
+  entry.seq=3;strcpy(entry.reason,"Unrecognized historical rule");assert(n_rule_record(&totals,&entry,3));
+  exit.seq=4;assert(n_rule_record(&totals,&exit,3)&&totals.stats[2][0].closed==1);
+  init();e.positions[4].side=1;
+  n_event(&e,4,0,4,"exit","invalid unmatched execution",2,1,0,.1,0,0);
+  assert(!e.storage_ok&&!e.rule_totals.ready&&atomic_load(&nr.storage_failed));
+  atomic_store(&nr.storage_failed,false);
+}
+static void contract_horizons(void) {
+  const uint64_t now=100000,day=86400000;
+  for(int g=3;g<=4;g++) {
+    NContractSelection selection;n_selection_init(&selection);
+    for(int direction=-1;direction<=1;direction+=2)for(int d=7;d>=1;d--)for(int strike=102;strike>=99;strike--) {
+      NAsset a={.kind=OPTION,.group=g,.direction=direction,.strike=100+(strike-100)*.1,.expiry_ms=now+d*day,.eligible=true};
+      snprintf(a.symbol,sizeof(a.symbol),"%.3s-%c-%c-%c",n_groups[g],'0'+d,'A'+strike-99,direction>0?'C':'P');
+      n_selection_add(&selection,&a,100,now);n_selection_add(&selection,&a,100,now); /* pagination duplicates */
+    }
+    NAsset out[8];unsigned count=n_selection_finish(&selection,out);assert(count==8);
+    for(int direction=-1;direction<=1;direction+=2) {
+      int near=0,target=0;
+      for(unsigned j=0;j<count;j++)if(out[j].direction==direction) {
+        near+=out[j].expiry_ms==now+day;target+=out[j].expiry_ms==now+(g==3?3:4)*day;
+      }
+      assert(near==2&&target==2);
+    }
+    for(unsigned j=0;j<count;j++)for(unsigned k=0;k<j;k++)assert(strcmp(out[j].symbol,out[k].symbol));
+    n_selection_init(&selection);
+    NAsset a={.kind=OPTION,.group=g,.direction=1,.strike=100,.expiry_ms=now+day,.eligible=true};strcpy(a.symbol,"one-contract");
+    n_selection_add(&selection,&a,100,now);assert(n_selection_finish(&selection,out)==1);
+    a.expiry_ms=now;n_selection_add(&selection,&a,100,now);assert(n_selection_finish(&selection,out)==1);
+  }
 }
 int main(void){accounting();independent();validity();options();puts_and_session();ai_and_risk();timeouts();paper_resume();daily_risk();entry_feedback();
+  spy_fill_revalidation();durable_rule_totals();contract_horizons();
   sparse_liquidity();futures_short_and_funding();kraken_routing();policy_freeze();persistent_exit();migration_and_sampling();qqq_entries();
   json_object *o=n_json(&e);assert(o);json_object_put(o);puts("NOVA: accounting, costs, losses, independent SPY/QQQ policies, whole contracts, puts, sessions, AI validation, drawdown, freshness and reconnect tests passed");return 0;}

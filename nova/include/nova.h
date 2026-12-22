@@ -9,7 +9,7 @@
 #define N_ASSETS 37
 #define N_EVENTS 1024
 #define N_VERSION 3
-#define N_CHECKPOINT_VERSION 4
+#define N_CHECKPOINT_VERSION 5
 #define N_CAPTURE 2048
 #define N_PATH 120
 #define N_QQQ_ENTRY_RULE "QQQ sustained entry v3.1"
@@ -92,6 +92,13 @@ typedef struct {
   double drawdown_pct;
   bool enabled;
 } NDailyRisk;
+/* Full-ledger QQQ cohorts: earlier, sustained v3.1, unknown rule. */
+typedef struct {
+  NStats stats[3][2];
+  NEvent entry;
+  uint64_t last_seq;
+  bool open, ready;
+} NRuleTotals;
 typedef struct {
   unsigned version;
   NConfig cfg;
@@ -109,7 +116,12 @@ typedef struct {
   char stream_status[3][128];
   NExtension ext;
   NDailyRisk daily_risk; /* appended to the exact version-3 checkpoint prefix */
+  NRuleTotals rule_totals; /* appended to the exact version-4 checkpoint prefix */
 } NEngine;
+typedef struct {
+  NAsset near[2][4], target[2][4];
+  double near_rank[2][4], target_rank[2][4];
+} NContractSelection;
 typedef struct {
   NAsset contracts[32];
   unsigned count;
@@ -141,6 +153,12 @@ json_object *n_event_detail(const NEngine *e, const NEvent *v);
 const char *n_entry_rule(const NEngine *e, const NEvent *event);
 void n_entry_rule_stats(const NEngine *e, int group, int agent, const char *rule,
                        NStats *stats, uint64_t *unmatched_closes);
+bool n_rule_record(NRuleTotals *totals, const NEvent *event, uint64_t entry_seq);
+bool n_rule_totals_valid(const NEngine *e);
+void n_rule_stats(const NEngine *e, int agent, const char *rule, NStats *stats);
+void n_selection_init(NContractSelection *selection);
+void n_selection_add(NContractSelection *selection, const NAsset *asset, double underlying, uint64_t now);
+unsigned n_selection_finish(const NContractSelection *selection, NAsset out[8]);
 json_object *n_capture_json(const NCapture *v);
 uint64_t n_wall(void);
 uint64_t n_mono(void);

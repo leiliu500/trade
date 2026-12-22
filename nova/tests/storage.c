@@ -11,7 +11,7 @@ int main(void) {
   const char *url=getenv("NOVA_TEST_DATABASE_URL");if(!url){fputs("NOVA_TEST_DATABASE_URL required (database nova_test or flux_test)\n",stderr);return 2;}
   PGconn *db=PQconnectdb(url);assert(PQstatus(db)==CONNECTION_OK);
   if(strcmp(PQdb(db),"nova_test")&&strcmp(PQdb(db),"flux_test")){PQfinish(db);return 2;}
-  char schema[80],query[160],options[120];snprintf(schema,sizeof(schema),"nova_verify_%ld_%llu",(long)getpid(),(unsigned long long)n_wall());
+  char schema[80],query[512],options[120];snprintf(schema,sizeof(schema),"nova_verify_%ld_%llu",(long)getpid(),(unsigned long long)n_wall());
   snprintf(query,sizeof(query),"CREATE SCHEMA %s",schema);sql(db,query);
   snprintf(options,sizeof(options),"-c search_path=%s",schema);setenv("PGOPTIONS",options,1);setenv("FLUX_DATABASE_URL",url,1);
   NConfig c;n_defaults(&c);NEngine *e=malloc(sizeof(*e)),*restored=malloc(sizeof(*e));assert(e&&restored);
@@ -74,6 +74,55 @@ int main(void) {
   n_init(restored,&c,600000);assert(n_restore(restored));
   assert(!restored->halted&&restored->peak==8700&&restored->daily_risk.next_reset_ms==deadline+86400000);
   n_tick(restored,deadline+1);assert(restored->event_seq==renewed_seq);n_storage_finish();
-  printf("NOVA: v2/v3 migration, v4 recovery, cash, positions, capture, events, manual resume, daily renewal, lock and configuration checks passed (%s)\n",schema);
+  /* Full-ledger migration includes an earlier-rule close and a current-rule
+     position whose entry subsequently falls out of the event ring. */
+  /* Use a fresh schema: the artificial v2-prefix fixture above intentionally
+     drops capture metadata while retaining the original verification tables. */
+  snprintf(schema,sizeof(schema),"nova_cohorts_%ld_%llu",(long)getpid(),(unsigned long long)n_wall());
+  snprintf(query,sizeof(query),"CREATE SCHEMA %s",schema);sql(db,query);
+  snprintf(options,sizeof(options),"-c search_path=%s",schema);setenv("PGOPTIONS",options,1);
+  n_init(restored,&c,n_wall());assert(n_restore(restored));assert(n_configure_daily_risk(restored,10));
+  uint64_t base=restored->now_ms+1000;restored->market_open_ms=base;restored->market_close_ms=base+28800000;
+  restored->calendar_checked_ms=base;
+  NAsset option={.kind=OPTION,.group=4,.direction=1,.strike=100,.expiry_ms=base+172800000};
+  strcpy(option.symbol,"QQQ261224C00100000");int instrument=n_contract(restored,&option);assert(instrument>=5);
+  for(int k=0;k<40;k++) {
+    uint64_t at=base+k*1000;n_quote(restored,instrument,1.999,2.001,100,100,at,at);
+    n_quote(restored,4,100+k*.02-.001,100+k*.02+.001,100,100,at,at);
+  }
+  assert(restored->positions[4].qty>0);uint64_t old_entry=restored->ext.trades[4].entry_seq;
+  n_quote(restored,instrument,2.499,2.501,100,100,base+40000,base+40000);
+  n_quote(restored,instrument,2.499,2.501,100,100,base+41000,base+41000);
+  assert(restored->stats[4][0].closed==1);
+  /* The v4 fixture represents a historic earlier-rule trade. */
+  strcpy(restored->events[(old_entry-1)%N_EVENTS].reason,"Next-quote paper fill");
+  for(int k=42;k<100;k++) {
+    uint64_t at=base+k*1000;n_quote(restored,instrument,1.999,2.001,100,100,at,at);
+    n_quote(restored,4,100+k*.02-.001,100+k*.02+.001,100,100,at,at);
+  }
+  assert(restored->positions[4].qty>0);uint64_t open_entry=restored->ext.trades[4].entry_seq;
+  assert(n_save(restored));n_storage_finish();*e=*restored;e->version=4;lengths[0]=(int)offsetof(NEngine,rule_totals);
+  snprintf(query,sizeof(query),"UPDATE %s.nova_perp_checkpoint SET version=4,state=$1 WHERE id=1",schema);
+  r=PQexecParams(db,query,1,types,values,lengths,formats,0);assert(PQresultStatus(r)==PGRES_COMMAND_OK);PQclear(r);
+  n_init(restored,&c,800000);assert(n_restore(restored));assert(n_rule_totals_valid(restored));
+  NStats earlier,current;n_rule_stats(restored,0,"Next-quote paper fill",&earlier);n_rule_stats(restored,0,N_QQQ_ENTRY_RULE,&current);
+  assert(earlier.closed==1&&current.closed==0&&current.entries==1&&restored->rule_totals.open);
+  assert(restored->cash==e->cash&&restored->positions[4].qty==e->positions[4].qty);
+  assert(!memcmp(&restored->daily_risk,&e->daily_risk,sizeof(e->daily_risk)));
+  for(int k=0;k<N_EVENTS+5;k++) {
+    n_event(restored,0,0,0,"ai_policy","test ring eviction",0,0,0,0,0,0);
+    if(k%100==0)assert(n_save(restored));
+  }
+  assert(restored->event_seq-open_entry>N_EVENTS&&n_save(restored));n_storage_finish();
+  n_init(restored,&c,900000);assert(n_restore(restored)&&n_rule_totals_valid(restored));
+  assert(restored->rule_totals.open&&restored->rule_totals.entry.seq==open_entry);
+  n_rule_stats(restored,0,"Next-quote paper fill",&earlier);assert(earlier.closed==1);
+  assert(n_save(restored));n_storage_finish();
+  /* A missing ledger entry must fail startup, never silently erase cohort losses. */
+  snprintf(query,sizeof(query),"UPDATE %s.nova_perp_events SET payload=jsonb_set(payload,'{kind}','\"missing\"') WHERE seq=%llu",schema,(unsigned long long)old_entry);
+  sql(db,query);n_init(restored,&c,1000000);assert(!n_restore(restored));n_storage_finish();
+  snprintf(query,sizeof(query),"UPDATE %s.nova_perp_events SET payload=jsonb_set(payload,'{kind}','\"entry\"') WHERE seq=%llu",schema,(unsigned long long)old_entry);
+  sql(db,query);n_init(restored,&c,1000000);assert(n_restore(restored));n_storage_finish();
+  printf("NOVA: v2/v3/v4 migration, v5 recovery, full-ledger cohorts, open-entry eviction, missing-ledger rejection, cash, positions, capture, events, daily risk, lock and configuration checks passed (%s)\n",schema);
   PQfinish(db);free(e);free(restored);return 0;
 }

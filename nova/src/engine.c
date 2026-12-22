@@ -45,6 +45,7 @@ void n_init(NEngine *e, const NConfig *c, uint64_t now) {
   memset(e, 0, sizeof(*e)); e->version = N_CHECKPOINT_VERSION; e->cfg = *c;
   e->cash = e->equity = e->peak = c->capital; e->started_ms = e->now_ms = now;
   e->storage_ok = true; e->ext.since_ms=now;
+  e->rule_totals.ready = true;
   for(int g=0;g<N_GROUPS;g++)e->ext.exits[g]=n_exit_defaults(g);
   for (int g = 0; g < N_GROUPS; g++) {
     NAsset *a = &e->assets[g];
@@ -85,6 +86,10 @@ void n_event(NEngine *e, int g, int owner, int i, const char *kind, const char *
   v->side=e->positions[g].side;
   if(!strcmp(kind,"exit"))v->funding=e->positions[g].funding;
   e->ext.event_meta[(v->seq-1)%N_EVENTS]=e->ext.trades[g];
+  if(!n_rule_record(&e->rule_totals,v,e->ext.trades[g].entry_seq)) {
+    e->storage_ok=false;e->rule_totals.ready=false;
+    atomic_store(&nr.storage_failed,true); /* latch; stream publication cannot clear it */
+  }
   if(!strcmp(kind,"ai_policy")) {
     NTradeMeta *m=&e->ext.event_meta[(v->seq-1)%N_EVENTS];memset(m,0,sizeof(*m));
     m->strategy_version=N_VERSION;m->policy=e->policies[g];m->exits=e->ext.exits[g];
@@ -225,12 +230,12 @@ static void manage(NEngine *e, int g, int quote_asset) {
   NStats *st = &e->stats[g][p->owner];
   NTradeMeta *m=&e->ext.trades[g];
   if (p->pending == 1 && e->now_ms >= p->due_ms) {
-    if(g==4) {
+    if(g>=3) {
       double current=position_signal(e,g);
-      const char *blocked=n_qqq_entry_block(e,a->direction);
+      const char *blocked=g==4?n_qqq_entry_block(e,a->direction):NULL;
       if(current*a->direction<m->policy.threshold||blocked) {
         skip(e,g,p->owner,WEAK_SIGNAL);
-        clear_pending(e,g,blocked?blocked:"QQQ score below frozen threshold");return;
+        clear_pending(e,g,blocked?blocked:g==4?"QQQ score below frozen threshold":"SPY score below frozen threshold");return;
       }
     }
     double limit = g < 3 ? .005 : .08;
@@ -260,7 +265,7 @@ static void manage(NEngine *e, int g, int quote_asset) {
     p->target_bps=g<3?fmax(costs*m->exits.target_cost_multiple,e->ext.features[g].noise_bps*5):
       fmax(g==3?1200:1800,costs*m->exits.target_cost_multiple);
     m->entry_seq=e->event_seq+1;
-    if(g==4) {
+    if(g>=3) {
       /* Intent events retain intent features; fills record the evidence actually used. */
       p->signal=position_signal(e,g);
       memcpy(m->entry_features,e->ext.features[g].features,sizeof(m->entry_features));

@@ -51,8 +51,7 @@ static bool discover(NCatalog *c,int g) {
   }
   if(!isfinite(mid)||mid<=0)return false;
   uint64_t now=n_wall();date_at(now+86400000,min_date);date_at(now+7*86400000ULL,max_date);
-  NAsset selected[2][4]={0};double ranks[2][4];
-  for(int s=0;s<2;s++)for(int k=0;k<4;k++)ranks[s][k]=1e30;
+  NContractSelection selection;n_selection_init(&selection);
   char token[1024]="";bool complete=false;
   for(int page=0;page<20;page++) {
     CURL *curl=curl_easy_init();if(!curl)return false;
@@ -75,15 +74,9 @@ static bool discover(NCatalog *c,int g) {
       char stamp[40];snprintf(stamp,sizeof(stamp),"%sT21:00:00Z",expiry);
       json_object *date=json_object_new_string(stamp);uint64_t ex=n_timestamp(date);json_object_put(date);
       if(ex<=now)continue;
-      int side=!strcmp(type,"put");
-      double rank=(double)(ex-now)/86400000*.01+fabs(strike/mid-1);
-      for(int k=0;k<4;k++)if(rank<ranks[side][k]) {
-        for(int p=3;p>k;p--){ranks[side][p]=ranks[side][p-1];selected[side][p]=selected[side][p-1];}
-        ranks[side][k]=rank;
-        NAsset *a=&selected[side][k];memset(a,0,sizeof(*a));
-        snprintf(a->symbol,32,"%s",sym);a->kind=OPTION;a->group=g;a->direction=side?-1:1;
-        a->strike=strike;a->expiry_ms=ex;a->eligible=true;break;
-      }
+      NAsset a={.kind=OPTION,.group=g,.direction=!strcmp(type,"put")?-1:1,
+        .strike=strike,.expiry_ms=ex,.eligible=true};
+      snprintf(a.symbol,sizeof(a.symbol),"%s",sym);n_selection_add(&selection,&a,mid,now);
     }
     const char *next=n_string(o,"next_page_token");
     if(strlen(next)>=sizeof(token)){json_object_put(o);return false;}
@@ -91,8 +84,9 @@ static bool discover(NCatalog *c,int g) {
     if(!*token){complete=true;break;}
   }
   if(!complete)return false;
+  NAsset selected[8];unsigned count=n_selection_finish(&selection,selected);
   unsigned before=c->count;
-  for(int s=0;s<2;s++)for(int k=0;k<4;k++)if(*selected[s][k].symbol&&c->count<32)c->contracts[c->count++]=selected[s][k];
+  for(unsigned k=0;k<count&&c->count<32;k++)c->contracts[c->count++]=selected[k];
   return c->count>before;
 }
 void *n_catalog_worker(void *arg) {

@@ -72,10 +72,13 @@ void n_entry_rule_stats(const NEngine *e,int g,int agent,const char *rule,NStats
   }
 }
 static json_object *rule_stats_json(const NEngine *e,int g,int agent,const char *rule) {
-  NStats s;uint64_t unmatched;n_entry_rule_stats(e,g,agent,rule,&s,&unmatched);
+  (void)g;
+  NStats s;n_rule_stats(e,agent,rule,&s);
   json_object *o=json_object_new_object();STR(o,"entry_rule",rule);
-  STR(o,"scope","Recent matched executions in the last 1024 portfolio events; not lifetime totals or a controlled comparison");
-  NUM(o,"unmatched_closes",unmatched);NUM(o,"entries",s.entries);NUM(o,"closed",s.closed);NUM(o,"wins",s.wins);
+  STR(o,"scope","Full-ledger entry-rule totals, retained across restarts; not a controlled comparison");
+  BOOL(o,"history_complete",e->rule_totals.ready);
+  NUM(o,"unmatched_closes",e->rule_totals.stats[2][agent].closed);
+  NUM(o,"entries",s.entries);NUM(o,"closed",s.closed);NUM(o,"wins",s.wins);
   NUM(o,"net",s.net);NUM(o,"fees",s.fees);NUM(o,"gross",s.gross);NUM(o,"funding",s.funding);
   NUM(o,"mean_trade_net",s.closed?s.net/s.closed:0);NUM(o,"win_sum",s.win_sum);NUM(o,"loss_sum",s.loss_sum);
   json_object_object_add(o,"profit_factor",s.loss_sum>0?json_object_new_double(s.win_sum/s.loss_sum):NULL);
@@ -132,7 +135,8 @@ json_object *n_agent_context(const NEngine *e, int g) {
     BOOL(position,"mark_fresh",a->valid&&e->now_ms>=a->recv_ms&&e->now_ms-a->recv_ms<=5000&&
       a->source_ms<=e->now_ms+1000&&(a->source_ms>=e->now_ms||e->now_ms-a->source_ms<=5000));
     uint64_t seq=e->ext.trades[g].entry_seq;
-    const NEvent *entry=seq&&seq<=e->event_seq&&e->event_seq-seq<N_EVENTS?&e->events[(seq-1)%N_EVENTS]:NULL;
+    const NEvent *entry=e->rule_totals.ready&&e->rule_totals.open?&e->rule_totals.entry:
+      seq&&seq<=e->event_seq&&e->event_seq-seq<N_EVENTS?&e->events[(seq-1)%N_EVENTS]:NULL;
     const char *rule=entry&&entry->seq==seq&&entry->group==g&&entry->agent==p->owner&&
       !strcmp(entry->symbol,a->symbol)&&!strcmp(entry->kind,"entry")?entry->reason:NULL;
     STR(position,"entry_rule",rule?rule:"Unknown: paired entry unavailable in recent events");
@@ -282,8 +286,8 @@ bool n_exit_validate(json_object *o,NExitPolicy *p) {
 }
 bool n_upgrade(NEngine *e,const void *data,size_t len) {
   unsigned version=0;if(len<sizeof(version))return false;memcpy(&version,data,sizeof(version));
-  if(version==N_CHECKPOINT_VERSION&&len==sizeof(*e)){
-    memcpy(e,data,len);
+  if((version==N_CHECKPOINT_VERSION&&len==sizeof(*e))||(version==4&&len==offsetof(NEngine,rule_totals))){
+    memset(e,0,sizeof(*e));memcpy(e,data,len);e->version=N_CHECKPOINT_VERSION;
     return !e->daily_risk.enabled||(isfinite(e->daily_risk.drawdown_pct)&&e->daily_risk.drawdown_pct>0&&
       e->daily_risk.drawdown_pct<=10&&e->daily_risk.next_reset_ms&&e->daily_risk.next_reset_ms%86400000==0);
   }

@@ -1,7 +1,7 @@
 CC ?= cc
 NFLAGS = -Inova/include $(shell pkg-config --cflags json-c libpq libcurl) -std=c17 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700 -Wall -Wextra -Wpedantic -Werror
 NLIBS = $(shell pkg-config --libs json-c libpq libcurl) -lm -lpthread
-NCORE = nova/src/engine.c nova/src/strategy.c nova/src/state.c nova/src/feed.c
+NCORE = nova/src/engine.c nova/src/strategy.c nova/src/state.c nova/src/feed.c nova/src/cohorts.c nova/src/selection.c
 NSRC = $(NCORE) nova/src/codec.c nova/src/api.c nova/src/catalog.c nova/src/stream.c nova/src/ai.c nova/src/storage.c nova/src/http.c nova/src/main.c
 .PHONY: all test sanitize bench
 all: build/nova build/test-nova-pg

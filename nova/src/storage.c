@@ -14,6 +14,41 @@ static bool same_config(const NConfig *a,const NConfig *b) {
     a->crypto_fee_bps==b->crypto_fee_bps&&a->option_fee==b->option_fee&&a->slippage_bps==b->slippage_bps&&
     a->drawdown_pct==b->drawdown_pct&&a->funding_bps_hour==b->funding_bps_hour&&a->warmup_ms==b->warmup_ms&&a->cooldown_ms==b->cooldown_ms&&a->fill_delay_ms==b->fill_delay_ms;
 }
+static bool restore_rule_totals(NEngine *e) {
+  /* The exclusive account lock and checkpoint watermark bound this replay.
+     Bounded pages avoid loading the full execution history into a PGresult. */
+  memset(&e->rule_totals,0,sizeof(e->rule_totals));e->rule_totals.ready=true;
+  uint64_t after=0;char watermark[32];snprintf(watermark,sizeof(watermark),"%llu",(unsigned long long)e->event_seq);
+  for(;;) {
+    char cursor[32];snprintf(cursor,sizeof(cursor),"%llu",(unsigned long long)after);
+    const char *params[]={cursor,watermark};
+    PGresult *r=PQexecParams(db,"SELECT seq,payload FROM nova_perp_events WHERE seq>$1::bigint AND seq<=$2::bigint "
+      "AND (payload->>'group')::numeric=4 AND payload->>'kind' IN ('entry','exit') ORDER BY seq LIMIT 1000",
+      2,NULL,params,NULL,NULL,0);
+    if(!r||PQresultStatus(r)!=PGRES_TUPLES_OK){PQclear(r);return false;}
+    int count=PQntuples(r);bool ok=true;
+    for(int i=0;i<count&&ok;i++) {
+      json_object *o=json_tokener_parse(PQgetvalue(r,i,1));NEvent v={0};
+      if(!json_object_is_type(o,json_type_object)){json_object_put(o);ok=false;break;}
+      v.seq=strtoull(PQgetvalue(r,i,0),NULL,10);v.at_ms=(uint64_t)n_number(o,"at_ms");
+      v.group=(int)n_number(o,"group");v.agent=(int)n_number(o,"agent");v.side=(int)n_number(o,"side");
+      v.price=n_number(o,"price");v.qty=n_number(o,"qty");v.net=n_number(o,"net");v.fee=n_number(o,"fee");v.funding=n_number(o,"funding");
+      snprintf(v.symbol,sizeof(v.symbol),"%s",n_string(o,"symbol"));
+      snprintf(v.kind,sizeof(v.kind),"%s",n_string(o,"kind"));snprintf(v.reason,sizeof(v.reason),"%s",n_string(o,"reason"));
+      json_object *meta=n_member(o,"decision");uint64_t entry_seq=(uint64_t)n_number(meta,"entry_seq");
+      /* Pre-v3 records lack entry_seq. Exact matching to the sole open QQQ
+         entry still identifies them without guessing today's entry rule. */
+      if(!entry_seq&&n_number(meta,"strategy_version")<3)entry_seq=e->rule_totals.entry.seq;
+      ok=v.group==4&&v.seq==(uint64_t)n_number(o,"seq")&&v.seq>after&&*v.symbol&&
+        n_rule_record(&e->rule_totals,&v,entry_seq);
+      after=v.seq;json_object_put(o);
+    }
+    PQclear(r);if(!ok)return false;if(count<1000)break;
+  }
+  if(e->rule_totals.open&&!e->ext.trades[4].entry_seq&&e->ext.trades[4].strategy_version<3)
+    e->ext.trades[4].entry_seq=e->rule_totals.entry.seq;
+  return n_rule_totals_valid(e);
+}
 bool n_restore(NEngine *e) {
   const char *url=getenv("FLUX_DATABASE_URL");if(!url||!*url)return false;
   db=PQconnectdb(url);if(PQstatus(db)!=CONNECTION_OK)return false;
@@ -29,7 +64,7 @@ bool n_restore(NEngine *e) {
   if(!r||PQresultStatus(r)!=PGRES_TUPLES_OK){PQclear(r);return false;}
   if(PQntuples(r)) {
     NEngine *old=malloc(sizeof(*old));if(!old){PQclear(r);return false;}
-    bool ok=n_upgrade(old,PQgetvalue(r,0,0),(size_t)PQgetlength(r,0,0))&&same_config(&old->cfg,&e->cfg);
+    bool ok=n_upgrade(old,PQgetvalue(r,0,0),(size_t)PQgetlength(r,0,0))&&same_config(&old->cfg,&e->cfg)&&restore_rule_totals(old);
     if(ok){*e=*old;saved_seq=e->event_seq;saved_capture=e->ext.capture_seq;e->now_ms=n_wall();n_revalidate(e);}
     free(old);PQclear(r);return ok;
   }
