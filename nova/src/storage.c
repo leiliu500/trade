@@ -17,13 +17,14 @@ static bool same_config(const NConfig *a,const NConfig *b) {
 static bool restore_rule_totals(NEngine *e) {
   /* The exclusive account lock and checkpoint watermark bound this replay.
      Bounded pages avoid loading the full execution history into a PGresult. */
-  memset(&e->rule_totals,0,sizeof(e->rule_totals));e->rule_totals.ready=true;
+  e->rule_totals=(NRuleTotals){.ready=true};
+  e->spy_rule_totals=(NRuleTotals){.ready=true};
   uint64_t after=0;char watermark[32];snprintf(watermark,sizeof(watermark),"%llu",(unsigned long long)e->event_seq);
   for(;;) {
     char cursor[32];snprintf(cursor,sizeof(cursor),"%llu",(unsigned long long)after);
     const char *params[]={cursor,watermark};
     PGresult *r=PQexecParams(db,"SELECT seq,payload FROM nova_perp_events WHERE seq>$1::bigint AND seq<=$2::bigint "
-      "AND (payload->>'group')::numeric=4 AND payload->>'kind' IN ('entry','exit') ORDER BY seq LIMIT 1000",
+      "AND (payload->>'group')::numeric IN (3,4) AND payload->>'kind' IN ('entry','exit') ORDER BY seq LIMIT 1000",
       2,NULL,params,NULL,NULL,0);
     if(!r||PQresultStatus(r)!=PGRES_TUPLES_OK){PQclear(r);return false;}
     int count=PQntuples(r);bool ok=true;
@@ -36,17 +37,21 @@ static bool restore_rule_totals(NEngine *e) {
       snprintf(v.symbol,sizeof(v.symbol),"%s",n_string(o,"symbol"));
       snprintf(v.kind,sizeof(v.kind),"%s",n_string(o,"kind"));snprintf(v.reason,sizeof(v.reason),"%s",n_string(o,"reason"));
       json_object *meta=n_member(o,"decision");uint64_t entry_seq=(uint64_t)n_number(meta,"entry_seq");
-      /* Pre-v3 records lack entry_seq. Exact matching to the sole open QQQ
-         entry still identifies them without guessing today's entry rule. */
-      if(!entry_seq&&n_number(meta,"strategy_version")<3)entry_seq=e->rule_totals.entry.seq;
-      ok=v.group==4&&v.seq==(uint64_t)n_number(o,"seq")&&v.seq>after&&*v.symbol&&
-        n_rule_record(&e->rule_totals,&v,entry_seq);
+      NRuleTotals *totals=v.group==3?&e->spy_rule_totals:&e->rule_totals;
+      /* Pre-v3 records lack entry_seq. Match the one open entry per root. */
+      if(!entry_seq&&n_number(meta,"strategy_version")<3)entry_seq=totals->entry.seq;
+      ok=(v.group==3||v.group==4)&&v.seq==(uint64_t)n_number(o,"seq")&&v.seq>after&&*v.symbol&&
+        n_rule_record(totals,&v,entry_seq);
       after=v.seq;json_object_put(o);
     }
     PQclear(r);if(!ok)return false;if(count<1000)break;
   }
-  if(e->rule_totals.open&&!e->ext.trades[4].entry_seq&&e->ext.trades[4].strategy_version<3)
-    e->ext.trades[4].entry_seq=e->rule_totals.entry.seq;
+  for(int g=3;g<=4;g++) {
+    const NRuleTotals *totals=g==3?&e->spy_rule_totals:&e->rule_totals;
+    NTradeMeta *m=&e->ext.trades[g];
+    if(totals->open&&!m->entry_seq&&m->strategy_version<3)m->entry_seq=totals->entry.seq;
+    if(totals->open&&m->entry_seq!=totals->entry.seq)return false;
+  }
   return n_rule_totals_valid(e);
 }
 bool n_restore(NEngine *e) {
@@ -102,7 +107,7 @@ static bool persist(const NEngine *e) {
   }
   if(ok) {
     char version[16];snprintf(version,sizeof(version),"%u",e->version);
-    const char *values[]={(const char *)e,version};int lengths[]={(int)sizeof(*e),0},formats[]={1,0};Oid types[]={17,23};
+    const char *values[]={(const char *)e,version};int lengths[]={(int)N_CHECKPOINT_BYTES,0},formats[]={1,0};Oid types[]={17,23};
     PGresult *r=PQexecParams(db,"INSERT INTO nova_perp_checkpoint(id,version,state) VALUES(1,$2,$1) ON CONFLICT(id) DO UPDATE SET version=EXCLUDED.version,state=EXCLUDED.state",2,types,values,lengths,formats,0);
     ok=r&&PQresultStatus(r)==PGRES_COMMAND_OK;PQclear(r);
   }

@@ -45,7 +45,7 @@ void n_init(NEngine *e, const NConfig *c, uint64_t now) {
   memset(e, 0, sizeof(*e)); e->version = N_CHECKPOINT_VERSION; e->cfg = *c;
   e->cash = e->equity = e->peak = c->capital; e->started_ms = e->now_ms = now;
   e->storage_ok = true; e->ext.since_ms=now;
-  e->rule_totals.ready = true;
+  e->rule_totals.ready = e->spy_rule_totals.ready = true;
   for(int g=0;g<N_GROUPS;g++)e->ext.exits[g]=n_exit_defaults(g);
   for (int g = 0; g < N_GROUPS; g++) {
     NAsset *a = &e->assets[g];
@@ -86,8 +86,9 @@ void n_event(NEngine *e, int g, int owner, int i, const char *kind, const char *
   v->side=e->positions[g].side;
   if(!strcmp(kind,"exit"))v->funding=e->positions[g].funding;
   e->ext.event_meta[(v->seq-1)%N_EVENTS]=e->ext.trades[g];
-  if(!n_rule_record(&e->rule_totals,v,e->ext.trades[g].entry_seq)) {
-    e->storage_ok=false;e->rule_totals.ready=false;
+  NRuleTotals *totals=g==3?&e->spy_rule_totals:&e->rule_totals;
+  if(!n_rule_record(totals,v,e->ext.trades[g].entry_seq)) {
+    e->storage_ok=false;totals->ready=false;
     atomic_store(&nr.storage_failed,true); /* latch; stream publication cannot clear it */
   }
   if(!strcmp(kind,"ai_policy")) {
@@ -273,7 +274,7 @@ static void manage(NEngine *e, int g, int quote_asset) {
     e->ext.performance[g][p->owner].entries++;
     e->cash -= (g<3?0:price*qty*mult) + p->entry_fee;
     st->entries++; st->fees += p->entry_fee; e->fills++; e->fill_ms += e->now_ms - p->intent_ms;
-    n_event(e, g, p->owner, p->asset, "entry", g==4?N_QQQ_ENTRY_RULE:"Next-quote paper fill", price, qty, 0, p->entry_fee, p->signal, e->now_ms - p->intent_ms);
+    n_event(e, g, p->owner, p->asset, "entry", g>=3?n_option_rule(g):"Next-quote paper fill", price, qty, 0, p->entry_fee, p->signal, e->now_ms - p->intent_ms);
   }
   if (p->qty <= 0) return;
   double price = (p->side>0?a->bid:a->ask) * (1 - p->side*e->cfg.slippage_bps / 10000);

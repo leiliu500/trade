@@ -72,12 +72,12 @@ void n_entry_rule_stats(const NEngine *e,int g,int agent,const char *rule,NStats
   }
 }
 static json_object *rule_stats_json(const NEngine *e,int g,int agent,const char *rule) {
-  (void)g;
-  NStats s;n_rule_stats(e,agent,rule,&s);
+  const NRuleTotals *totals=g==3?&e->spy_rule_totals:&e->rule_totals;
+  NStats s;n_rule_stats(e,g,agent,rule,&s);
   json_object *o=json_object_new_object();STR(o,"entry_rule",rule);
   STR(o,"scope","Full-ledger entry-rule totals, retained across restarts; not a controlled comparison");
-  BOOL(o,"history_complete",e->rule_totals.ready);
-  NUM(o,"unmatched_closes",e->rule_totals.stats[2][agent].closed);
+  BOOL(o,"history_complete",totals->ready);
+  NUM(o,"unmatched_closes",totals->stats[2][agent].closed);
   NUM(o,"entries",s.entries);NUM(o,"closed",s.closed);NUM(o,"wins",s.wins);
   NUM(o,"net",s.net);NUM(o,"fees",s.fees);NUM(o,"gross",s.gross);NUM(o,"funding",s.funding);
   NUM(o,"mean_trade_net",s.closed?s.net/s.closed:0);NUM(o,"win_sum",s.win_sum);NUM(o,"loss_sum",s.loss_sum);
@@ -88,7 +88,7 @@ json_object *n_event_detail(const NEngine *e,const NEvent *v) {
   json_object *o=n_event_json(v);const NTradeMeta *m=&e->ext.event_meta[(v->seq-1)%N_EVENTS];
   json_object_object_add(o,"decision",meta_json(m));
   NUM(o,"held_ms",m->opened_ms&&v->at_ms>=m->opened_ms?v->at_ms-m->opened_ms:0);
-  if(v->group==4&&(!strcmp(v->kind,"entry")||!strcmp(v->kind,"exit")||!strcmp(v->kind,"exit_intent"))) {
+  if(v->group>=3&&(!strcmp(v->kind,"entry")||!strcmp(v->kind,"exit")||!strcmp(v->kind,"exit_intent"))) {
     const char *rule=n_entry_rule(e,v);STR(o,"entry_rule",rule?rule:"Unknown: paired entry unavailable in recent events");
     BOOL(o,"entry_rule_matched",rule!=NULL);
   }
@@ -113,6 +113,7 @@ static json_object *asset_json(const NEngine *e, const NAsset *a) {
 json_object *n_agent_context(const NEngine *e, int g) {
   json_object *o = json_object_new_object(), *agents = json_object_new_array();
   STR(o,"asset",n_groups[g]);NUM(o,"strategy_version",N_VERSION);
+  if(g==3)STR(o,"entry_rules",N_SPY_ENTRY_RULE ". The full frozen signal threshold is checked again at fill. Earlier fills are reported separately.");
   if(g==4)STR(o,"entry_rules","QQQ sustained entry v3.1: observed 20s path, directional efficiency >=0.20, move established 5s earlier above noise/spread, no material retracement; frozen threshold rechecked at fill. Existing v3 totals include earlier entry rules; use entry-event reason for cohorts.");
   const NFeatures *f=&e->ext.features[g];json_object *features=json_object_new_array();
   for(int k=0;k<3;k++){json_object *v=json_object_new_object();STR(v,"name",n_feature_name(g,k));NUM(v,"value",f->features[k]);json_object_array_add(features,v);}
@@ -126,7 +127,7 @@ json_object *n_agent_context(const NEngine *e, int g) {
   STR(o,"option_sensitivity_status","Greeks/IV unavailable; no modeled sensitivity or executable edge claimed");
   json_object *position=meta_json(&e->ext.trades[g]);
   NUM(position,"qty",e->positions[g].qty);NUM(position,"side",e->positions[g].side);NUM(position,"pending",e->positions[g].pending);
-  if(g==4&&e->positions[g].asset>=5&&e->positions[g].qty>0) {
+  if(g>=3&&e->positions[g].asset>=5&&e->positions[g].qty>0) {
     const NPosition *p=&e->positions[g];const NAsset *a=&e->assets[p->asset];
     STR(position,"symbol",a->symbol);NUM(position,"option_direction",a->direction);
     NUM(position,"bid",a->bid);NUM(position,"ask",a->ask);
@@ -135,7 +136,8 @@ json_object *n_agent_context(const NEngine *e, int g) {
     BOOL(position,"mark_fresh",a->valid&&e->now_ms>=a->recv_ms&&e->now_ms-a->recv_ms<=5000&&
       a->source_ms<=e->now_ms+1000&&(a->source_ms>=e->now_ms||e->now_ms-a->source_ms<=5000));
     uint64_t seq=e->ext.trades[g].entry_seq;
-    const NEvent *entry=e->rule_totals.ready&&e->rule_totals.open?&e->rule_totals.entry:
+    const NRuleTotals *totals=g==3?&e->spy_rule_totals:&e->rule_totals;
+    const NEvent *entry=totals->ready&&totals->open?&totals->entry:
       seq&&seq<=e->event_seq&&e->event_seq-seq<N_EVENTS?&e->events[(seq-1)%N_EVENTS]:NULL;
     const char *rule=entry&&entry->seq==seq&&entry->group==g&&entry->agent==p->owner&&
       !strcmp(entry->symbol,a->symbol)&&!strcmp(entry->kind,"entry")?entry->reason:NULL;
@@ -153,9 +155,9 @@ json_object *n_agent_context(const NEngine *e, int g) {
     NUM(v3,"entries",cur->entries);NUM(v3,"closed",cur->closed);NUM(v3,"wins",cur->wins);NUM(v3,"net",cur->net);
     NUM(v3,"gross",cur->gross);NUM(v3,"fees",cur->fees);NUM(v3,"funding",cur->funding);NUM(v3,"win_sum",cur->win_sum);NUM(v3,"loss_sum",cur->loss_sum);
     json_object_object_add(a,"current_strategy",v3);
-    if(g==4) {
-      json_object_object_add(a,"entry_rule_performance",rule_stats_json(e,g,j,N_QQQ_ENTRY_RULE));
-      json_object_object_add(a,"earlier_entry_rule_performance",rule_stats_json(e,g,j,"Next-quote paper fill"));
+    if(g>=3) {
+      json_object_object_add(a,"entry_rule_performance",rule_stats_json(e,g,j,n_option_rule(g)));
+      json_object_object_add(a,"earlier_entry_rule_performance",rule_stats_json(e,g,j,N_EARLIER_ENTRY_RULE));
     }
     NUM(a,"group",g); NUM(a,"agent",j); STR(a,"name",j ? "AI policy agent" : "Deterministic specialist");
     NUM(a,"entries",s->entries); NUM(a,"closed",s->closed); NUM(a,"wins",s->wins);
@@ -286,7 +288,7 @@ bool n_exit_validate(json_object *o,NExitPolicy *p) {
 }
 bool n_upgrade(NEngine *e,const void *data,size_t len) {
   unsigned version=0;if(len<sizeof(version))return false;memcpy(&version,data,sizeof(version));
-  if((version==N_CHECKPOINT_VERSION&&len==sizeof(*e))||(version==4&&len==offsetof(NEngine,rule_totals))){
+  if((version==N_CHECKPOINT_VERSION&&len==N_CHECKPOINT_BYTES)||(version==4&&len==offsetof(NEngine,rule_totals))){
     memset(e,0,sizeof(*e));memcpy(e,data,len);e->version=N_CHECKPOINT_VERSION;
     return !e->daily_risk.enabled||(isfinite(e->daily_risk.drawdown_pct)&&e->daily_risk.drawdown_pct>0&&
       e->daily_risk.drawdown_pct<=10&&e->daily_risk.next_reset_ms&&e->daily_risk.next_reset_ms%86400000==0);

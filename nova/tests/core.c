@@ -328,7 +328,7 @@ static void entry_feedback(void) {
   n_entry_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&stats,&unmatched);assert(stats.closed==0&&unmatched==1);
   json_object *detail=n_event_detail(&e,&e.events[(e.event_seq-1)%N_EVENTS]);
   assert(!json_object_get_boolean(n_member(detail,"entry_rule_matched")));json_object_put(detail);
-  n_rule_stats(&e,1,N_QQQ_ENTRY_RULE,&stats);assert(stats.closed==1&&stats.wins==1);
+  n_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&stats);assert(stats.closed==1&&stats.wins==1);
 }
 static int spy_pending(int direction,int agent) {
   init();e.market_open_ms=100000;e.market_close_ms=10000000;e.calendar_checked_ms=100000;
@@ -350,12 +350,29 @@ static void spy_fill_revalidation(void) {
     assert(!memcmp(&before,&e.events[(intent-1)%N_EVENTS],sizeof(before)));
     assert(!memcmp(&meta,&e.ext.event_meta[(intent-1)%N_EVENTS],sizeof(meta)));
     assert(e.events[(e.ext.trades[3].entry_seq-1)%N_EVENTS].signal==actual);
+    assert(n_rule_totals_valid(&e)&&e.spy_rule_totals.open&&!e.rule_totals.open);
+    assert(!strcmp(e.spy_rule_totals.entry.reason,N_SPY_ENTRY_RULE));
+    /* Open fills are entries, never wins. Exercise both profit and loss. */
+    NStats stats;n_rule_stats(&e,3,agent,N_SPY_ENTRY_RULE,&stats);
+    assert(stats.entries==1&&!stats.closed&&!stats.wins);
+    double mark=direction>0?2.5:1.5;
+    quote(i,mark,141000);quote(i,mark,141201);
+    assert(n_rule_totals_valid(&e)&&!e.spy_rule_totals.open);
+    json_object *ctx=n_agent_context(&e,3);
+    json_object *a=json_object_array_get_idx(n_member(ctx,"performance"),agent);
+    json_object *current=n_member(a,"entry_rule_performance");
+    assert(!strcmp(n_string(current,"entry_rule"),N_SPY_ENTRY_RULE));
+    assert(n_number(current,"closed")==1&&n_number(current,"wins")==(direction>0));
+    assert(fabs(n_number(current,"net")-e.stats[3][agent].net)<1e-8);
+    assert(n_number(n_member(a,"earlier_entry_rule_performance"),"closed")==0);
+    json_object_put(ctx);
     for(int scenario=0;scenario<3;scenario++) {
       i=spy_pending(direction,agent);e.policies[3].threshold=.18;
       /* Same-direction subthreshold, zero, and opposite direction all cancel. */
       for(int k=0;k<3;k++)e.ext.features[3].features[k]=direction*(scenario==0?.2:scenario==1?0:-.8);
       double cash=e.cash;quote(i,2,140201);
       assert(e.positions[3].asset==-1&&e.stats[3][agent].entries==0&&e.cash==cash);
+      assert(n_rule_totals_valid(&e)&&!e.spy_rule_totals.stats[1][agent].entries);
       assert(!strcmp(e.events[(e.event_seq-1)%N_EVENTS].reason,"SPY score below frozen threshold"));
     }
   }
@@ -369,10 +386,11 @@ static void durable_rule_totals(void) {
   assert(!strcmp(n_string(n_member(ctx,"open_position_policy"),"entry_rule"),N_QQQ_ENTRY_RULE));json_object_put(ctx);
   quote(i,2.5,141000);quote(i,2.5,141201);
   assert(e.stats[4][1].closed==1&&n_rule_totals_valid(&e));
-  NStats s;n_rule_stats(&e,1,N_QQQ_ENTRY_RULE,&s);assert(s.closed==1&&s.entries==1);
+  NStats s;n_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&s);assert(s.closed==1&&s.entries==1);
   assert(fabs(s.net-e.stats[4][1].net)<1e-9);
-  NEngine *copy=malloc(sizeof(*copy));assert(copy&&n_upgrade(copy,&e,sizeof(e)));
-  assert(n_rule_totals_valid(copy)&&!memcmp(&copy->rule_totals,&e.rule_totals,sizeof(e.rule_totals)));
+  NEngine *copy=malloc(sizeof(*copy));assert(copy&&n_upgrade(copy,&e,N_CHECKPOINT_BYTES));
+  assert(!copy->spy_rule_totals.ready&&!memcmp(&copy->rule_totals,&e.rule_totals,sizeof(e.rule_totals)));
+  assert(!n_upgrade(copy,&e,N_CHECKPOINT_BYTES-1)&&!n_upgrade(copy,&e,sizeof(e)));
   e.version=4;assert(n_configure_daily_risk(&e,10));
   assert(n_upgrade(copy,&e,offsetof(NEngine,rule_totals))&&copy->version==5&&!copy->rule_totals.ready);
   assert(!memcmp(&copy->daily_risk,&e.daily_risk,sizeof(e.daily_risk))&&copy->cash==e.cash);

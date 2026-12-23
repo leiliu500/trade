@@ -8,6 +8,56 @@ function setTab(value){tab=value;for(const b of document.querySelectorAll('[role
 document.querySelectorAll('[role=tab]').forEach(b=>{b.addEventListener('click',()=>setTab(b.dataset.tab));b.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();setTab(e.key==='Home'?'crypto':e.key==='End'?'options':tab==='crypto'?'options':'crypto');$(`${tab}-tab`).focus();}});});
 const relevant=g=>tab==='crypto'?g<3:g>=3;
 const kv=(k,v)=>`<div class="kv"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`;
+function outcomeBreakdown(a){
+  const closed=Number(a.closed||0),wins=Number(a.wins||0),nonWins=closed-wins;
+  const gains=Number(a.win_sum||0),losses=Number(a.loss_sum||0);
+  return `<div class="agent-stats outcome-stats"><div><span>Wins / losses or flat</span><strong>${num(wins)} / ${num(nonWins)}</strong></div><div><span>Average win</span><strong class="${cls(gains)}">${wins?money(gains/wins):'—'}</strong></div><div><span>Average loss / flat</span><strong class="${cls(-losses)}">${nonWins?money(losses/nonWins):'—'}</strong></div></div>`;
+}
+function winRate(stats){
+  return stats?.closed ? num(100*stats.wins/stats.closed,1)+'%' : '—';
+}
+function resultRow(label,stats,kind){
+  const count=stats.closed ? num(stats.wins)+' / '+num(stats.closed) : '0 closed';
+  return `<tr class="${kind}"><th scope="row">${label}</th><td>${count}</td><td>${winRate(stats)}</td><td class="${cls(stats.net)}">${stats.closed?money(stats.net):'—'}</td></tr>`;
+}
+function optionResults(a){
+  const current=a.entry_rule_performance, earlier=a.earlier_entry_rule_performance;
+  const complete=current?.history_complete && earlier?.history_complete;
+  const rows=complete ? resultRow('Current',current,'current-rule')+resultRow('Earlier',earlier,'earlier-rule') : '';
+  const missing=current?.unmatched_closes;
+  const note=!complete ? 'Entry rule history unavailable. Showing lifetime results only.'
+    : missing ? `${num(missing)} closed trade${missing===1?'':'s'} with an unknown entry rule included only in lifetime results.` : '';
+  return `<div class="rule-label">${complete?'Current rule · '+esc(current.entry_rule):'Entry rules'}</div>
+    <table class="results"><thead><tr><th scope="col">Rule</th><th scope="col">Wins / closed</th><th scope="col">Win rate</th><th scope="col">Net realized</th></tr></thead>
+    <tbody>${rows}${resultRow('Lifetime',a,'lifetime')}</tbody></table>
+    ${note?`<div class="rule-note">${note}</div>`:''}`;
+}
+function agentCard(a,version,expanded){
+  const id=`${a.group}-${a.agent}`, strategy=a.current_strategy;
+  const results=a.group>=3 ? optionResults(a) :
+    `<div class="agent-stats"><div><span>Lifetime net realized</span><strong class="${cls(a.net)}">${money(a.net)}</strong></div>
+    <div><span>Entries / closed</span><strong>${num(a.entries)} / ${num(a.closed)}</strong></div>
+    <div><span>Lifetime win rate</span><strong>${winRate(a)}</strong></div></div>`;
+  const strategySummary=`Strategy v${num(version)} · ${num(strategy?.closed)} closed · ${strategy?.closed?winRate(strategy)+' wins':'no closed results'} · ${money(strategy?.net)} net`;
+  return `<article class="agent">
+    <div class="agent-title">${esc(a.name)}<span class="tag">${a.agent?'AI':'C17'}</span></div>
+    ${results}
+    ${a.closed?`<div class="payoff-summary">Lifetime · <span class="positive">${money(a.win_sum)} won</span> · <span class="negative">${money(a.loss_sum)} lost</span></div>`:''}
+    ${a.group<3?`<div class="reason">${strategySummary}</div>`:''}
+    <div class="reason">Score ${num(a.signal,3)} · ${esc(a.reason)}</div>
+    <div class="signal"><i data-strength="${Math.min(100,Math.abs(a.signal)*100)}"></i></div>
+    <details data-agent="${id}" ${expanded.has(id)?'open':''}>
+      <summary>Lifetime results, costs &amp; decision skips</summary>
+      ${outcomeBreakdown(a)}
+      ${a.group>=3?`<div class="reason">${strategySummary}</div>`:''}
+      <dl>${kv('Lifetime entries / closed',num(a.entries)+' / '+num(a.closed))}
+      ${kv('Lifetime fees',money(a.fees))}${kv('Estimated funding',money(a.funding))}
+      ${kv('Average lifetime closed trade',money(a.mean_trade_net))}
+      ${kv('Skip counts','Since strategy v'+version)}
+      ${Object.entries(a.skips).filter(([,v])=>v).sort((a,b)=>b[1]-a[1]).map(([k,v])=>kv(k,num(v))).join('')}</dl>
+    </details>
+  </article>`;
+}
 function render(s){
   const expanded=new Set([...document.querySelectorAll('details[open][data-agent]')].map(el=>el.dataset.agent));
   const now=s.served_ms, age=now-s.now_ms, groups=s.groups.filter((g,i)=>relevant(i));
@@ -28,7 +78,9 @@ function render(s){
   $('markets').innerHTML=groups.map(g=>{const m=g.market_snapshot,fresh=m.fresh&&now-m.recv_ms<=5000,spread=m.mid?(m.ask-m.bid)/m.mid*10000:0;
     const contracts=s.assets.filter(a=>a.group===m.group&&a.kind===2&&a.eligible);
     return `<article class="market"><div class="market-top"><span class="symbol">${esc(g.asset)}</span><span class="${fresh?'fresh':'stale'}">${fresh?'● STREAMING':m.samples?'● STALE / CLOSED':'○ WAITING'}</span></div><div class="price">${m.mid?money(m.mid):'—'}</div><div class="spread">${tab==='crypto'?'Kraken perpetual':'IEX underlying'} · ${num(spread,2)} bps spread · ${m.recv_ms?num(Math.max(0,(now-m.recv_ms)/1000),1)+'s since quote':'no quotes yet'}</div><div class="feature-grid">${(g.features||[]).map(f=>`<div><span>${esc(f.name)}</span><strong>${num(f.value,3)}</strong></div>`).join('')}</div><div class="contract-note">${tab==='crypto'?`${num(m.samples)} valid quotes · ${money(s.crypto_size)} maximum position`:`${contracts.length} selected contracts · ${contracts.filter(c=>c.fresh&&now-c.recv_ms<=5000).length} fresh quotes · ${money(s.option_size)} premium cap`}</div></article>`;}).join('');
-  $('agents').innerHTML=groups.map(g=>`<div class="agent-group"><h3>${esc(g.asset)}</h3>${g.performance.map(a=>`<article class="agent"><div class="agent-title">${esc(a.name)}<span class="tag">${a.agent?'AI':'C17'}</span></div><div class="agent-stats"><div><span>Lifetime net realized</span><strong class="${cls(a.net)}">${money(a.net)}</strong></div><div><span>Entries / closed</span><strong>${num(a.entries)} / ${num(a.closed)}</strong></div><div><span>Win rate</span><strong>${a.closed?num(100*a.wins/a.closed,1)+'%':'—'}</strong></div></div><div class="reason">Strategy v${num(s.strategy_version)}: ${num(a.current_strategy?.closed)} closed · ${a.current_strategy?.closed?num(100*a.current_strategy.wins/a.current_strategy.closed,1)+'% wins':'no closed results'} · ${money(a.current_strategy?.net)} net</div>${a.entry_rule_performance?`<div class="reason">Current QQQ entry rules · full-history closes: ${num(a.entry_rule_performance.closed)} · ${a.entry_rule_performance.closed?num(100*a.entry_rule_performance.wins/a.entry_rule_performance.closed,1)+'% wins':'no closed results'} · ${money(a.entry_rule_performance.net)} net. ${num(a.entry_rule_performance.unmatched_closes)} closes lack entry attribution.</div>`:''}<div class="reason">Score ${num(a.signal,3)} · ${esc(a.reason)}</div><div class="signal"><i data-strength="${Math.min(100,Math.abs(a.signal)*100)}"></i></div><details data-agent="${a.group}-${a.agent}" ${expanded.has(`${a.group}-${a.agent}`)?'open':''}><summary>Decision skips &amp; costs</summary><dl>${kv('Lifetime fees',money(a.fees))}${kv('Estimated funding',money(a.funding))}${kv('Average lifetime closed trade',money(a.mean_trade_net))}${kv('Skip counts','Since strategy v'+s.strategy_version)}${Object.entries(a.skips).filter(([,v])=>v).sort((a,b)=>b[1]-a[1]).map(([k,v])=>kv(k,num(v))).join('')}</dl></details></article>`).join('')}</div>`).join('');
+  $('agents').className=`agents ${tab}`;
+  $('agents').innerHTML=groups.map(g=>`<div class="agent-group"><h3>${esc(g.asset)}</h3>
+    ${g.performance.map(a=>agentCard(a,s.strategy_version,expanded)).join('')}</div>`).join('');
   document.querySelectorAll('[data-strength]').forEach(el=>el.style.width=`${el.dataset.strength}%`);
   const positions=s.positions.filter(p=>relevant(p.group));$('position-count').textContent=`${positions.length} ACTIVE`;
   $('positions').innerHTML=positions.length?positions.map(p=>`<div class="position"><div class="row"><strong>${esc(p.symbol)}</strong><span class="${cls(p.unrealized)}">${money(p.unrealized)}</span></div><p>${p.agent?'AI':'Deterministic'} · ${num(p.qty,8)} ${p.group<3?'units':'contracts'} @ ${money(p.entry)} · ${p.pending===1?'Entry pending':p.pending===-1?'Exit pending':(p.side<0?'Open short':'Open long')}</p></div>`).join(''):'<div class="empty">No positions in this market. Entry and skip reasons appear above.</div>';

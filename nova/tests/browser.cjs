@@ -24,10 +24,35 @@ const assert=require('node:assert/strict');
   assert.match(await page.locator('#markets').textContent(),/Anchor reclaim/);
   assert.match(await page.locator('#markets').textContent(),/Range expansion/);
   assert.doesNotMatch(await page.locator('#markets').textContent(),/Cost-scaled displacement/);
+  assert.equal(await page.locator('#agents .results .current-rule').count(),4);
+  assert.equal(await page.locator('#agents .results .lifetime').count(),4);
+  // Exercise zero closes, an open entry, and a profitable current rule with a lifetime loss.
+  const displayed=await page.evaluate(()=>{
+    const table=document.createElement('div');
+    const rows=a=>{
+      table.innerHTML=optionResults(a);
+      return [...table.querySelectorAll('tbody tr')].map(tr=>[...tr.cells].map(td=>td.textContent));
+    };
+    const a={entries:29,closed:28,wins:25,net:-24.9032,
+      entry_rule_performance:{entry_rule:'QQQ sustained entry v3.1',history_complete:true,entries:24,closed:23,wins:22,net:66.8388},
+      earlier_entry_rule_performance:{history_complete:true,entries:5,closed:5,wins:3,net:-91.742}};
+    const split=rows(a);
+    a.entry_rule_performance={history_complete:true,entries:1,closed:0,wins:0,net:0};
+    const empty=rows(a)[0];
+    a.entry_rule_performance.history_complete=false;
+    return {split,empty,incomplete:rows(a)};
+  });
+  assert.deepEqual(displayed.split,[
+    ['Current','22 / 23','95.7%','$66.84'],['Earlier','3 / 5','60%','-$91.74'],['Lifetime','25 / 28','89.3%','-$24.90']
+  ]);
+  assert.deepEqual(displayed.empty,['Current','0 closed','—','—']);
+  assert.deepEqual(displayed.incomplete,[displayed.split[2]]);
+  await page.locator('#agents').screenshot({path:'/tmp/nova-rule-totals.png'});
   await page.screenshot({path:'/tmp/nova-options-desktop.png',fullPage:true});
   await page.setViewportSize({width:390,height:844});
   await page.screenshot({path:'/tmp/nova-options-mobile.png',fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
+  assert.equal(await page.locator('.agent-group').evaluateAll(groups=>groups.some(g=>g.scrollWidth>g.clientWidth)),false);
   await page.getByRole('tab',{name:'Crypto'}).click();
   await page.screenshot({path:'/tmp/nova-crypto-mobile.png',fullPage:true});
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);

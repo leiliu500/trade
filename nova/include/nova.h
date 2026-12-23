@@ -4,6 +4,7 @@
 #include <pthread.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #define N_GROUPS 5
 #define N_ASSETS 37
@@ -12,7 +13,9 @@
 #define N_CHECKPOINT_VERSION 5
 #define N_CAPTURE 2048
 #define N_PATH 120
+#define N_SPY_ENTRY_RULE "SPY fill threshold recheck"
 #define N_QQQ_ENTRY_RULE "QQQ sustained entry v3.1"
+#define N_EARLIER_ENTRY_RULE "Next-quote paper fill"
 typedef enum { CRYPTO, UNDERLYING, OPTION } AssetClass;
 typedef enum { WAIT_DATA, WARMUP, WEAK_SIGNAL, WIDE_SPREAD, NO_CONTRACT,
                COOLDOWN, RISK_LIMIT, SESSION_CLOSED, AI_EXPIRED, NO_LIQUIDITY,
@@ -92,7 +95,7 @@ typedef struct {
   double drawdown_pct;
   bool enabled;
 } NDailyRisk;
-/* Full-ledger QQQ cohorts: earlier, sustained v3.1, unknown rule. */
+/* Per-underlying full-ledger totals for earlier, current and unknown rules. */
 typedef struct {
   NStats stats[3][2];
   NEvent entry;
@@ -117,7 +120,10 @@ typedef struct {
   NExtension ext;
   NDailyRisk daily_risk; /* appended to the exact version-3 checkpoint prefix */
   NRuleTotals rule_totals; /* appended to the exact version-4 checkpoint prefix */
+  /* Derived from the execution ledger on restore. Keep the v5 disk format. */
+  NRuleTotals spy_rule_totals;
 } NEngine;
+#define N_CHECKPOINT_BYTES offsetof(NEngine,spy_rule_totals)
 typedef struct {
   NAsset near[2][4], target[2][4];
   double near_rank[2][4], target_rank[2][4];
@@ -153,9 +159,10 @@ json_object *n_event_detail(const NEngine *e, const NEvent *v);
 const char *n_entry_rule(const NEngine *e, const NEvent *event);
 void n_entry_rule_stats(const NEngine *e, int group, int agent, const char *rule,
                        NStats *stats, uint64_t *unmatched_closes);
+const char *n_option_rule(int group);
 bool n_rule_record(NRuleTotals *totals, const NEvent *event, uint64_t entry_seq);
 bool n_rule_totals_valid(const NEngine *e);
-void n_rule_stats(const NEngine *e, int agent, const char *rule, NStats *stats);
+void n_rule_stats(const NEngine *e, int group, int agent, const char *rule, NStats *stats);
 void n_selection_init(NContractSelection *selection);
 void n_selection_add(NContractSelection *selection, const NAsset *asset, double underlying, uint64_t now);
 unsigned n_selection_finish(const NContractSelection *selection, NAsset out[8]);

@@ -86,27 +86,42 @@ int main(void) {
   restored->calendar_checked_ms=base;
   NAsset option={.kind=OPTION,.group=4,.direction=1,.strike=100,.expiry_ms=base+172800000};
   strcpy(option.symbol,"QQQ261224C00100000");int instrument=n_contract(restored,&option);assert(instrument>=5);
+  option.group=3;strcpy(option.symbol,"SPY261224C00100000");
+  int spy=n_contract(restored,&option);assert(spy>=5&&spy!=instrument);
   for(int k=0;k<40;k++) {
     uint64_t at=base+k*1000;n_quote(restored,instrument,1.999,2.001,100,100,at,at);
     n_quote(restored,4,100+k*.02-.001,100+k*.02+.001,100,100,at,at);
+    n_quote(restored,spy,1.999,2.001,100,100,at,at);
+    n_quote(restored,3,100+k*.02-.001,100+k*.02+.001,100,100,at,at);
   }
+  assert(restored->positions[3].qty>0);uint64_t spy_first=restored->ext.trades[3].entry_seq;
   assert(restored->positions[4].qty>0);uint64_t old_entry=restored->ext.trades[4].entry_seq;
-  n_quote(restored,instrument,2.499,2.501,100,100,base+40000,base+40000);
-  n_quote(restored,instrument,2.499,2.501,100,100,base+41000,base+41000);
+  for(int k=40;k<42;k++) {
+    uint64_t at=base+k*1000;
+    n_quote(restored,spy,1.499,1.501,100,100,at,at);
+    n_quote(restored,instrument,2.499,2.501,100,100,at,at);
+  }
+  assert(restored->stats[3][0].closed==1&&restored->stats[3][0].net<0);
   assert(restored->stats[4][0].closed==1);
-  /* The v4 fixture represents a historic earlier-rule trade. */
-  strcpy(restored->events[(old_entry-1)%N_EVENTS].reason,"Next-quote paper fill");
+  /* The v4 fixture represents one earlier-rule trade per underlying. */
+  strcpy(restored->events[(spy_first-1)%N_EVENTS].reason,N_EARLIER_ENTRY_RULE);
+  strcpy(restored->events[(old_entry-1)%N_EVENTS].reason,N_EARLIER_ENTRY_RULE);
   for(int k=42;k<100;k++) {
     uint64_t at=base+k*1000;n_quote(restored,instrument,1.999,2.001,100,100,at,at);
     n_quote(restored,4,100+k*.02-.001,100+k*.02+.001,100,100,at,at);
+    n_quote(restored,spy,1.999,2.001,100,100,at,at);
+    n_quote(restored,3,100+k*.02-.001,100+k*.02+.001,100,100,at,at);
   }
+  assert(restored->positions[3].qty>0);uint64_t spy_open=restored->ext.trades[3].entry_seq;
   assert(restored->positions[4].qty>0);uint64_t open_entry=restored->ext.trades[4].entry_seq;
   assert(n_save(restored));n_storage_finish();*e=*restored;e->version=4;lengths[0]=(int)offsetof(NEngine,rule_totals);
   snprintf(query,sizeof(query),"UPDATE %s.nova_perp_checkpoint SET version=4,state=$1 WHERE id=1",schema);
   r=PQexecParams(db,query,1,types,values,lengths,formats,0);assert(PQresultStatus(r)==PGRES_COMMAND_OK);PQclear(r);
   n_init(restored,&c,800000);assert(n_restore(restored));assert(n_rule_totals_valid(restored));
-  NStats earlier,current;n_rule_stats(restored,0,"Next-quote paper fill",&earlier);n_rule_stats(restored,0,N_QQQ_ENTRY_RULE,&current);
+  NStats earlier,current;n_rule_stats(restored,4,0,N_EARLIER_ENTRY_RULE,&earlier);n_rule_stats(restored,4,0,N_QQQ_ENTRY_RULE,&current);
   assert(earlier.closed==1&&current.closed==0&&current.entries==1&&restored->rule_totals.open);
+  n_rule_stats(restored,3,0,N_EARLIER_ENTRY_RULE,&earlier);n_rule_stats(restored,3,0,N_SPY_ENTRY_RULE,&current);
+  assert(earlier.closed==1&&earlier.wins==0&&earlier.net<0&&current.entries==1&&current.closed==0);
   assert(restored->cash==e->cash&&restored->positions[4].qty==e->positions[4].qty);
   assert(!memcmp(&restored->daily_risk,&e->daily_risk,sizeof(e->daily_risk)));
   for(int k=0;k<N_EVENTS+5;k++) {
@@ -116,8 +131,18 @@ int main(void) {
   assert(restored->event_seq-open_entry>N_EVENTS&&n_save(restored));n_storage_finish();
   n_init(restored,&c,900000);assert(n_restore(restored)&&n_rule_totals_valid(restored));
   assert(restored->rule_totals.open&&restored->rule_totals.entry.seq==open_entry);
-  n_rule_stats(restored,0,"Next-quote paper fill",&earlier);assert(earlier.closed==1);
+  n_rule_stats(restored,4,0,N_EARLIER_ENTRY_RULE,&earlier);assert(earlier.closed==1&&earlier.wins==1);
+  assert(restored->spy_rule_totals.open&&restored->spy_rule_totals.entry.seq==spy_open);
+  n_rule_stats(restored,3,0,N_EARLIER_ENTRY_RULE,&earlier);assert(earlier.closed==1&&earlier.net<0);
+  /* Close the evicted entry, then restore from the v5 prefix and ledger again. */
+  for(int k=100;k<102;k++) {
+    uint64_t at=base+k*1000;n_quote(restored,spy,2.499,2.501,100,100,at,at);
+  }
   assert(n_save(restored));n_storage_finish();
+  n_init(restored,&c,950000);assert(n_restore(restored)&&n_rule_totals_valid(restored));
+  n_rule_stats(restored,3,0,N_SPY_ENTRY_RULE,&current);
+  assert(current.closed==1&&current.wins==1&&restored->stats[3][0].closed==2);
+  assert(restored->rule_totals.open&&!restored->spy_rule_totals.open);n_storage_finish();
   /* A missing ledger entry must fail startup, never silently erase cohort losses. */
   snprintf(query,sizeof(query),"UPDATE %s.nova_perp_events SET payload=jsonb_set(payload,'{kind}','\"missing\"') WHERE seq=%llu",schema,(unsigned long long)old_entry);
   sql(db,query);n_init(restored,&c,1000000);assert(!n_restore(restored));n_storage_finish();

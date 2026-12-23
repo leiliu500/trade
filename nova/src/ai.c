@@ -14,7 +14,7 @@ static const char *select_model(const NEngine *e,int g) {
   /* Cost-aware router: routine bounded policy selection vs. loss diagnosis. */
   const NStats *s=&e->ext.performance[g][1];
   NStats cohort;
-  if(g==4){n_rule_stats(e,1,N_QQQ_ENTRY_RULE,&cohort);s=&cohort;}
+  if(g==4){n_rule_stats(e,g,1,N_QQQ_ENTRY_RULE,&cohort);s=&cohort;}
   return s->closed>=10&&s->net<0?"gpt-6.2-sol":"gpt-6-luna";
 }
 static json_object *output(json_object *response) {
