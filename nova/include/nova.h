@@ -13,6 +13,10 @@
 #define N_CHECKPOINT_VERSION 5
 #define N_CAPTURE 2048
 #define N_PATH 120
+#define N_CRYPTO_ENTRY_RULE "Crypto 15-minute trend v3.1"
+#define N_CRYPTO_TREND_MS 900000ULL
+#define N_CRYPTO_COOLDOWN_MS 300000ULL
+#define N_TREND_POINTS (N_CRYPTO_TREND_MS/1000+2)
 #define N_SPY_ENTRY_RULE "SPY fill threshold recheck"
 #define N_QQQ_ENTRY_RULE "QQQ sustained entry v3.1"
 #define N_EARLIER_ENTRY_RULE "Next-quote paper fill"
@@ -103,6 +107,11 @@ typedef struct {
   bool open, ready;
 } NRuleTotals;
 typedef struct {
+  uint64_t at[N_TREND_POINTS];
+  double mid[N_TREND_POINTS];
+  unsigned first, count;
+} NCryptoTrend;
+typedef struct {
   unsigned version;
   NConfig cfg;
   NAsset assets[N_ASSETS];
@@ -122,8 +131,23 @@ typedef struct {
   NRuleTotals rule_totals; /* appended to the exact version-4 checkpoint prefix */
   /* Derived from the execution ledger on restore. Keep the v5 disk format. */
   NRuleTotals spy_rule_totals;
+  NRuleTotals crypto_rule_totals[3];
+  NCryptoTrend trend[3]; /* New observations required after reconnect or restart. */
+#ifdef NOVA_CRYPTO_AUDIT
+  bool legacy_crypto;
+#endif
 } NEngine;
 #define N_CHECKPOINT_BYTES offsetof(NEngine,spy_rule_totals)
+/* QQQ lives in the checkpoint prefix. Other totals are derived on restore. */
+#define N_TOTALS(e,g) ((g)==4?&(e)->rule_totals:(g)==3?&(e)->spy_rule_totals:&(e)->crypto_rule_totals[g])
+static inline bool n_selective_crypto(const NEngine *e,int g) {
+#ifdef NOVA_CRYPTO_AUDIT
+  if(e->legacy_crypto)return false;
+#else
+  (void)e;
+#endif
+  return g<3;
+}
 typedef struct {
   NAsset near[2][4], target[2][4];
   double near_rank[2][4], target_rank[2][4];
@@ -150,6 +174,11 @@ extern NRuntime nr;
 const char *n_feature_name(int group, int index);
 void n_features(NEngine *e, int group, bool reset);
 double n_signal(const NEngine *e, int group, const NPolicy *policy);
+double n_crypto_cost(const NEngine *e,int group);
+double n_crypto_trend(const NEngine *e,int group);
+void n_crypto_fill_features(NEngine *e,int group,NFeatures *preview);
+double n_feature_score(const NFeatures *f,const NPolicy *policy);
+const char *n_crypto_entry_block(const NEngine *e,int group,int side,const NFeatures *f);
 const char *n_qqq_entry_block(const NEngine *e, int direction);
 NPolicy n_baseline(int group);
 NExitPolicy n_exit_defaults(int group);
@@ -159,7 +188,7 @@ json_object *n_event_detail(const NEngine *e, const NEvent *v);
 const char *n_entry_rule(const NEngine *e, const NEvent *event);
 void n_entry_rule_stats(const NEngine *e, int group, int agent, const char *rule,
                        NStats *stats, uint64_t *unmatched_closes);
-const char *n_option_rule(int group);
+const char *n_current_rule(int group);
 bool n_rule_record(NRuleTotals *totals, const NEvent *event, uint64_t entry_seq);
 bool n_rule_totals_valid(const NEngine *e);
 void n_rule_stats(const NEngine *e, int group, int agent, const char *rule, NStats *stats);

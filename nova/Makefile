@@ -15,6 +15,8 @@ test: build/test-nova
 	./build/test-nova
 build/audit-nova-qqq: $(NCORE) nova/tools/audit_qqq_entries.c nova/include/nova.h nova/Makefile | build
 	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tools/audit_qqq_entries.c -o $@ $(NLIBS)
+build/audit-nova-crypto: $(NCORE) nova/tools/audit_crypto.c nova/include/nova.h nova/Makefile | build
+	$(CC) $(NFLAGS) -DNOVA_CRYPTO_AUDIT -O2 -g $(NCORE) nova/tools/audit_crypto.c -o $@ $(NLIBS)
 build/test-nova-codec: $(NCORE) nova/src/codec.c nova/tests/codec.c nova/include/nova.h nova/Makefile | build
 	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/src/codec.c nova/tests/codec.c -o $@ $(NLIBS) -lmsgpackc
 codec-test: build/test-nova-codec

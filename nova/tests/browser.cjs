@@ -13,6 +13,10 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('#agents .agent').count(),6);
   assert.match(await page.locator('#markets').textContent(),/Cost-scaled displacement/);
   assert.match(await page.locator('#agents').textContent(),/Strategy v3/);
+  assert.equal(await page.locator('#agents .current-rule').count(),6);
+  assert.match(await page.locator('#agents').textContent(),/Crypto 15-minute trend/);
+  assert.match(await page.locator('#markets').textContent(),/Trend warmup|15m move/);
+  await page.locator('#agents').screenshot({path:'/tmp/nova-crypto-rules.png'});
   await page.locator('details summary').first().click();
   await page.waitForTimeout(2000);
   assert.equal(await page.locator('details[open]').count(),1);
@@ -30,7 +34,7 @@ const assert=require('node:assert/strict');
   const displayed=await page.evaluate(()=>{
     const table=document.createElement('div');
     const rows=a=>{
-      table.innerHTML=optionResults(a);
+      table.innerHTML=ruleResults(a);
       return [...table.querySelectorAll('tbody tr')].map(tr=>[...tr.cells].map(td=>td.textContent));
     };
     const a={entries:29,closed:28,wins:25,net:-24.9032,
@@ -55,6 +59,7 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('.agent-group').evaluateAll(groups=>groups.some(g=>g.scrollWidth>g.clientWidth)),false);
   await page.getByRole('tab',{name:'Crypto'}).click();
   await page.screenshot({path:'/tmp/nova-crypto-mobile.png',fullPage:true});
+  assert.equal(await page.locator('.agent-group').evaluateAll(groups=>groups.some(g=>g.scrollWidth>g.clientWidth)),false);
   assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth>window.innerWidth),false);
   await page.route('**/api/state',route=>route.abort());
   await page.waitForFunction(()=>document.querySelector('#connection').textContent==='Connection lost');

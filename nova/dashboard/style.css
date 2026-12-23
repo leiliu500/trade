@@ -16,4 +16,4 @@
 .payoff-summary{font-size:11px;margin-bottom:8px;color:var(--muted);font-variant-numeric:tabular-nums}
 .outcome-stats strong{font-size:14px}
 @media(max-width:850px){.agents.options{grid-template-columns:1fr}}
-@media(max-width:420px){.options .agent{padding:12px}.results,.results thead,.results .earlier-rule{font-size:10px}.results th,.results td{padding:7px 2px}.payoff-summary{font-size:10px}}
+@media(max-width:420px){.agent{padding:12px}.results,.results thead,.results .earlier-rule{font-size:10px}.results th,.results td{padding:7px 2px}.payoff-summary{font-size:10px}}

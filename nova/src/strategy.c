@@ -14,11 +14,45 @@ NPolicy n_baseline(int g) {
   strcpy(p.model,"C specialist v3");return p;
 }
 NExitPolicy n_exit_defaults(int g) {
-  return (NExitPolicy){.min_hold_s=g<3?180:g==3?120:180,.reversal_s=g<3?30:g==3?20:30,.target_cost_multiple=g<3?2.5:2};
+  return (NExitPolicy){.min_hold_s=g<3?600:g==3?120:180,.reversal_s=g<3?90:g==3?20:30,.target_cost_multiple=g<3?2.5:2};
+}
+double n_feature_score(const NFeatures *features,const NPolicy *p) {
+  const double *f=features->features;
+  return bounded(p->weights[0]*f[0]+p->weights[1]*f[1]+p->weights[2]*f[2]);
 }
 double n_signal(const NEngine *e,int g,const NPolicy *p) {
-  const double *f=e->ext.features[g].features;
-  return bounded(p->weights[0]*f[0]+p->weights[1]*f[1]+p->weights[2]*f[2]);
+  return n_feature_score(&e->ext.features[g],p);
+}
+double n_crypto_cost(const NEngine *e,int g) {
+  const NAsset *a=&e->assets[g];
+  return 2*(e->cfg.crypto_fee_bps+e->cfg.slippage_bps)+(a->ask-a->bid)/a->mid*10000;
+}
+/* Sample once per elapsed second. Retain the latest observation at or before
+   the cutoff, plus all newer points. Gaps cannot create a trend. */
+static void observe_trend(NCryptoTrend *t,uint64_t now,double mid) {
+  if(t->count) {
+    uint64_t last=t->at[(t->first+t->count-1)%N_TREND_POINTS];
+    if(now-last>5000)t->count=t->first=0;
+  }
+  while(t->count>1&&now-t->at[(t->first+1)%N_TREND_POINTS]>=N_CRYPTO_TREND_MS) {
+    t->first=(t->first+1)%N_TREND_POINTS;t->count--;
+  }
+  unsigned i=(t->first+t->count++)%N_TREND_POINTS;
+  t->at[i]=now;t->mid[i]=mid;
+}
+double n_crypto_trend(const NEngine *e,int g) {
+  const NCryptoTrend *t=&e->trend[g];
+  if(!t->count||e->now_ms-t->at[t->first]<N_CRYPTO_TREND_MS)return 0;
+  return log(e->assets[g].mid/t->mid[t->first])*10000;
+}
+const char *n_crypto_entry_block(const NEngine *e,int g,int side,const NFeatures *f) {
+  const NCryptoTrend *t=&e->trend[g];
+  if(!t->count||!e->assets[g].valid||e->now_ms-f->sampled_ms>5000||
+     e->now_ms-t->at[t->first]<N_CRYPTO_TREND_MS)return "Building 15-minute crypto history";
+  double cost=n_crypto_cost(e,g);
+  if(side*n_crypto_trend(e,g)<2*cost)return "15-minute trend below twice trading costs";
+  if(f->range_bps<cost)return "60-second range below trading costs";
+  return NULL;
 }
 /* Entry-only QQQ confirmation, shared by both agents and repeated at fill.
    Use observed history only; quote bursts cannot manufacture elapsed evidence.
@@ -48,9 +82,10 @@ const char *n_qqq_entry_block(const NEngine *e,int direction) {
 }
 /* One observation per elapsed second: quote frequency cannot multiply evidence.
    Gaps are not interpolated; sparse paths are explicitly observable. */
-void n_features(NEngine *e,int g,bool reset) {
-  NFeatures *f=&e->ext.features[g];const NAsset *a=&e->assets[g];
+static void compute_features(NEngine *e,int g,bool reset,NFeatures *f,bool preview) {
+  const NAsset *a=&e->assets[g];
   if(reset) {
+    if(g<3)e->trend[g].count=e->trend[g].first=0;
     uint64_t session=f->session_ms,observed=f->observed_ms;
     double volume=f->volume,turnover=f->turnover,qs=f->quote_sum,qc=f->quote_count;
     double oh=f->opening_high,ol=f->opening_low;
@@ -64,7 +99,7 @@ void n_features(NEngine *e,int g,bool reset) {
   if(g>=3&&(e->now_ms<e->market_open_ms||e->now_ms>=e->market_close_ms)) {
     memset(f->features,0,sizeof(f->features));return;
   }
-  if(f->sampled_ms&&e->now_ms-f->sampled_ms<1000)return;
+  if(!preview&&f->sampled_ms&&e->now_ms-f->sampled_ms<1000)return;
   double dt=f->sampled_ms?(double)(e->now_ms-f->sampled_ms)/1000:1;
   if(!f->observed_ms) {f->observed_ms=e->now_ms;f->partial_session=g>=3&&e->now_ms>e->market_open_ms+5000;}
   bool regular=g<3||(e->now_ms>=e->market_open_ms&&e->now_ms<e->market_close_ms);
@@ -96,7 +131,8 @@ void n_features(NEngine *e,int g,bool reset) {
   f->efficiency=path>0?bounded(move/path):0;
   double noise=fmax(2,f->noise_bps), strength=fmin(1,f->range_bps/noise);
   if(g<3) {
-    double costs=2*e->cfg.crypto_fee_bps+2*e->cfg.slippage_bps+(a->ask-a->bid)/a->mid*10000;
+    if(!preview)observe_trend(&e->trend[g],e->now_ms,a->mid);
+    double costs=n_crypto_cost(e,g);
     double scale=fmax(4,costs), evidence=fmin(1,f->range_bps/scale);
     f->features[0]=tanh(move/scale);
     f->features[1]=f->efficiency*evidence;
@@ -119,4 +155,13 @@ void n_features(NEngine *e,int g,bool reset) {
   }
   if(n<2||e->now_ms-first_ms<2000)memset(f->features,0,sizeof(f->features));
   unsigned slot=f->count++%N_PATH;f->prices[slot]=a->mid;f->times[slot]=e->now_ms;f->sampled_ms=e->now_ms;
+}
+void n_features(NEngine *e,int g,bool reset) {
+  compute_features(e,g,reset,&e->ext.features[g],false);
+}
+/* A fill can arrive between one-second samples. Include that book without
+   advancing any of the evidence windows or overwriting the intent record. */
+void n_crypto_fill_features(NEngine *e,int g,NFeatures *preview) {
+  *preview=e->ext.features[g];
+  if(preview->sampled_ms!=e->now_ms)compute_features(e,g,false,preview,true);
 }

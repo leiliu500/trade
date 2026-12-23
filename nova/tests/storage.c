@@ -16,12 +16,15 @@ int main(void) {
   snprintf(options,sizeof(options),"-c search_path=%s",schema);setenv("PGOPTIONS",options,1);setenv("FLUX_DATABASE_URL",url,1);
   NConfig c;n_defaults(&c);NEngine *e=malloc(sizeof(*e)),*restored=malloc(sizeof(*e));assert(e&&restored);
   n_init(e,&c,100000);assert(n_restore(e));
-  for(int k=0;k<35;k++)n_quote(e,0,100+k*.02,100.001+k*.02,100,100,101000+k*1000,101000+k*1000);
+  for(int k=0;k<900;k+=3)n_quote(e,0,100,100.001,100,100,101000+k*1000,101000+k*1000);
+  for(int k=0;k<35;k++)n_quote(e,0,100+k*.02,100.001+k*.02,100,100,1001000+k*1000,1001000+k*1000);
   assert(e->positions[0].qty>0);e->halted=true;
   n_publish(e);atomic_store(&nr.workers_stop,true);n_storage_worker(NULL);assert(!atomic_load(&nr.storage_failed));n_storage_finish();
   n_init(restored,&c,200000);assert(n_restore(restored));
   assert(restored->event_seq==e->event_seq&&restored->cash==e->cash&&restored->halted);
   assert(restored->positions[0].qty==e->positions[0].qty&&!restored->assets[0].valid);
+  assert(restored->crypto_rule_totals[0].open&&restored->crypto_rule_totals[0].stats[1][0].entries==1);
+  assert(restored->trend[0].count==0);
   assert(restored->ext.trades[0].policy.revision==e->ext.trades[0].policy.revision);
   assert(restored->ext.trades[0].entry_price==e->positions[0].entry);
   n_storage_finish();
@@ -44,7 +47,13 @@ int main(void) {
   /* Resume is an explicit transaction; preserve balances, history and the new peak on restart. */
   c.capital-=1;n_init(restored,&c,200000);assert(n_restore(restored));
   assert(!n_resume_paper(restored)); /* migrated open position cannot be reset */
-  for(int g=0;g<N_GROUPS;g++)restored->positions[g]=(NPosition){.asset=-1};
+  /* Let the halted account actually exit, retaining a matching ledger. The
+     synthetic v2 prefix dropped the sample sequence, so skip these captures. */
+  uint64_t close_at=restored->now_ms;
+  restored->ext.capture_at[0]=close_at;
+  n_quote(restored,0,100,100.001,100,100,close_at+1,close_at+1);
+  n_quote(restored,0,100,100.001,100,100,close_at+201,close_at+201);
+  assert(!restored->positions[0].qty&&restored->stats[0][0].closed==1&&n_rule_totals_valid(restored));
   restored->cash=restored->equity=9800;restored->max_dd=2.5;
   uint64_t before=restored->event_seq;double historic=restored->stats[0][0].net;
   /* A second owner cannot obtain the live advisory lock. */

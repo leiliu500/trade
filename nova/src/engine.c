@@ -46,6 +46,7 @@ void n_init(NEngine *e, const NConfig *c, uint64_t now) {
   e->cash = e->equity = e->peak = c->capital; e->started_ms = e->now_ms = now;
   e->storage_ok = true; e->ext.since_ms=now;
   e->rule_totals.ready = e->spy_rule_totals.ready = true;
+  for(int g=0;g<3;g++)e->crypto_rule_totals[g].ready=true;
   for(int g=0;g<N_GROUPS;g++)e->ext.exits[g]=n_exit_defaults(g);
   for (int g = 0; g < N_GROUPS; g++) {
     NAsset *a = &e->assets[g];
@@ -86,7 +87,7 @@ void n_event(NEngine *e, int g, int owner, int i, const char *kind, const char *
   v->side=e->positions[g].side;
   if(!strcmp(kind,"exit"))v->funding=e->positions[g].funding;
   e->ext.event_meta[(v->seq-1)%N_EVENTS]=e->ext.trades[g];
-  NRuleTotals *totals=g==3?&e->spy_rule_totals:&e->rule_totals;
+  NRuleTotals *totals=N_TOTALS(e,g);
   if(!n_rule_record(totals,v,e->ext.trades[g].entry_seq)) {
     e->storage_ok=false;totals->ready=false;
     atomic_store(&nr.storage_failed,true); /* latch; stream publication cannot clear it */
@@ -231,19 +232,27 @@ static void manage(NEngine *e, int g, int quote_asset) {
   NStats *st = &e->stats[g][p->owner];
   NTradeMeta *m=&e->ext.trades[g];
   if (p->pending == 1 && e->now_ms >= p->due_ms) {
-    if(g>=3) {
-      double current=position_signal(e,g);
-      const char *blocked=g==4?n_qqq_entry_block(e,a->direction):NULL;
-      if(current*a->direction<m->policy.threshold||blocked) {
+    NFeatures preview;
+    const NFeatures *features=&e->ext.features[g];
+    if(n_selective_crypto(e,g)) {
+      n_crypto_fill_features(e,g,&preview);
+      features=&preview;
+    }
+    double current=n_feature_score(features,&m->policy);
+    if(g>=3||n_selective_crypto(e,g)) {
+      int direction=g<3?p->side:a->direction;
+      const char *blocked=g<3?n_crypto_entry_block(e,g,direction,features):g==4?n_qqq_entry_block(e,direction):NULL;
+      if(current*direction<m->policy.threshold||blocked) {
         skip(e,g,p->owner,WEAK_SIGNAL);
-        clear_pending(e,g,blocked?blocked:g==4?"QQQ score below frozen threshold":"SPY score below frozen threshold");return;
+        clear_pending(e,g,blocked?blocked:g<3?"Crypto score below frozen threshold":
+          g==4?"QQQ score below frozen threshold":"SPY score below frozen threshold");return;
       }
     }
     double limit = g < 3 ? .005 : .08;
     if (e->halted || !e->storage_ok || n_daily_risk_pending(e) || (g >= 3 && !session(e, true)) ||
         !fresh(e, &e->assets[g]) || (a->ask - a->bid) / a->mid > limit ||
         (p->owner && m->policy.expires_ms <= e->now_ms) ||
-        position_signal(e, g) * (g < 3 ? p->side : a->direction) < 0 ||
+        current * (g < 3 ? p->side : a->direction) < 0 ||
         (g >= 3 && (!a->eligible || a->expiry_ms <= e->now_ms + 3600000))) {
       clear_pending(e, g, "Entry eligibility changed"); return;
     }
@@ -258,23 +267,23 @@ static void manage(NEngine *e, int g, int quote_asset) {
     }
     p->qty = qty; p->entry = price; p->entry_fee = fee(e, a, price, qty);
     p->opened_ms = p->accrued_ms = e->now_ms; p->pending = 0;
-    double costs=(g<3?2*e->cfg.crypto_fee_bps:2*e->cfg.option_fee/(a->mid*100)*10000)+
+    double costs=g<3?n_crypto_cost(e,g):2*e->cfg.option_fee/(a->mid*100)*10000+
       2*e->cfg.slippage_bps+(a->ask-a->bid)/a->mid*10000;
     m->cost_bps=costs;m->entry_price=p->entry;m->entry_fee=p->entry_fee;m->opened_ms=p->opened_ms;m->entry_underlying=e->assets[g].mid;
     m->entry_spread_bps=(a->ask-a->bid)/a->mid*10000;
-    p->stop_bps=g<3?fmin(100,fmax(costs*2,e->ext.features[g].noise_bps*4)):(g==3?1200:1500);
-    p->target_bps=g<3?fmax(costs*m->exits.target_cost_multiple,e->ext.features[g].noise_bps*5):
+    p->stop_bps=g<3?fmin(100,fmax(costs*2,features->noise_bps*4)):(g==3?1200:1500);
+    p->target_bps=g<3?fmax(costs*m->exits.target_cost_multiple,features->noise_bps*5):
       fmax(g==3?1200:1800,costs*m->exits.target_cost_multiple);
     m->entry_seq=e->event_seq+1;
-    if(g>=3) {
+    if(g>=3||n_selective_crypto(e,g)) {
       /* Intent events retain intent features; fills record the evidence actually used. */
-      p->signal=position_signal(e,g);
-      memcpy(m->entry_features,e->ext.features[g].features,sizeof(m->entry_features));
+      p->signal=current;
+      memcpy(m->entry_features,features->features,sizeof(m->entry_features));
     }
     e->ext.performance[g][p->owner].entries++;
     e->cash -= (g<3?0:price*qty*mult) + p->entry_fee;
     st->entries++; st->fees += p->entry_fee; e->fills++; e->fill_ms += e->now_ms - p->intent_ms;
-    n_event(e, g, p->owner, p->asset, "entry", g>=3?n_option_rule(g):"Next-quote paper fill", price, qty, 0, p->entry_fee, p->signal, e->now_ms - p->intent_ms);
+    n_event(e, g, p->owner, p->asset, "entry", g<3&&!n_selective_crypto(e,g)?N_EARLIER_ENTRY_RULE:n_current_rule(g), price, qty, 0, p->entry_fee, p->signal, e->now_ms - p->intent_ms);
   }
   if (p->qty <= 0) return;
   double price = (p->side>0?a->bid:a->ask) * (1 - p->side*e->cfg.slippage_bps / 10000);
@@ -337,11 +346,12 @@ static void decide(NEngine *e, int g) {
     if (a->samples < 20 || e->now_ms - a->start_ms < e->cfg.warmup_ms) { skip(e, g, j, WARMUP); continue; }
     if (g >= 3 && !session(e, true)) { skip(e, g, j, SESSION_CLOSED); continue; }
     if (j && e->policies[g].expires_ms <= e->now_ms) { skip(e, g, j, AI_EXPIRED); continue; }
-    if (p->last_close_ms && e->now_ms - p->last_close_ms < e->cfg.cooldown_ms) { skip(e, g, j, COOLDOWN); continue; }
+    uint64_t cooldown=n_selective_crypto(e,g)?N_CRYPTO_COOLDOWN_MS:e->cfg.cooldown_ms;
+    if (p->last_close_ms && e->now_ms - p->last_close_ms < cooldown) { skip(e, g, j, COOLDOWN); continue; }
     double threshold = j ? e->policies[g].threshold : n_baseline(g).threshold;
     if (fabs(s) < threshold) { skip(e, g, j, WEAK_SIGNAL); continue; }
-    if(g==4) {
-      const char *blocked=n_qqq_entry_block(e,s>0?1:-1);
+    if(g==4||n_selective_crypto(e,g)) {
+      const char *blocked=g==4?n_qqq_entry_block(e,s>0?1:-1):n_crypto_entry_block(e,g,s>0?1:-1,&e->ext.features[g]);
       if(blocked){skip(e,g,j,WEAK_SIGNAL);snprintf(e->stats[g][j].reason,64,"%s",blocked);continue;}
     }
     int i = select_asset(e, g, s);
@@ -354,9 +364,13 @@ static void decide(NEngine *e, int g) {
       .due_ms = e->now_ms + e->cfg.fill_delay_ms, .intent_ms = e->now_ms, .last_close_ms = p->last_close_ms};
     NTradeMeta *m=&e->ext.trades[g];*m=(NTradeMeta){.strategy_version=N_VERSION,
       .policy=j?e->policies[g]:n_baseline(g),.exits=j?e->ext.exits[g]:n_exit_defaults(g)};
+    if(n_selective_crypto(e,g)) {
+      NExitPolicy defaults=n_exit_defaults(g);
+      m->exits.min_hold_s=defaults.min_hold_s;m->exits.reversal_s=defaults.reversal_s;
+    }
     memcpy(m->entry_features,e->ext.features[g].features,sizeof(m->entry_features));
     snprintf(e->stats[g][j].reason, 64, "Entry queued; waiting for next quote");
-    n_event(e, g, j, i, "entry_intent", g==4?N_QQQ_ENTRY_RULE:"Asset policy signal", side>0?x->ask:x->bid, 0, 0, 0, s, 0);
+    n_event(e, g, j, i, "entry_intent", g==4||n_selective_crypto(e,g)?n_current_rule(g):"Asset policy signal", side>0?x->ask:x->bid, 0, 0, 0, s, 0);
   }
 }
 void n_quote(NEngine *e, int i, double bid, double ask, double bq, double aq, uint64_t source, uint64_t recv) {
@@ -439,6 +453,7 @@ bool n_resume_paper(NEngine *e) {
 }
 void n_disconnect(NEngine *e, int ch) {
   e->stream_up[ch] = false;
+  if(ch==0)memset(e->trend,0,sizeof(e->trend));
   for (int i = 0; i < N_ASSETS; i++) if ((int)e->assets[i].kind == ch) e->assets[i].valid = false;
   for (int g = 0; g < N_GROUPS; g++) if (e->positions[g].pending == 1 &&
     ((g < 3 && ch == 0) || (g >= 3 && ch != 0))) clear_pending(e, g, "Stream disconnected");

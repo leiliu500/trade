@@ -1,0 +1,2636 @@
+{
+  "actual": {
+    "watermark": 2516,
+    "v3_since_utc": "2026-12-22T06:13:05.048000+00:00",
+    "as_of_utc": "2026-12-23T02:00:12.955000+00:00",
+    "reconciled": true,
+    "lifetime_crypto": {
+      "closed": 434,
+      "wins": 119,
+      "win_rate_pct": 27.419354838709676,
+      "net": -55.63648140537976,
+      "gross_after_spread_and_slippage": -15.086424177152606,
+      "fees": 40.013266504497345,
+      "funding": 0.5367907237297505,
+      "modeled_slippage_cost": 16.005306638552614,
+      "profit_factor": 0.36853080845490127,
+      "mean_win": 0.2728565150354244,
+      "mean_loss": 0.27970287839554037,
+      "break_even_win_rate_at_observed_payoffs_pct": 50.619513797205165,
+      "mean_trade_net": -0.1281946576160824,
+      "notional_weighted_net_bps": -13.904997921189779,
+      "mean_net_bps": -14.493290224484785,
+      "gross_winners": 145,
+      "positive_gross_turned_net_loss": 26,
+      "median_hold_seconds": 247.48149999999998,
+      "max_hold_seconds": 3602.013,
+      "median_fill_delay_ms": 997.0,
+      "ai_policy_changed_during_position": 103,
+      "exit_reasons": {
+        "Signal reversal": 138,
+        "Profit target": 75,
+        "Persistent reversal": 68,
+        "Protective stop": 119,
+        "Protect net gain": 28,
+        "Maximum holding time": 3,
+        "Portfolio drawdown stop": 3
+      }
+    },
+    "v3": {
+      "closed": 293,
+      "wins": 103,
+      "win_rate_pct": 35.153583617747444,
+      "net": -40.622955565275525,
+      "gross_after_spread_and_slippage": -12.90116056788492,
+      "fees": 27.261407736374643,
+      "funding": 0.46038726101593686,
+      "modeled_slippage_cost": 10.904563014684918,
+      "profit_factor": 0.4009870192498195,
+      "mean_win": 0.2640148608977668,
+      "mean_loss": 0.35692887493550274,
+      "break_even_win_rate_at_observed_payoffs_pct": 57.48167737879269,
+      "mean_trade_net": -0.1386448995401895,
+      "notional_weighted_net_bps": -14.903189783671161,
+      "mean_net_bps": -15.662379659769488,
+      "gross_winners": 109,
+      "positive_gross_turned_net_loss": 6,
+      "median_hold_seconds": 391.964,
+      "max_hold_seconds": 3602.013,
+      "median_fill_delay_ms": 997.0,
+      "exit_reasons": {
+        "Profit target": 72,
+        "Persistent reversal": 68,
+        "Protective stop": 119,
+        "Protect net gain": 28,
+        "Maximum holding time": 3,
+        "Portfolio drawdown stop": 3
+      },
+      "never_positive_at_observed_marks": 115,
+      "positive_mark_then_loss": 75,
+      "net_without_fees_funding_or_slippage_same_book_fills": -1.9965975532000027
+    },
+    "v3_by_symbol": {
+      "PF_SOLUSD": {
+        "closed": 101,
+        "wins": 36,
+        "win_rate_pct": 35.64356435643565,
+        "net": -13.8959589096538,
+        "gross_after_spread_and_slippage": -3.9918332027493957,
+        "fees": 9.74236063086329,
+        "funding": 0.16176507604110826,
+        "modeled_slippage_cost": 3.896944248549367,
+        "profit_factor": 0.4322071657798218,
+        "mean_win": 0.2938245476442634,
+        "mean_loss": 0.3765175788438044,
+        "break_even_win_rate_at_observed_payoffs_pct": 56.167972139299295,
+        "mean_trade_net": -0.1375837515807307,
+        "notional_weighted_net_bps": -14.265547209687872,
+        "mean_net_bps": -14.842994119012557,
+        "gross_winners": 39,
+        "positive_gross_turned_net_loss": 3,
+        "median_hold_seconds": 353.006,
+        "max_hold_seconds": 2903.98,
+        "median_fill_delay_ms": 997.0,
+        "exit_reasons": {
+          "Profit target": 26,
+          "Persistent reversal": 21,
+          "Protective stop": 43,
+          "Protect net gain": 10,
+          "Portfolio drawdown stop": 1
+        },
+        "never_positive_at_observed_marks": 40,
+        "positive_mark_then_loss": 25,
+        "net_without_fees_funding_or_slippage_same_book_fills": -0.09488895420002885
+      },
+      "PF_ETHUSD": {
+        "closed": 96,
+        "wins": 33,
+        "win_rate_pct": 34.375,
+        "net": -13.262842461710587,
+        "gross_after_spread_and_slippage": -4.72894346997989,
+        "fees": 8.391351664690784,
+        "funding": 0.14254732703990994,
+        "modeled_slippage_cost": 3.3565406109799043,
+        "profit_factor": 0.38971793817461065,
+        "mean_win": 0.25665070558459363,
+        "mean_loss": 0.3449573927936852,
+        "break_even_win_rate_at_observed_payoffs_pct": 57.33922028702199,
+        "mean_trade_net": -0.13815460897615195,
+        "notional_weighted_net_bps": -15.808587103370733,
+        "mean_net_bps": -16.800403061776482,
+        "gross_winners": 33,
+        "positive_gross_turned_net_loss": 0,
+        "median_hold_seconds": 432.0395,
+        "max_hold_seconds": 3069.017,
+        "median_fill_delay_ms": 998.0,
+        "exit_reasons": {
+          "Persistent reversal": 24,
+          "Profit target": 24,
+          "Protective stop": 38,
+          "Protect net gain": 9,
+          "Portfolio drawdown stop": 1
+        },
+        "never_positive_at_observed_marks": 33,
+        "positive_mark_then_loss": 30,
+        "net_without_fees_funding_or_slippage_same_book_fills": -1.3724028589999855
+      },
+      "PF_XBTUSD": {
+        "closed": 96,
+        "wins": 34,
+        "win_rate_pct": 35.416666666666664,
+        "net": -13.464154193911146,
+        "gross_after_spread_and_slippage": -4.180383895155651,
+        "fees": 9.127695440820569,
+        "funding": 0.15607485793491868,
+        "modeled_slippage_cost": 3.651078155155649,
+        "profit_factor": 0.3769631969732625,
+        "mean_win": 0.239599225676027,
+        "mean_loss": 0.3485569010789687,
+        "break_even_win_rate_at_observed_payoffs_pct": 59.26264901838976,
+        "mean_trade_net": -0.14025160618657442,
+        "notional_weighted_net_bps": -14.751476712733112,
+        "mean_net_bps": -15.38641812876718,
+        "gross_winners": 37,
+        "positive_gross_turned_net_loss": 3,
+        "median_hold_seconds": 384.477,
+        "max_hold_seconds": 3602.013,
+        "median_fill_delay_ms": 992.5,
+        "exit_reasons": {
+          "Persistent reversal": 23,
+          "Protective stop": 38,
+          "Profit target": 22,
+          "Maximum holding time": 3,
+          "Protect net gain": 9,
+          "Portfolio drawdown stop": 1
+        },
+        "never_positive_at_observed_marks": 42,
+        "positive_mark_then_loss": 20,
+        "net_without_fees_funding_or_slippage_same_book_fills": -0.5293057400000021
+      }
+    },
+    "v3_by_agent": {
+      "AI": {
+        "closed": 126,
+        "wins": 49,
+        "win_rate_pct": 38.888888888888886,
+        "net": -16.87318284099227,
+        "gross_after_spread_and_slippage": -4.737470344342957,
+        "fees": 11.899685494868061,
+        "funding": 0.2360270017812388,
+        "modeled_slippage_cost": 4.7598741988429705,
+        "profit_factor": 0.4441934343342492,
+        "mean_win": 0.27520061163550913,
+        "mean_loss": 0.3942599066380806,
+        "break_even_win_rate_at_observed_payoffs_pct": 58.89218196986452,
+        "mean_trade_net": -0.1339141495316847,
+        "notional_weighted_net_bps": -14.181859901756873,
+        "mean_net_bps": -15.769536402046002,
+        "gross_winners": 51,
+        "positive_gross_turned_net_loss": 2,
+        "median_hold_seconds": 463.1015,
+        "max_hold_seconds": 3602.001,
+        "median_fill_delay_ms": 996.5,
+        "exit_reasons": {
+          "Profit target": 33,
+          "Protective stop": 65,
+          "Persistent reversal": 9,
+          "Protect net gain": 15,
+          "Maximum holding time": 2,
+          "Portfolio drawdown stop": 2
+        },
+        "never_positive_at_observed_marks": 46,
+        "positive_mark_then_loss": 31,
+        "net_without_fees_funding_or_slippage_same_book_fills": 0.022403854500013587
+      },
+      "deterministic": {
+        "closed": 167,
+        "wins": 54,
+        "win_rate_pct": 32.33532934131737,
+        "net": -23.749772724283254,
+        "gross_after_spread_and_slippage": -8.163690223541968,
+        "fees": 15.361722241506595,
+        "funding": 0.22436025923469824,
+        "modeled_slippage_cost": 6.144688815841957,
+        "profit_factor": 0.3659706188824651,
+        "mean_win": 0.2538648278209268,
+        "mean_loss": 0.33149091527976376,
+        "break_even_win_rate_at_observed_payoffs_pct": 56.63067616349362,
+        "mean_trade_net": -0.14221420792983985,
+        "notional_weighted_net_bps": -15.461919400284648,
+        "mean_net_bps": -15.581530860207568,
+        "gross_winners": 58,
+        "positive_gross_turned_net_loss": 4,
+        "median_hold_seconds": 354.039,
+        "max_hold_seconds": 3602.013,
+        "median_fill_delay_ms": 997.0,
+        "exit_reasons": {
+          "Persistent reversal": 59,
+          "Profit target": 39,
+          "Protective stop": 54,
+          "Protect net gain": 13,
+          "Maximum holding time": 1,
+          "Portfolio drawdown stop": 1
+        },
+        "never_positive_at_observed_marks": 69,
+        "positive_mark_then_loss": 44,
+        "net_without_fees_funding_or_slippage_same_book_fills": -2.019001407700011
+      }
+    },
+    "v3_by_symbol_agent": {
+      "PF_SOLUSD AI": {
+        "closed": 37,
+        "wins": 15,
+        "win_rate_pct": 40.54054054054054,
+        "net": -5.812931764761874,
+        "gross_after_spread_and_slippage": -2.0413697865040756,
+        "fees": 3.6991444386816545,
+        "funding": 0.07241753957614558,
+        "modeled_slippage_cost": 1.4796577530040709,
+        "profit_factor": 0.42457854151449254,
+        "mean_win": 0.2859406850649015,
+        "mean_loss": 0.4591837291243362,
+        "break_even_win_rate_at_observed_payoffs_pct": 61.625108556397166,
+        "mean_trade_net": -0.15710626391248309,
+        "notional_weighted_net_bps": -15.718481755179784,
+        "mean_net_bps": -15.71848173854685,
+        "gross_winners": 16,
+        "positive_gross_turned_net_loss": 1,
+        "median_hold_seconds": 367.0,
+        "max_hold_seconds": 2903.98,
+        "median_fill_delay_ms": 998.0,
+        "exit_reasons": {
+          "Profit target": 10,
+          "Protective stop": 19,
+          "Protect net gain": 5,
+          "Persistent reversal": 3
+        },
+        "never_positive_at_observed_marks": 14,
+        "positive_mark_then_loss": 8,
+        "net_without_fees_funding_or_slippage_same_book_fills": -0.5617120335000048
+      },
+      "PF_ETHUSD deterministic": {
+        "closed": 54,
+        "wins": 18,
+        "win_rate_pct": 33.333333333333336,
+        "net": -7.927157639194998,
+        "gross_after_spread_and_slippage": -3.168535799084801,
+        "fees": 4.696610959201648,
+        "funding": 0.06201088090854873,
+        "modeled_slippage_cost": 1.8786443320848059,
+        "profit_factor": 0.3204877114210067,
+        "mean_win": 0.20771078941960358,
+        "mean_loss": 0.32405421802077394,
+        "break_even_win_rate_at_observed_payoffs_pct": 60.93936484850548,
+        "mean_trade_net": -0.1467992155406481,
+        "notional_weighted_net_bps": -16.8811372701559,
+        "mean_net_bps": -16.321006533935286,
+        "gross_winners": 18,
+        "positive_gross_turned_net_loss": 0,
+        "median_hold_seconds": 382.99649999999997,
+        "max_hold_seconds": 1184.065,
+        "median_fill_delay_ms": 997.5,
+        "exit_reasons": {
+          "Persistent reversal": 21,
+          "Profit target": 13,
+          "Protective stop": 15,
+          "Protect net gain": 5
+        },
+        "never_positive_at_observed_marks": 21,
+        "positive_mark_then_loss": 15,
+        "net_without_fees_funding_or_slippage_same_book_fills": -1.289891466999995
+      },
+      "PF_SOLUSD deterministic": {
+        "closed": 64,
+        "wins": 21,
+        "win_rate_pct": 32.8125,
+        "net": -8.083027144891922,
+        "gross_after_spread_and_slippage": -1.9504634162453176,
+        "fees": 6.043216192181641,
+        "funding": 0.08934753646496271,
+        "modeled_slippage_cost": 2.417286495545297,
+        "profit_factor": 0.4375694552889336,
+        "mean_win": 0.2994558780580932,
+        "mean_loss": 0.33422326939795083,
+        "break_even_win_rate_at_observed_payoffs_pct": 52.74329615227471,
+        "mean_trade_net": -0.12629729913893628,
+        "notional_weighted_net_bps": -13.376357343605866,
+        "mean_net_bps": -14.336852838969296,
+        "gross_winners": 23,
+        "positive_gross_turned_net_loss": 2,
+        "median_hold_seconds": 334.557,
+        "max_hold_seconds": 2265.999,
+        "median_fill_delay_ms": 995.5,
+        "exit_reasons": {
+          "Persistent reversal": 18,
+          "Profit target": 16,
+          "Protective stop": 24,
+          "Protect net gain": 5,
+          "Portfolio drawdown stop": 1
+        },
+        "never_positive_at_observed_marks": 26,
+        "positive_mark_then_loss": 17,
+        "net_without_fees_funding_or_slippage_same_book_fills": 0.46682307929997946
+      },
+      "PF_XBTUSD deterministic": {
+        "closed": 49,
+        "wins": 15,
+        "win_rate_pct": 30.612244897959183,
+        "net": -7.739587940196342,
+        "gross_after_spread_and_slippage": -3.0446910082118523,
+        "fees": 4.621895090123302,
+        "funding": 0.07300184186118669,
+        "modeled_slippage_cost": 1.8487579882118519,
+        "profit_factor": 0.3223324157106638,
+        "mean_win": 0.24542220357048136,
+        "mean_loss": 0.33590944099275183,
+        "break_even_win_rate_at_observed_payoffs_pct": 57.782755185317285,
+        "mean_trade_net": -0.15795077428972126,
+        "notional_weighted_net_bps": -16.74679981918688,
+        "mean_net_bps": -16.39230039036987,
+        "gross_winners": 17,
+        "positive_gross_turned_net_loss": 2,
+        "median_hold_seconds": 337.042,
+        "max_hold_seconds": 3602.013,
+        "median_fill_delay_ms": 992.0,
+        "exit_reasons": {
+          "Persistent reversal": 20,
+          "Profit target": 10,
+          "Protective stop": 15,
+          "Maximum holding time": 1,
+          "Protect net gain": 3
+        },
+        "never_positive_at_observed_marks": 22,
+        "positive_mark_then_loss": 12,
+        "net_without_fees_funding_or_slippage_same_book_fills": -1.1959330200000005
+      },
+      "PF_XBTUSD AI": {
+        "closed": 47,
+        "wins": 19,
+        "win_rate_pct": 40.42553191489362,
+        "net": -5.7245662537148,
+        "gross_after_spread_and_slippage": -1.1356928869437977,
+        "fees": 4.505800350697271,
+        "funding": 0.08307301607373206,
+        "modeled_slippage_cost": 1.8023201669437974,
+        "profit_factor": 0.43819557270619863,
+        "mean_win": 0.23500213786461557,
+        "mean_loss": 0.36391453118366074,
+        "break_even_win_rate_at_observed_payoffs_pct": 60.76213102599871,
+        "mean_trade_net": -0.1217992819939319,
+        "notional_weighted_net_bps": -12.704900491612964,
+        "mean_net_bps": -14.337732366670764,
+        "gross_winners": 20,
+        "positive_gross_turned_net_loss": 1,
+        "median_hold_seconds": 459.99,
+        "max_hold_seconds": 3602.001,
+        "median_fill_delay_ms": 993.0,
+        "exit_reasons": {
+          "Persistent reversal": 3,
+          "Protective stop": 23,
+          "Profit target": 12,
+          "Maximum holding time": 2,
+          "Protect net gain": 6,
+          "Portfolio drawdown stop": 1
+        },
+        "never_positive_at_observed_marks": 20,
+        "positive_mark_then_loss": 8,
+        "net_without_fees_funding_or_slippage_same_book_fills": 0.6666272799999997
+      },
+      "PF_ETHUSD AI": {
+        "closed": 42,
+        "wins": 15,
+        "win_rate_pct": 35.714285714285715,
+        "net": -5.335684822515589,
+        "gross_after_spread_and_slippage": -1.5604076708950883,
+        "fees": 3.694740705489138,
+        "funding": 0.08053644613136121,
+        "modeled_slippage_cost": 1.4778962788950993,
+        "profit_factor": 0.46994914181763875,
+        "mean_win": 0.31537860498258163,
+        "mean_loss": 0.3728282924909004,
+        "break_even_win_rate_at_observed_payoffs_pct": 54.17386746044145,
+        "mean_trade_net": -0.12704011482179972,
+        "notional_weighted_net_bps": -14.44506339929659,
+        "mean_net_bps": -17.416770026143737,
+        "gross_winners": 15,
+        "positive_gross_turned_net_loss": 0,
+        "median_hold_seconds": 532.5840000000001,
+        "max_hold_seconds": 3069.017,
+        "median_fill_delay_ms": 999.0,
+        "exit_reasons": {
+          "Profit target": 11,
+          "Persistent reversal": 3,
+          "Protective stop": 23,
+          "Portfolio drawdown stop": 1,
+          "Protect net gain": 4
+        },
+        "never_positive_at_observed_marks": 12,
+        "positive_mark_then_loss": 15,
+        "net_without_fees_funding_or_slippage_same_book_fills": -0.08251139199998891
+      }
+    },
+    "v3_by_side": {
+      "long": {
+        "closed": 158,
+        "wins": 66,
+        "win_rate_pct": 41.77215189873418,
+        "net": -18.3587983299208,
+        "gross_after_spread_and_slippage": -2.93605666597483,
+        "fees": 15.174385442568628,
+        "funding": 0.24835622137733188,
+        "modeled_slippage_cost": 6.0697543023748315,
+        "profit_factor": 0.49357480800152803,
+        "mean_win": 0.2711052947027805,
+        "mean_loss": 0.39404073674243795,
+        "break_even_win_rate_at_observed_payoffs_pct": 59.2412369786335,
+        "mean_trade_net": -0.11619492613873923,
+        "notional_weighted_net_bps": -12.09737453324928,
+        "mean_net_bps": -12.651156584393924,
+        "gross_winners": 69,
+        "positive_gross_turned_net_loss": 3,
+        "median_hold_seconds": 360.5195,
+        "max_hold_seconds": 3602.001,
+        "median_fill_delay_ms": 992.0,
+        "exit_reasons": {
+          "Profit target": 44,
+          "Persistent reversal": 32,
+          "Protective stop": 59,
+          "Protect net gain": 20,
+          "Maximum holding time": 2,
+          "Portfolio drawdown stop": 1
+        },
+        "never_positive_at_observed_marks": 60,
+        "positive_mark_then_loss": 32,
+        "net_without_fees_funding_or_slippage_same_book_fills": 3.1336976364000013
+      },
+      "short": {
+        "closed": 135,
+        "wins": 37,
+        "win_rate_pct": 27.40740740740741,
+        "net": -22.26415723535473,
+        "gross_after_spread_and_slippage": -9.965103901910101,
+        "fees": 12.087022293806022,
+        "funding": 0.21203103963860512,
+        "modeled_slippage_cost": 4.8348087123100925,
+        "profit_factor": 0.2946509832364513,
+        "mean_win": 0.2513670600563913,
+        "mean_loss": 0.3220891679330735,
+        "break_even_win_rate_at_observed_payoffs_pct": 56.16630393261519,
+        "mean_trade_net": -0.16491968322484984,
+        "notional_weighted_net_bps": -18.427482205861637,
+        "mean_net_bps": -19.186625925764595,
+        "gross_winners": 40,
+        "positive_gross_turned_net_loss": 3,
+        "median_hold_seconds": 451.036,
+        "max_hold_seconds": 3602.013,
+        "median_fill_delay_ms": 1001.0,
+        "exit_reasons": {
+          "Profit target": 28,
+          "Persistent reversal": 36,
+          "Protective stop": 60,
+          "Protect net gain": 8,
+          "Maximum holding time": 1,
+          "Portfolio drawdown stop": 2
+        },
+        "never_positive_at_observed_marks": 55,
+        "positive_mark_then_loss": 43,
+        "net_without_fees_funding_or_slippage_same_book_fills": -5.130295189600009
+      }
+    },
+    "v3_by_reason": {
+      "Profit target": {
+        "closed": 72,
+        "wins": 72,
+        "win_rate_pct": 100.0,
+        "net": 23.786213669378686,
+        "gross_after_spread_and_slippage": 30.862950940525078,
+        "fees": 6.930142550187067,
+        "funding": 0.146594720959319,
+        "modeled_slippage_cost": 2.772058365474924,
+        "profit_factor": null,
+        "mean_win": 0.33036407874137064,
+        "mean_loss": 0,
+        "break_even_win_rate_at_observed_payoffs_pct": 0.0,
+        "mean_trade_net": 0.33036407874137064,
+        "notional_weighted_net_bps": 34.343365033001966,
+        "mean_net_bps": 34.095990838811844,
+        "gross_winners": 72,
+        "positive_gross_turned_net_loss": 0,
+        "median_hold_seconds": 429.50350000000003,
+        "max_hold_seconds": 3369.087,
+        "median_fill_delay_ms": 993.5,
+        "exit_reasons": {
+          "Profit target": 72
+        },
+        "never_positive_at_observed_marks": 0,
+        "positive_mark_then_loss": 0,
+        "net_without_fees_funding_or_slippage_same_book_fills": 33.635009306
+      },
+      "Persistent reversal": {
+        "closed": 68,
+        "wins": 1,
+        "win_rate_pct": 1.4705882352941178,
+        "net": -16.630794460159397,
+        "gross_after_spread_and_slippage": -10.178502983740927,
+        "fees": 6.337533236451851,
+        "funding": 0.11475823996661806,
+        "modeled_slippage_cost": 2.5350129888409363,
+        "profit_factor": 0.01727963465291383,
+        "mean_win": 0.29242708545859863,
+        "mean_loss": 0.25258539620325365,
+        "break_even_win_rate_at_observed_payoffs_pct": 46.344882860860395,
+        "mean_trade_net": -0.24457050676704994,
+        "notional_weighted_net_bps": -26.23865940563227,
+        "mean_net_bps": -25.91612228703831,
+        "gross_winners": 6,
+        "positive_gross_turned_net_loss": 5,
+        "median_hold_seconds": 558.4255,
+        "max_hold_seconds": 1748.99,
+        "median_fill_delay_ms": 998.0,
+        "exit_reasons": {
+          "Persistent reversal": 68
+        },
+        "never_positive_at_observed_marks": 25,
+        "positive_mark_then_loss": 42,
+        "net_without_fees_funding_or_slippage_same_book_fills": -7.643489994899991
+      },
+      "Protective stop": {
+        "closed": 119,
+        "wins": 0,
+        "win_rate_pct": 0.0,
+        "net": -50.1242354098831,
+        "gross_after_spread_and_slippage": -39.128531437315345,
+        "fees": 10.859294732020942,
+        "funding": 0.13640924054679332,
+        "modeled_slippage_cost": 4.343716501415339,
+        "profit_factor": 0.0,
+        "mean_win": 0,
+        "mean_loss": 0.4212120622679252,
+        "break_even_win_rate_at_observed_payoffs_pct": 100.0,
+        "mean_trade_net": -0.4212120622679252,
+        "notional_weighted_net_bps": -46.15214389949327,
+        "mean_net_bps": -46.19359188704656,
+        "gross_winners": 0,
+        "positive_gross_turned_net_loss": 0,
+        "median_hold_seconds": 235.118,
+        "max_hold_seconds": 2913.998,
+        "median_fill_delay_ms": 997.0,
+        "exit_reasons": {
+          "Protective stop": 119
+        },
+        "never_positive_at_observed_marks": 89,
+        "positive_mark_then_loss": 30,
+        "net_without_fees_funding_or_slippage_same_book_fills": -34.78481493590001
+      },
+      "Protect net gain": {
+        "closed": 28,
+        "wins": 28,
+        "win_rate_pct": 100.0,
+        "net": 2.8055864931114027,
+        "gross_after_spread_and_slippage": 5.468955666080955,
+        "fees": 2.6321384591166685,
+        "funding": 0.031230713852883358,
+        "modeled_slippage_cost": 1.0528556445190242,
+        "profit_factor": null,
+        "mean_win": 0.10019951761112153,
+        "mean_loss": 0,
+        "break_even_win_rate_at_observed_payoffs_pct": 0.0,
+        "mean_trade_net": 0.10019951761112153,
+        "notional_weighted_net_bps": 10.665045113511251,
+        "mean_net_bps": 10.632595010424422,
+        "gross_winners": 28,
+        "positive_gross_turned_net_loss": 0,
+        "median_hold_seconds": 347.44399999999996,
+        "max_hold_seconds": 1298.902,
+        "median_fill_delay_ms": 992.0,
+        "exit_reasons": {
+          "Protect net gain": 28
+        },
+        "never_positive_at_observed_marks": 0,
+        "positive_mark_then_loss": 0,
+        "net_without_fees_funding_or_slippage_same_book_fills": 6.521811310599979
+      },
+      "Maximum holding time": {
+        "closed": 3,
+        "wins": 1,
+        "win_rate_pct": 33.333333333333336,
+        "net": -0.2702581394108651,
+        "gross_after_spread_and_slippage": 0.05930954200201648,
+        "fees": 0.299594052080283,
+        "funding": 0.029973629332598492,
+        "modeled_slippage_cost": 0.11983762799798355,
+        "profit_factor": 0.3930771109671896,
+        "mean_win": 0.1750342433522026,
+        "mean_loss": 0.22264619138153383,
+        "break_even_win_rate_at_observed_payoffs_pct": 55.98620699824086,
+        "mean_trade_net": -0.09008604647028835,
+        "notional_weighted_net_bps": -9.013134534464857,
+        "mean_net_bps": -9.013141879387346,
+        "gross_winners": 2,
+        "positive_gross_turned_net_loss": 1,
+        "median_hold_seconds": 3602.001,
+        "max_hold_seconds": 3602.013,
+        "median_fill_delay_ms": 1004.0,
+        "exit_reasons": {
+          "Maximum holding time": 3
+        },
+        "never_positive_at_observed_marks": 0,
+        "positive_mark_then_loss": 2,
+        "net_without_fees_funding_or_slippage_same_book_fills": 0.17914717000000002
+      },
+      "Portfolio drawdown stop": {
+        "closed": 3,
+        "wins": 1,
+        "win_rate_pct": 33.333333333333336,
+        "net": -0.18946771831228265,
+        "gross_after_spread_and_slippage": 0.014657704563283032,
+        "fees": 0.20270470651784092,
+        "funding": 0.0014207163577247626,
+        "modeled_slippage_cost": 0.08108188643671434,
+        "profit_factor": 0.41474784426548744,
+        "mean_win": 0.1342691811690936,
+        "mean_loss": 0.16186844974068812,
+        "break_even_win_rate_at_observed_payoffs_pct": 54.659871912732804,
+        "mean_trade_net": -0.06315590610409422,
+        "notional_weighted_net_bps": -9.357520109771313,
+        "mean_net_bps": -18.44268842782968,
+        "gross_winners": 1,
+        "positive_gross_turned_net_loss": 0,
+        "median_hold_seconds": 459.993,
+        "max_hold_seconds": 800.002,
+        "median_fill_delay_ms": 990.0,
+        "exit_reasons": {
+          "Portfolio drawdown stop": 3
+        },
+        "never_positive_at_observed_marks": 1,
+        "positive_mark_then_loss": 1,
+        "net_without_fees_funding_or_slippage_same_book_fills": 0.09573959099999738
+      }
+    },
+    "v3_by_intent_score": {
+      "below 0.50": {
+        "closed": 192,
+        "wins": 67,
+        "win_rate_pct": 34.895833333333336,
+        "net": -24.294941452234692,
+        "gross_after_spread_and_slippage": -6.026694454624949,
+        "fees": 17.951939497656067,
+        "funding": 0.316307499953702,
+        "modeled_slippage_cost": 7.180775845224949,
+        "profit_factor": 0.4268659636293247,
+        "mean_win": 0.2700700228580873,
+        "mean_loss": 0.3391170638698125,
+        "break_even_win_rate_at_observed_payoffs_pct": 55.667145817436364,
+        "mean_trade_net": -0.12653615339705568,
+        "notional_weighted_net_bps": -13.534663372497704,
+        "mean_net_bps": -14.102745448231529,
+        "gross_winners": 71,
+        "positive_gross_turned_net_loss": 4,
+        "median_hold_seconds": 424.9875,
+        "max_hold_seconds": 3601.99,
+        "median_fill_delay_ms": 995.0,
+        "exit_reasons": {
+          "Profit target": 54,
+          "Persistent reversal": 44,
+          "Protective stop": 78,
+          "Protect net gain": 12,
+          "Portfolio drawdown stop": 3,
+          "Maximum holding time": 1
+        },
+        "never_positive_at_observed_marks": 79,
+        "positive_mark_then_loss": 46,
+        "net_without_fees_funding_or_slippage_same_book_fills": 1.1540813906
+      },
+      "0.50 or higher": {
+        "closed": 101,
+        "wins": 36,
+        "win_rate_pct": 35.64356435643565,
+        "net": -16.32801411304082,
+        "gross_after_spread_and_slippage": -6.874466113259984,
+        "fees": 9.309468238718589,
+        "funding": 0.14407976106223508,
+        "modeled_slippage_cost": 3.7237871694599765,
+        "profit_factor": 0.35784369579983255,
+        "mean_win": 0.2527455316938372,
+        "mean_loss": 0.39118235775413773,
+        "break_even_win_rate_at_observed_payoffs_pct": 60.74940442313962,
+        "mean_trade_net": -0.16166350606971108,
+        "notional_weighted_net_bps": -17.542423177459796,
+        "mean_net_bps": -18.627228853980263,
+        "gross_winners": 38,
+        "positive_gross_turned_net_loss": 2,
+        "median_hold_seconds": 350.043,
+        "max_hold_seconds": 3602.013,
+        "median_fill_delay_ms": 998.0,
+        "exit_reasons": {
+          "Persistent reversal": 24,
+          "Protective stop": 41,
+          "Profit target": 18,
+          "Maximum holding time": 2,
+          "Protect net gain": 16
+        },
+        "never_positive_at_observed_marks": 36,
+        "positive_mark_then_loss": 29,
+        "net_without_fees_funding_or_slippage_same_book_fills": -3.150678943800007
+      }
+    },
+    "same_symbol_pairs": 290,
+    "median_reentry_s": 31.9785,
+    "within_90s": {
+      "closed": 268,
+      "wins": 92,
+      "win_rate_pct": 34.32835820895522,
+      "net": -39.81433011947827,
+      "gross_after_spread_and_slippage": -14.547570615244553,
+      "fees": 24.857139713085186,
+      "funding": 0.4096197911485184,
+      "modeled_slippage_cost": 9.942855701044547,
+      "profit_factor": 0.3762277602311391,
+      "mean_win": 0.2610215593014377,
+      "mean_loss": 0.36266087258642354,
+      "break_even_win_rate_at_observed_payoffs_pct": 58.1483226148705,
+      "mean_trade_net": -0.14856093328163533,
+      "notional_weighted_net_bps": -16.01961157479927,
+      "mean_net_bps": -16.775935456467064,
+      "gross_winners": 97,
+      "positive_gross_turned_net_loss": 5,
+      "median_hold_seconds": 376.5165,
+      "max_hold_seconds": 3602.013,
+      "median_fill_delay_ms": 996.0,
+      "exit_reasons": {
+        "Persistent reversal": 59,
+        "Protective stop": 114,
+        "Profit target": 62,
+        "Protect net gain": 27,
+        "Maximum holding time": 3,
+        "Portfolio drawdown stop": 3
+      },
+      "never_positive_at_observed_marks": 107,
+      "positive_mark_then_loss": 69,
+      "net_without_fees_funding_or_slippage_same_book_fills": -4.604714914200006
+    },
+    "opposite_within_90s": {
+      "closed": 153,
+      "wins": 46,
+      "win_rate_pct": 30.065359477124183,
+      "net": -27.00503584677367,
+      "gross_after_spread_and_slippage": -12.632468064781834,
+      "fees": 14.163019131431819,
+      "funding": 0.20954865056000943,
+      "modeled_slippage_cost": 5.6652073738818345,
+      "profit_factor": 0.31449002876909515,
+      "mean_win": 0.2693270848420676,
+      "mean_loss": 0.3681689883131663,
+      "break_even_win_rate_at_observed_payoffs_pct": 57.75235390720831,
+      "mean_trade_net": -0.17650350226649458,
+      "notional_weighted_net_bps": -19.069764464411197,
+      "mean_net_bps": -19.205914988723105,
+      "gross_winners": 50,
+      "positive_gross_turned_net_loss": 4,
+      "median_hold_seconds": 318.158,
+      "max_hold_seconds": 3602.013,
+      "median_fill_delay_ms": 998.0,
+      "exit_reasons": {
+        "Profit target": 35,
+        "Protective stop": 77,
+        "Persistent reversal": 28,
+        "Protect net gain": 10,
+        "Maximum holding time": 2,
+        "Portfolio drawdown stop": 1
+      },
+      "never_positive_at_observed_marks": 71,
+      "positive_mark_then_loss": 36,
+      "net_without_fees_funding_or_slippage_same_book_fills": -6.9672606909
+    },
+    "open_crypto": [
+      {
+        "symbol": "PF_XBTUSD",
+        "marked_net": -0.10991024280559386
+      },
+      {
+        "symbol": "PF_ETHUSD",
+        "marked_net": 0.04939232945551145
+      },
+      {
+        "symbol": "PF_SOLUSD",
+        "marked_net": -0.14141349391227603
+      }
+    ],
+    "ai_policies_expired_at_snapshot": [
+      "PF_XBTUSD",
+      "PF_ETHUSD",
+      "PF_SOLUSD"
+    ]
+  },
+  "replay": {
+    "development": {
+      "samples": 96712,
+      "matching_features": 96238,
+      "start_utc": "2026-12-22T06:13:05.048000+00:00",
+      "end_exclusive_utc": "2026-12-22T20:00:00+00:00",
+      "slippage_bps_per_side": 2,
+      "cases": {
+        "v3": {
+          "marked_net": -32.63475201770416,
+          "drawdown_pct": 0.3335240336451213,
+          "closed": 196,
+          "wins": 48,
+          "closed_net": -32.141502088583366,
+          "gains": 11.747343264796015,
+          "losses": 43.88884535337938,
+          "win_rate_pct": 24.489795918367346,
+          "mean_net": -0.16398725555399676,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 64,
+              "wins": 15,
+              "net": -10.236587527766444,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 69,
+              "wins": 19,
+              "net": -9.543561117936042,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 63,
+              "wins": 14,
+              "net": -12.361353442880876,
+              "open": true
+            }
+          ]
+        },
+        "recheck": {
+          "marked_net": -32.117293897779746,
+          "drawdown_pct": 0.32804739949310296,
+          "closed": 190,
+          "wins": 48,
+          "closed_net": -31.678060268702346,
+          "gains": 10.800193030658683,
+          "losses": 42.478253299361036,
+          "win_rate_pct": 25.263157894736842,
+          "mean_net": -0.16672663299317025,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 59,
+              "wins": 17,
+              "net": -7.942507950166107,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 66,
+              "wins": 17,
+              "net": -9.642324550021602,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 65,
+              "wins": 14,
+              "net": -14.09322776851464,
+              "open": true
+            }
+          ]
+        },
+        "range": {
+          "marked_net": -23.75882350318352,
+          "drawdown_pct": 0.2437323611582072,
+          "closed": 152,
+          "wins": 45,
+          "closed_net": -23.630843395878593,
+          "gains": 9.694672897729482,
+          "losses": 33.32551629360807,
+          "win_rate_pct": 29.605263157894736,
+          "mean_net": -0.15546607497288548,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 44,
+              "wins": 13,
+              "net": -5.650757395603179,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 59,
+              "wins": 16,
+              "net": -8.462203767688797,
+              "open": false
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 49,
+              "wins": 16,
+              "net": -9.517882232586617,
+              "open": true
+            }
+          ]
+        },
+        "trend": {
+          "marked_net": -13.553200606722385,
+          "drawdown_pct": 0.14698676889527137,
+          "closed": 105,
+          "wins": 32,
+          "closed_net": -12.966832658525313,
+          "gains": 7.46877891166393,
+          "losses": 20.435611570189245,
+          "win_rate_pct": 30.476190476190474,
+          "mean_net": -0.12349364436690774,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 28,
+              "wins": 7,
+              "net": -3.6071687795650385,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 44,
+              "wins": 14,
+              "net": -5.6329832870971845,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 33,
+              "wins": 11,
+              "net": -3.7266805918630896,
+              "open": true
+            }
+          ]
+        },
+        "countertrend": {
+          "marked_net": -15.13354052313116,
+          "drawdown_pct": 0.15323926473141675,
+          "closed": 87,
+          "wins": 23,
+          "closed_net": -14.914725492652103,
+          "gains": 5.099333300144764,
+          "losses": 20.014058792796867,
+          "win_rate_pct": 26.436781609195403,
+          "mean_net": -0.171433626352323,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 27,
+              "wins": 9,
+              "net": -3.6929662328194786,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 35,
+              "wins": 6,
+              "net": -6.707808382768752,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 25,
+              "wins": 8,
+              "net": -4.513950877063873,
+              "open": true
+            }
+          ]
+        },
+        "cooldown": {
+          "marked_net": -24.82284285147034,
+          "drawdown_pct": 0.26311242204311114,
+          "closed": 137,
+          "wins": 35,
+          "closed_net": -24.476472714761478,
+          "gains": 7.777320175049864,
+          "losses": 32.253792889811336,
+          "win_rate_pct": 25.547445255474454,
+          "mean_net": -0.17866038477928087,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 47,
+              "wins": 12,
+              "net": -7.54118878425825,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 48,
+              "wins": 13,
+              "net": -8.640144967251418,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 42,
+              "wins": 10,
+              "net": -8.29513896325181,
+              "open": true
+            }
+          ]
+        },
+        "early_lock": {
+          "marked_net": -30.943285232748167,
+          "drawdown_pct": 0.3168833510476597,
+          "closed": 243,
+          "wins": 114,
+          "closed_net": -30.22075836308842,
+          "gains": 10.282861820877947,
+          "losses": 40.50362018396636,
+          "win_rate_pct": 46.91358024691358,
+          "mean_net": -0.1243652607534503,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 74,
+              "wins": 36,
+              "net": -8.567769357645325,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 83,
+              "wins": 41,
+              "net": -7.4416259635620845,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 86,
+              "wins": 37,
+              "net": -14.211363041881011,
+              "open": true
+            }
+          ]
+        },
+        "patient": {
+          "marked_net": -18.76454698596899,
+          "drawdown_pct": 0.1957612734655555,
+          "closed": 115,
+          "wins": 50,
+          "closed_net": -18.097284247890254,
+          "gains": 10.539344277356818,
+          "losses": 28.63662852524707,
+          "win_rate_pct": 43.47826086956522,
+          "mean_net": -0.15736768911208918,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 34,
+              "wins": 14,
+              "net": -4.958297188415139,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 39,
+              "wins": 18,
+              "net": -5.91208420437497,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 42,
+              "wins": 18,
+              "net": -7.226902855100146,
+              "open": true
+            }
+          ]
+        },
+        "runner": {
+          "marked_net": -30.808202518968756,
+          "drawdown_pct": 0.3170505530671632,
+          "closed": 186,
+          "wins": 49,
+          "closed_net": -30.112494749143174,
+          "gains": 10.29193511127636,
+          "losses": 40.40442986041953,
+          "win_rate_pct": 26.344086021505376,
+          "mean_net": -0.16189513305990955,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 60,
+              "wins": 17,
+              "net": -9.265718656438409,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 64,
+              "wins": 16,
+              "net": -8.971780230845752,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 62,
+              "wins": 16,
+              "net": -11.874995861859013,
+              "open": true
+            }
+          ]
+        },
+        "trend_lock": {
+          "marked_net": -17.128281037565102,
+          "drawdown_pct": 0.1789275688436903,
+          "closed": 127,
+          "wins": 57,
+          "closed_net": -16.559123007612445,
+          "gains": 4.527013607762021,
+          "losses": 21.08613661537447,
+          "win_rate_pct": 44.881889763779526,
+          "mean_net": -0.13038679533553107,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 36,
+              "wins": 15,
+              "net": -4.85825177688835,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 51,
+              "wins": 22,
+              "net": -5.843367937301177,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 40,
+              "wins": 20,
+              "net": -5.857503293422919,
+              "open": true
+            }
+          ]
+        },
+        "trend_patient": {
+          "marked_net": -12.48981467986414,
+          "drawdown_pct": 0.14424000943452003,
+          "closed": 84,
+          "wins": 37,
+          "closed_net": -11.819230579377608,
+          "gains": 7.610927622362821,
+          "losses": 19.430158201740433,
+          "win_rate_pct": 44.04761904761905,
+          "mean_net": -0.14070512594497153,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 24,
+              "wins": 9,
+              "net": -4.162266672577012,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 33,
+              "wins": 15,
+              "net": -4.774914992397449,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 27,
+              "wins": 13,
+              "net": -2.8820489144031485,
+              "open": true
+            }
+          ]
+        },
+        "combined": {
+          "marked_net": -17.164750970208843,
+          "drawdown_pct": 0.18294825385343802,
+          "closed": 118,
+          "wins": 61,
+          "closed_net": -16.563946379146753,
+          "gains": 4.84178812052278,
+          "losses": 21.405734499669535,
+          "win_rate_pct": 51.69491525423729,
+          "mean_net": -0.14037242694192165,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 35,
+              "wins": 18,
+              "net": -5.105156753221568,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 45,
+              "wins": 23,
+              "net": -5.356003171281623,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 38,
+              "wins": 20,
+              "net": -6.102786454643563,
+              "open": true
+            }
+          ]
+        },
+        "selective": {
+          "marked_net": -9.11258052350422,
+          "drawdown_pct": 0.1009706466225002,
+          "closed": 59,
+          "wins": 23,
+          "closed_net": -8.994749286034141,
+          "gains": 5.488055123256495,
+          "losses": 14.482804409290635,
+          "win_rate_pct": 38.983050847457626,
+          "mean_net": -0.15245337772939221,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 16,
+              "wins": 5,
+              "net": -3.240981317863317,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 24,
+              "wins": 11,
+              "net": -1.9945876340680206,
+              "open": false
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 19,
+              "wins": 7,
+              "net": -3.7591803341028025,
+              "open": true
+            }
+          ]
+        }
+      }
+    },
+    "development_stress": {
+      "samples": 96712,
+      "start_utc": "2026-12-22T06:13:05.048000+00:00",
+      "end_exclusive_utc": "2026-12-22T20:00:00+00:00",
+      "slippage_bps_per_side": 3,
+      "cases": {
+        "v3": {
+          "marked_net": -25.287399113800348,
+          "drawdown_pct": 0.26433259974061984,
+          "closed": 154,
+          "wins": 38,
+          "closed_net": -24.357790088417033,
+          "gains": 10.784892213679097,
+          "losses": 35.142682302096134,
+          "win_rate_pct": 24.675324675324674,
+          "mean_net": -0.15816746810660412,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 50,
+              "wins": 12,
+              "net": -7.176668041803192,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 50,
+              "wins": 13,
+              "net": -6.084453061504677,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 54,
+              "wins": 13,
+              "net": -11.096668985109165,
+              "open": true
+            }
+          ]
+        },
+        "recheck": {
+          "marked_net": -24.46469570032059,
+          "drawdown_pct": 0.25632865250888326,
+          "closed": 148,
+          "wins": 42,
+          "closed_net": -23.56130707836491,
+          "gains": 9.251734855759604,
+          "losses": 32.81304193412451,
+          "win_rate_pct": 28.37837837837838,
+          "mean_net": -0.1591980207997629,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 48,
+              "wins": 11,
+              "net": -8.937222872051747,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 50,
+              "wins": 15,
+              "net": -5.747943685363941,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 50,
+              "wins": 16,
+              "net": -8.876140520949221,
+              "open": true
+            }
+          ]
+        },
+        "range": {
+          "marked_net": -20.647797145433287,
+          "drawdown_pct": 0.21484198196762994,
+          "closed": 110,
+          "wins": 26,
+          "closed_net": -19.852247091572494,
+          "gains": 6.270489187994117,
+          "losses": 26.12273627956661,
+          "win_rate_pct": 23.636363636363637,
+          "mean_net": -0.18047497355974995,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 32,
+              "wins": 7,
+              "net": -4.658133770338258,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 42,
+              "wins": 12,
+              "net": -6.262487050750816,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 36,
+              "wins": 7,
+              "net": -8.931626270483418,
+              "open": true
+            }
+          ]
+        },
+        "trend": {
+          "marked_net": -13.220301250166813,
+          "drawdown_pct": 0.14925253339911226,
+          "closed": 84,
+          "wins": 27,
+          "closed_net": -12.470523033753096,
+          "gains": 6.747991884722291,
+          "losses": 19.218514918475385,
+          "win_rate_pct": 32.142857142857146,
+          "mean_net": -0.1484586075446797,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 24,
+              "wins": 7,
+              "net": -4.169929206125264,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 30,
+              "wins": 12,
+              "net": -2.443928642248607,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 30,
+              "wins": 8,
+              "net": -5.856665185379224,
+              "open": true
+            }
+          ]
+        },
+        "countertrend": {
+          "marked_net": -13.191785670604077,
+          "drawdown_pct": 0.13335745921601838,
+          "closed": 63,
+          "wins": 15,
+          "closed_net": -12.96053581744367,
+          "gains": 3.7588430035402314,
+          "losses": 16.719378820983902,
+          "win_rate_pct": 23.80952380952381,
+          "mean_net": -0.20572279075307412,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 19,
+              "wins": 5,
+              "net": -2.8668630989948847,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 27,
+              "wins": 5,
+              "net": -6.073599327083862,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 17,
+              "wins": 5,
+              "net": -4.0200733913649245,
+              "open": true
+            }
+          ]
+        },
+        "cooldown": {
+          "marked_net": -25.07947889256684,
+          "drawdown_pct": 0.262760231962814,
+          "closed": 118,
+          "wins": 24,
+          "closed_net": -24.65206839328067,
+          "gains": 7.549543799447068,
+          "losses": 32.20161219272774,
+          "win_rate_pct": 20.338983050847457,
+          "mean_net": -0.2089158338413616,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 37,
+              "wins": 7,
+              "net": -7.540308024089649,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 43,
+              "wins": 9,
+              "net": -8.825647650264504,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 38,
+              "wins": 8,
+              "net": -8.286112718926514,
+              "open": true
+            }
+          ]
+        },
+        "early_lock": {
+          "marked_net": -34.79355877611488,
+          "drawdown_pct": 0.35202398385050254,
+          "closed": 198,
+          "wins": 85,
+          "closed_net": -34.0663671930824,
+          "gains": 6.561007279192337,
+          "losses": 40.62737447227474,
+          "win_rate_pct": 42.92929292929293,
+          "mean_net": -0.17205235956102222,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 62,
+              "wins": 30,
+              "net": -7.79309478350417,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 69,
+              "wins": 30,
+              "net": -12.387270955398408,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 67,
+              "wins": 25,
+              "net": -13.886001454179823,
+              "open": true
+            }
+          ]
+        },
+        "patient": {
+          "marked_net": -20.4231866721002,
+          "drawdown_pct": 0.21255592922454108,
+          "closed": 98,
+          "wins": 33,
+          "closed_net": -19.667329516774238,
+          "gains": 8.694521647340128,
+          "losses": 28.361851164114363,
+          "win_rate_pct": 33.673469387755105,
+          "mean_net": -0.20068703588545142,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 27,
+              "wins": 10,
+              "net": -4.595124079849429,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 35,
+              "wins": 11,
+              "net": -8.050141760194204,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 36,
+              "wins": 12,
+              "net": -7.022063676730604,
+              "open": true
+            }
+          ]
+        },
+        "runner": {
+          "marked_net": -27.792262707118425,
+          "drawdown_pct": 0.28643337656069323,
+          "closed": 150,
+          "wins": 34,
+          "closed_net": -27.054167125817,
+          "gains": 8.224984201064697,
+          "losses": 35.2791513268817,
+          "win_rate_pct": 22.666666666666668,
+          "mean_net": -0.18036111417211334,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 52,
+              "wins": 10,
+              "net": -9.231463312837263,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 50,
+              "wins": 12,
+              "net": -7.6107694338861105,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 48,
+              "wins": 12,
+              "net": -10.211934379093623,
+              "open": true
+            }
+          ]
+        },
+        "trend_lock": {
+          "marked_net": -14.467704572960429,
+          "drawdown_pct": 0.15506415489571346,
+          "closed": 98,
+          "wins": 47,
+          "closed_net": -13.717926356557518,
+          "gains": 5.097373693379261,
+          "losses": 18.815300049936777,
+          "win_rate_pct": 47.95918367346939,
+          "mean_net": -0.1399788403730359,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 28,
+              "wins": 13,
+              "net": -4.22313602376272,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 37,
+              "wins": 18,
+              "net": -4.362572226237413,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 33,
+              "wins": 16,
+              "net": -5.132218106557385,
+              "open": true
+            }
+          ]
+        },
+        "trend_patient": {
+          "marked_net": -12.63177325487959,
+          "drawdown_pct": 0.13794383125022283,
+          "closed": 72,
+          "wins": 29,
+          "closed_net": -12.394677848971861,
+          "gains": 5.929513727627541,
+          "losses": 18.3241915765994,
+          "win_rate_pct": 40.27777777777778,
+          "mean_net": -0.17214830345794252,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 22,
+              "wins": 8,
+              "net": -4.9233923481294575,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 26,
+              "wins": 12,
+              "net": -3.570432689514619,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 24,
+              "wins": 9,
+              "net": -3.900852811327786,
+              "open": true
+            }
+          ]
+        },
+        "combined": {
+          "marked_net": -13.630205079705775,
+          "drawdown_pct": 0.14668930903794644,
+          "closed": 92,
+          "wins": 49,
+          "closed_net": -12.880426863301633,
+          "gains": 5.173450732380798,
+          "losses": 18.05387759568243,
+          "win_rate_pct": 53.26086956521739,
+          "mean_net": -0.140004639818496,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 27,
+              "wins": 14,
+              "net": -3.7571385536635464,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 34,
+              "wins": 17,
+              "net": -5.295266908036663,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 31,
+              "wins": 18,
+              "net": -3.828021401601424,
+              "open": true
+            }
+          ]
+        },
+        "selective": {
+          "marked_net": -9.612756774660738,
+          "drawdown_pct": 0.10399603026561058,
+          "closed": 44,
+          "wins": 16,
+          "closed_net": -9.347777807347349,
+          "gains": 3.122093614447909,
+          "losses": 12.469871421795256,
+          "win_rate_pct": 36.36363636363637,
+          "mean_net": -0.21244949562153065,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 12,
+              "wins": 4,
+              "net": -2.8644763697279187,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 17,
+              "wins": 9,
+              "net": -1.900820194608901,
+              "open": false
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 15,
+              "wins": 3,
+              "net": -4.582481243010528,
+              "open": true
+            }
+          ]
+        }
+      }
+    },
+    "later": {
+      "samples": 40935,
+      "matching_features": 40490,
+      "start_utc": "2026-12-22T20:00:00+00:00",
+      "end_exclusive_utc": "2026-12-23T02:00:12.956000+00:00",
+      "slippage_bps_per_side": 2,
+      "cases": {
+        "v3": {
+          "marked_net": -34.52264330343496,
+          "drawdown_pct": 0.2973957863175019,
+          "closed": 188,
+          "wins": 61,
+          "closed_net": -34.22261346051604,
+          "gains": 15.089835116843734,
+          "losses": 49.312448577359774,
+          "win_rate_pct": 32.4468085106383,
+          "mean_net": -0.1820351779814683,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 63,
+              "wins": 21,
+              "net": -9.357628676804266,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 61,
+              "wins": 18,
+              "net": -13.250233151535726,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 64,
+              "wins": 22,
+              "net": -11.614751632176047,
+              "open": true
+            }
+          ]
+        },
+        "recheck": {
+          "marked_net": -28.94631769793159,
+          "drawdown_pct": 0.24625220285979593,
+          "closed": 184,
+          "wins": 67,
+          "closed_net": -28.680211730234603,
+          "gains": 16.56740257083968,
+          "losses": 45.24761430107427,
+          "win_rate_pct": 36.41304347826087,
+          "mean_net": -0.15587071592518806,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 67,
+              "wins": 22,
+              "net": -10.008601593323274,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 57,
+              "wins": 22,
+              "net": -9.272470827046101,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 60,
+              "wins": 23,
+              "net": -9.399139309865225,
+              "open": true
+            }
+          ]
+        },
+        "range": {
+          "marked_net": -28.95672952013956,
+          "drawdown_pct": 0.25785771569377425,
+          "closed": 181,
+          "wins": 63,
+          "closed_net": -28.843855634944774,
+          "gains": 16.28295441966215,
+          "losses": 45.12681005460692,
+          "win_rate_pct": 34.806629834254146,
+          "mean_net": -0.15935831842510925,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 63,
+              "wins": 21,
+              "net": -9.176509357124795,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 57,
+              "wins": 21,
+              "net": -9.216000973210376,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 61,
+              "wins": 21,
+              "net": -10.451345304609603,
+              "open": true
+            }
+          ]
+        },
+        "trend": {
+          "marked_net": -14.651169619310167,
+          "drawdown_pct": 0.11383377098979955,
+          "closed": 141,
+          "wins": 64,
+          "closed_net": -14.504244141749766,
+          "gains": 16.660145174611586,
+          "losses": 31.16438931636135,
+          "win_rate_pct": 45.39007092198582,
+          "mean_net": -0.10286697972872175,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 47,
+              "wins": 21,
+              "net": -4.0718689238911585,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 47,
+              "wins": 18,
+              "net": -7.152369140589285,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 47,
+              "wins": 25,
+              "net": -3.2800060772693214,
+              "open": false
+            }
+          ]
+        },
+        "countertrend": {
+          "marked_net": -20.556820833191523,
+          "drawdown_pct": 0.16261309628001983,
+          "closed": 109,
+          "wins": 29,
+          "closed_net": -20.55682083319716,
+          "gains": 8.611202421228018,
+          "losses": 29.168023254425172,
+          "win_rate_pct": 26.605504587155963,
+          "mean_net": -0.18859468654309322,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 37,
+              "wins": 12,
+              "net": -6.816875742938476,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 33,
+              "wins": 9,
+              "net": -5.906876666812908,
+              "open": false
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 39,
+              "wins": 8,
+              "net": -7.833068423445776,
+              "open": false
+            }
+          ]
+        },
+        "cooldown": {
+          "marked_net": -14.547073844889383,
+          "drawdown_pct": 0.1366104054526113,
+          "closed": 103,
+          "wins": 39,
+          "closed_net": -13.97995672794692,
+          "gains": 9.523711952896573,
+          "losses": 23.50366868084349,
+          "win_rate_pct": 37.86407766990291,
+          "mean_net": -0.13572773522278564,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 33,
+              "wins": 14,
+              "net": -5.4017863242878175,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 35,
+              "wins": 13,
+              "net": -4.355881936159513,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 35,
+              "wins": 12,
+              "net": -4.22228846749959,
+              "open": true
+            }
+          ]
+        },
+        "early_lock": {
+          "marked_net": -31.13347827385587,
+          "drawdown_pct": 0.2598765524550254,
+          "closed": 241,
+          "wins": 118,
+          "closed_net": -30.771375794819377,
+          "gains": 14.709149570162317,
+          "losses": 45.4805253649817,
+          "win_rate_pct": 48.96265560165975,
+          "mean_net": -0.12768205723991444,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 82,
+              "wins": 43,
+              "net": -6.544973065529073,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 79,
+              "wins": 36,
+              "net": -12.314942005280272,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 80,
+              "wins": 39,
+              "net": -11.911460724010032,
+              "open": true
+            }
+          ]
+        },
+        "patient": {
+          "marked_net": -22.52298216174313,
+          "drawdown_pct": 0.2081056403237494,
+          "closed": 150,
+          "wins": 57,
+          "closed_net": -22.32823268397232,
+          "gains": 18.155088860876397,
+          "losses": 40.48332154484872,
+          "win_rate_pct": 38.0,
+          "mean_net": -0.14885488455981546,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 51,
+              "wins": 21,
+              "net": -5.762668220974494,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 46,
+              "wins": 15,
+              "net": -7.068065498573938,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 53,
+              "wins": 21,
+              "net": -9.497498964423887,
+              "open": true
+            }
+          ]
+        },
+        "runner": {
+          "marked_net": -32.873709840818265,
+          "drawdown_pct": 0.2624396066153531,
+          "closed": 186,
+          "wins": 59,
+          "closed_net": -32.505898658371436,
+          "gains": 16.268505058378082,
+          "losses": 48.77440371674952,
+          "win_rate_pct": 31.72043010752688,
+          "mean_net": -0.17476289601274966,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 66,
+              "wins": 20,
+              "net": -11.402726924374111,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 55,
+              "wins": 19,
+              "net": -8.541347810040183,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 65,
+              "wins": 20,
+              "net": -12.561823923957144,
+              "open": true
+            }
+          ]
+        },
+        "trend_lock": {
+          "marked_net": -19.490734826951666,
+          "drawdown_pct": 0.14180152353305256,
+          "closed": 181,
+          "wins": 93,
+          "closed_net": -19.343809349388852,
+          "gains": 13.428163481590659,
+          "losses": 32.771972830979514,
+          "win_rate_pct": 51.38121546961326,
+          "mean_net": -0.10687187485850194,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 62,
+              "wins": 30,
+              "net": -5.066346373224942,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 59,
+              "wins": 29,
+              "net": -8.947156631621208,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 60,
+              "wins": 34,
+              "net": -5.330306344542703,
+              "open": false
+            }
+          ]
+        },
+        "trend_patient": {
+          "marked_net": -7.360680018364292,
+          "drawdown_pct": 0.07847723742922816,
+          "closed": 116,
+          "wins": 58,
+          "closed_net": -7.213754540794507,
+          "gains": 16.794598181792473,
+          "losses": 24.008352722586977,
+          "win_rate_pct": 50.0,
+          "mean_net": -0.06218753914478023,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 41,
+              "wins": 19,
+              "net": -2.7468240283259657,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 37,
+              "wins": 15,
+              "net": -5.383237343491438,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 38,
+              "wins": 24,
+              "net": 0.9163068310228983,
+              "open": false
+            }
+          ]
+        },
+        "combined": {
+          "marked_net": -13.416326714213938,
+          "drawdown_pct": 0.09298844324403416,
+          "closed": 155,
+          "wins": 82,
+          "closed_net": -13.269401236642254,
+          "gains": 13.153920469977407,
+          "losses": 26.42332170661966,
+          "win_rate_pct": 52.903225806451616,
+          "mean_net": -0.08560904023640165,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 52,
+              "wins": 28,
+              "net": -3.2447194882200714,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 49,
+              "wins": 23,
+              "net": -6.0401433503055175,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 54,
+              "wins": 31,
+              "net": -3.9845383981166655,
+              "open": false
+            }
+          ]
+        },
+        "selective": {
+          "marked_net": -2.810185958040165,
+          "drawdown_pct": 0.04185100687159471,
+          "closed": 70,
+          "wins": 41,
+          "closed_net": -2.810185958047093,
+          "gains": 9.767305146583645,
+          "losses": 12.577491104630738,
+          "win_rate_pct": 58.57142857142857,
+          "mean_net": -0.040145513686387045,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 23,
+              "wins": 13,
+              "net": -1.2149598029687858,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 24,
+              "wins": 14,
+              "net": -1.3625243270306688,
+              "open": false
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 23,
+              "wins": 14,
+              "net": -0.23270182804763823,
+              "open": false
+            }
+          ]
+        }
+      }
+    },
+    "later_stress": {
+      "samples": 40935,
+      "start_utc": "2026-12-22T20:00:00+00:00",
+      "end_exclusive_utc": "2026-12-23T02:00:12.956000+00:00",
+      "slippage_bps_per_side": 3,
+      "cases": {
+        "v3": {
+          "marked_net": -27.164226816812516,
+          "drawdown_pct": 0.2293608196988898,
+          "closed": 161,
+          "wins": 57,
+          "closed_net": -26.666005403079126,
+          "gains": 17.107905747812534,
+          "losses": 43.773911150891664,
+          "win_rate_pct": 35.40372670807454,
+          "mean_net": -0.16562736275204426,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 55,
+              "wins": 22,
+              "net": -8.489376832676646,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 52,
+              "wins": 15,
+              "net": -11.500507931161495,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 54,
+              "wins": 20,
+              "net": -6.6761206392409855,
+              "open": true
+            }
+          ]
+        },
+        "recheck": {
+          "marked_net": -30.22821698556072,
+          "drawdown_pct": 0.25111263148915547,
+          "closed": 166,
+          "wins": 56,
+          "closed_net": -29.919554371966285,
+          "gains": 16.40857209889968,
+          "losses": 46.32812647086597,
+          "win_rate_pct": 33.734939759036145,
+          "mean_net": -0.18023827934919448,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 54,
+              "wins": 22,
+              "net": -7.442435278902195,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 54,
+              "wins": 16,
+              "net": -11.861533239101556,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 58,
+              "wins": 18,
+              "net": -10.615585853962537,
+              "open": true
+            }
+          ]
+        },
+        "range": {
+          "marked_net": -25.93439934402886,
+          "drawdown_pct": 0.2372191569721719,
+          "closed": 152,
+          "wins": 53,
+          "closed_net": -25.577771396889,
+          "gains": 17.469307328354997,
+          "losses": 43.04707872524399,
+          "win_rate_pct": 34.86842105263158,
+          "mean_net": -0.16827481182163814,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 49,
+              "wins": 22,
+              "net": -5.931947542214639,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 45,
+              "wins": 13,
+              "net": -9.063556089762363,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 58,
+              "wins": 18,
+              "net": -10.582267764911997,
+              "open": true
+            }
+          ]
+        },
+        "trend": {
+          "marked_net": -9.267749037893736,
+          "drawdown_pct": 0.10744389049583486,
+          "closed": 119,
+          "wins": 56,
+          "closed_net": -9.107418749226449,
+          "gains": 16.888289990595407,
+          "losses": 25.99570873982186,
+          "win_rate_pct": 47.05882352941177,
+          "mean_net": -0.07653293066576848,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 38,
+              "wins": 20,
+              "net": -1.1864341653043655,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 42,
+              "wins": 16,
+              "net": -5.071314982596012,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 39,
+              "wins": 20,
+              "net": -2.849669601326072,
+              "open": false
+            }
+          ]
+        },
+        "countertrend": {
+          "marked_net": -21.801727810783632,
+          "drawdown_pct": 0.1807193885873312,
+          "closed": 96,
+          "wins": 26,
+          "closed_net": -21.815512091127278,
+          "gains": 6.373315332241668,
+          "losses": 28.18882742336894,
+          "win_rate_pct": 27.083333333333332,
+          "mean_net": -0.22724491761590915,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 30,
+              "wins": 9,
+              "net": -7.382999384554634,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 31,
+              "wins": 10,
+              "net": -6.02187578559016,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 35,
+              "wins": 7,
+              "net": -8.410636920982483,
+              "open": false
+            }
+          ]
+        },
+        "cooldown": {
+          "marked_net": -12.105088176960635,
+          "drawdown_pct": 0.0961790776531327,
+          "closed": 95,
+          "wins": 37,
+          "closed_net": -11.629236222368416,
+          "gains": 9.535809610708519,
+          "losses": 21.165045833076935,
+          "win_rate_pct": 38.94736842105263,
+          "mean_net": -0.12241301286703596,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 28,
+              "wins": 13,
+              "net": -1.3315192488116387,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 34,
+              "wins": 13,
+              "net": -4.562424066538522,
+              "open": false
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 33,
+              "wins": 11,
+              "net": -5.7352929070182554,
+              "open": true
+            }
+          ]
+        },
+        "early_lock": {
+          "marked_net": -38.94469340886644,
+          "drawdown_pct": 0.314639140178042,
+          "closed": 202,
+          "wins": 89,
+          "closed_net": -38.110580319882445,
+          "gains": 10.175616350497144,
+          "losses": 48.286196670379596,
+          "win_rate_pct": 44.05940594059406,
+          "mean_net": -0.18866623920733883,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 63,
+              "wins": 29,
+              "net": -9.84547713593341,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 66,
+              "wins": 34,
+              "net": -10.582436262688622,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 73,
+              "wins": 26,
+              "net": -17.682666921260417,
+              "open": true
+            }
+          ]
+        },
+        "patient": {
+          "marked_net": -13.890676243490816,
+          "drawdown_pct": 0.17153875009979797,
+          "closed": 116,
+          "wins": 52,
+          "closed_net": -13.464615916570024,
+          "gains": 17.87201690255067,
+          "losses": 31.336632819120684,
+          "win_rate_pct": 44.827586206896555,
+          "mean_net": -0.11607427514284503,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 39,
+              "wins": 19,
+              "net": -3.6697188509287093,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 37,
+              "wins": 15,
+              "net": -5.901604397396792,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 40,
+              "wins": 18,
+              "net": -3.893292668244522,
+              "open": true
+            }
+          ]
+        },
+        "runner": {
+          "marked_net": -22.18234816333097,
+          "drawdown_pct": 0.19332479641569536,
+          "closed": 159,
+          "wins": 59,
+          "closed_net": -21.734907927118353,
+          "gains": 19.45686284484384,
+          "losses": 41.1917707719622,
+          "win_rate_pct": 37.106918238993714,
+          "mean_net": -0.13669753413281982,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 54,
+              "wins": 22,
+              "net": -6.1693513614720255,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 50,
+              "wins": 18,
+              "net": -7.834334903020742,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 55,
+              "wins": 19,
+              "net": -7.731221662625586,
+              "open": true
+            }
+          ]
+        },
+        "trend_lock": {
+          "marked_net": -19.77091860917062,
+          "drawdown_pct": 0.15207179511478436,
+          "closed": 153,
+          "wins": 82,
+          "closed_net": -19.610588320494138,
+          "gains": 9.633085033154298,
+          "losses": 29.243673353648443,
+          "win_rate_pct": 53.59477124183007,
+          "mean_net": -0.12817377987251072,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 51,
+              "wins": 27,
+              "net": -6.067841153921085,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 49,
+              "wins": 24,
+              "net": -8.168341731316016,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 53,
+              "wins": 31,
+              "net": -5.374405435257036,
+              "open": false
+            }
+          ]
+        },
+        "trend_patient": {
+          "marked_net": -4.386728601422874,
+          "drawdown_pct": 0.10480204482644942,
+          "closed": 96,
+          "wins": 54,
+          "closed_net": -4.005741752130842,
+          "gains": 16.939186763998883,
+          "losses": 20.94492851612973,
+          "win_rate_pct": 56.25,
+          "mean_net": -0.04172647658469627,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 33,
+              "wins": 19,
+              "net": -0.28794210712916607,
+              "open": true
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 29,
+              "wins": 15,
+              "net": -2.533278018372573,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 34,
+              "wins": 20,
+              "net": -1.184521626629102,
+              "open": false
+            }
+          ]
+        },
+        "combined": {
+          "marked_net": -12.531635264002034,
+          "drawdown_pct": 0.11038617332938516,
+          "closed": 132,
+          "wins": 76,
+          "closed_net": -12.371304975318482,
+          "gains": 10.87162360130609,
+          "losses": 23.24292857662458,
+          "win_rate_pct": 57.57575757575758,
+          "mean_net": -0.09372200738877638,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 46,
+              "wins": 27,
+              "net": -4.077557525732537,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 42,
+              "wins": 23,
+              "net": -5.657006456816805,
+              "open": true
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 44,
+              "wins": 26,
+              "net": -2.63674099276914,
+              "open": false
+            }
+          ]
+        },
+        "selective": {
+          "marked_net": -3.161210065800333,
+          "drawdown_pct": 0.05521195003586479,
+          "closed": 62,
+          "wins": 34,
+          "closed_net": -3.161210065790696,
+          "gains": 9.60840194876386,
+          "losses": 12.769612014554555,
+          "win_rate_pct": 54.83870967741935,
+          "mean_net": -0.05098725912565639,
+          "assets": [
+            {
+              "symbol": "PF_XBTUSD",
+              "closed": 19,
+              "wins": 8,
+              "net": -2.5576570578736053,
+              "open": false
+            },
+            {
+              "symbol": "PF_ETHUSD",
+              "closed": 23,
+              "wins": 12,
+              "net": -1.342748009923594,
+              "open": false
+            },
+            {
+              "symbol": "PF_SOLUSD",
+              "closed": 20,
+              "wins": 14,
+              "net": 0.7391950020065032,
+              "open": false
+            }
+          ]
+        }
+      }
+    }
+  },
+  "limits": [
+    "Only the actual ledger section reports executed paper trades. Results are not broker fills.",
+    "Replay starts flat at each boundary, deterministic only, crypto only. It uses sampled books and recorded flow.",
+    "Every case uses the daily 10% paper limit, without the historical options halt or operator actions.",
+    "The stress test increases slippage from 2 to 3 bps per side, including in cost-based signals and exits.",
+    "The development window informed the rule choices. One later window cannot establish repeatability."
+  ]
+}

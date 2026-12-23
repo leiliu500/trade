@@ -11,10 +11,69 @@ static void quote(int i,double mid,uint64_t at){n_quote(&e,i,mid-.001,mid+.001,1
 static void trend(int g,uint64_t start,int count,double base) {
   for(int k=0;k<count;k++)quote(g,base+k*.02,start+(uint64_t)k*1000);
 }
+/* Build actual uninterrupted history without preloading the trend buffer. */
+static void history(int g,uint64_t start,double mid) {
+  for(uint64_t at=start-N_CRYPTO_TREND_MS;at<start;at+=3000)quote(g,mid,at);
+}
+static void crypto_setup(int g,int agent,int side) {
+  init();
+  if(agent) {
+    e.next_owner[g]=1;e.policies[g]=n_baseline(g);
+    e.policies[g].threshold=.4;e.policies[g].expires_ms=3000000;
+    e.ext.exits[g]=(NExitPolicy){120,15,3};
+  }
+  for(int k=0;k<900;k++)quote(g,100-side*(k<830?.8:.2),101000+k*1000);
+  assert(e.positions[g].asset==-1); /* the earlier jump lacks elapsed evidence */
+  quote(g,100,1001000);
+  assert(e.positions[g].pending==1&&e.positions[g].owner==agent&&e.positions[g].side==side);
+}
+static void selective_crypto(void) {
+  for(int g=0;g<3;g++)for(int agent=0;agent<2;agent++)for(int side=-1;side<=1;side+=2) {
+    crypto_setup(g,agent,side);
+    uint64_t seq=e.event_seq;NEvent intent=e.events[(seq-1)%N_EVENTS];
+    assert(e.ext.trades[g].exits.min_hold_s==600&&e.ext.trades[g].exits.reversal_s==90);
+    assert(e.ext.trades[g].exits.target_cost_multiple==(agent?3:2.5));
+    assert(e.trend[(g+1)%3].count==0);
+    quote(g,100+side*.02,1001200);
+    NPosition *p=&e.positions[g];assert(p->qty>0&&p->side==side);
+    assert(e.ext.features[g].count==901&&e.trend[g].count==901);
+    assert(p->signal!=intent.signal&&p->signal*side>=e.ext.trades[g].policy.threshold);
+    assert(!memcmp(&intent,&e.events[(seq-1)%N_EVENTS],sizeof(intent)));
+    const NEvent *fill=&e.events[seq%N_EVENTS];
+    assert(!strcmp(fill->reason,N_CRYPTO_ENTRY_RULE)&&fill->signal==p->signal);
+    assert(n_rule_totals_valid(&e)&&N_TOTALS(&e,g)->open);
+    quote(g,100-side,1002000);quote(g,100-side,1003000);
+    assert(!p->qty&&e.stats[g][agent].closed==1&&n_rule_totals_valid(&e));
+    NStats stats;n_rule_stats(&e,g,agent,N_CRYPTO_ENTRY_RULE,&stats);
+    assert(stats.closed==1&&!stats.wins&&stats.funding>0&&stats.net==e.stats[g][agent].net);
+    /* Same direction but below threshold at fill, inside one sampling interval. */
+    crypto_setup(g,agent,side);e.policies[g].threshold=.18;
+    quote(g,100-side*.18,1001200);
+    assert(e.positions[g].asset==-1&&e.cash==e.cfg.capital);
+    assert(!strcmp(e.events[(e.event_seq-1)%N_EVENTS].reason,"Crypto score below frozen threshold"));
+    assert(!e.stats[g][agent].entries&&n_rule_totals_valid(&e));
+  }
+  crypto_setup(0,0,1);quote(0,99,1001200);
+  assert(!strcmp(e.events[(e.event_seq-1)%N_EVENTS].reason,"15-minute trend below twice trading costs"));
+  crypto_setup(0,0,1);n_disconnect(&e,0);quote(0,101,1002000);
+  assert(e.positions[0].asset==-1&&e.trend[0].count==1);
+  crypto_setup(1,1,-1);e.ext.trades[1].policy.expires_ms=1001100;
+  quote(1,99.99,1001200);assert(!e.positions[1].qty);
+  init();for(int k=0;k<900;k++)quote(2,k<800?99:99.5,101000+k*1000);
+  quote(2,99.5,1001000);
+  assert(!strcmp(n_crypto_entry_block(&e,2,1,&e.ext.features[2]),"60-second range below trading costs"));
+  quote(2,100,1006001);assert(e.trend[2].count==1);
+  assert(e.positions[2].asset==-1);
+  crypto_setup(0,0,1);quote(0,100,1001200);
+  quote(0,99,1002000);quote(0,99,1003000);
+  for(int k=1;k<299;k++)quote(0,100,1003000+k*1000);
+  quote(0,100.5,1302000);assert(e.positions[0].asset==-1);
+  quote(0,100.5,1303000);assert(e.positions[0].pending==1);
+}
 static void accounting(void) {
-  init();trend(0,101000,80,100);assert(e.stats[0][0].entries>0);
+  init();history(0,1001000,100);trend(0,1001000,35,100);assert(e.stats[0][0].entries>0);
   assert(e.positions[0].qty>0||e.stats[0][0].closed>0);
-  for(int k=0;k<10;k++)quote(0,90,190000+(uint64_t)k*1000);
+  for(int k=0;k<10;k++)quote(0,90,1090000+(uint64_t)k*1000);
   assert(e.stats[0][0].closed>0);assert(e.stats[0][0].loss_sum>0);
   assert(e.stats[0][0].fees>0);
   NPosition *p=&e.positions[0];
@@ -73,14 +132,14 @@ static void ai_and_risk(void) {
   init();NPolicy p={0};json_object *o=json_tokener_parse("{\"weights\":[0.6,0.3,0.1],\"threshold\":0.2,\"rationale\":\"test policy\"}");
   assert(n_policy_validate(o,&p));json_object_put(o);
   o=json_tokener_parse("{\"weights\":[1,1,1],\"threshold\":0.1,\"rationale\":\"invalid\"}");assert(!n_policy_validate(o,&p));json_object_put(o);
-  p=(NPolicy){.weights={.6,.3,.1},.threshold=.2,.expires_ms=900000};e.policies[0]=p;e.next_owner[0]=1;
-  trend(0,101000,50,100);assert(e.stats[0][1].entries>0&&e.stats[0][0].entries==0);
-  e.cash-=500;quote(0,100,152000);quote(0,100,153000);assert(e.halted);
+  p=(NPolicy){.weights={.6,.3,.1},.threshold=.2,.expires_ms=2000000};e.policies[0]=p;e.next_owner[0]=1;
+  history(0,1001000,100);trend(0,1001000,50,100);assert(e.stats[0][1].entries>0&&e.stats[0][0].entries==0);
+  e.cash-=500;quote(0,100,1052000);quote(0,100,1053000);assert(e.halted);
   assert(e.positions[0].asset==-1);assert(e.stats[0][1].closed==1);
-  trend(0,154000,50,100);assert(e.stats[0][0].entries==0);
+  trend(0,1054000,50,100);assert(e.stats[0][0].entries==0);
 }
 static void timeouts(void) {
-  init();trend(0,101000,24,100);assert(e.positions[0].asset>=0);
+  init();history(0,1001000,100);trend(0,1001000,24,100);assert(e.positions[0].asset>=0);
   n_disconnect(&e,0);assert(!e.assets[0].valid);
   uint64_t seq=e.event_seq; n_revalidate(&e);assert(e.event_seq>=seq);
   json_object *s=json_object_new_string("2026-12-22T09:30:00.123456789-05:00");
@@ -91,7 +150,7 @@ static void sparse_liquidity(void) {
   init();
   /* A quiet valid market must not re-enter warmup every six seconds. */
   for(int k=0;k<30;k++)n_quote(&e,0,100+k*.1,100.001+k*.1,.1,.1,101000+k*6000,101000+k*6000);
-  assert(e.assets[0].samples==30);assert(e.stats[0][0].entries>0);
+  assert(e.assets[0].samples==30);assert(e.trend[0].count==1&&e.stats[0][0].entries==0);
   init();e.market_open_ms=100000;e.market_close_ms=10000000;e.calendar_checked_ms=100000;
   NAsset a={.kind=OPTION,.group=3,.direction=1,.strike=101,.expiry_ms=90000000};strcpy(a.symbol,"SPY261224C00101000");int i=n_contract(&e,&a);
   for(int k=0;k<50;k++){uint64_t t=101000+k*1000;n_quote(&e,i,1.99,2.01,1,1,t,t);quote(3,100+k*.02,t);}
@@ -102,7 +161,8 @@ static void sparse_liquidity(void) {
 }
 static void futures_short_and_funding(void) {
   init();
-  for(int k=0;k<40;k++){uint64_t t=101000+k*1000;n_quote(&e,0,100-k*.01,100.001-k*.01,1000,10000,t,t);}
+  history(0,1001000,100);
+  for(int k=0;k<40;k++){uint64_t t=1001000+k*1000;n_quote(&e,0,100-k*.01,100.001-k*.01,1000,10000,t,t);}
   NPosition *p=&e.positions[0];assert(p->qty>0&&p->side==-1);
   assert(fabs(e.cash-(e.cfg.capital-p->entry_fee))<1e-8); /* Short sales do not create cash. */
   assert(p->entry<100);double accrued=p->funding,notional=p->qty*e.assets[0].mid;
@@ -129,14 +189,14 @@ static void kraken_routing(void) {
   assert(!strcmp(n_groups[0],"PF_XBTUSD")&&!strcmp(n_groups[1],"PF_ETHUSD")&&!strcmp(n_groups[2],"PF_SOLUSD"));
 }
 static void policy_freeze(void) {
-  init();e.policies[0]=(NPolicy){.weights={.6,.3,.1},.threshold=.2,.expires_ms=900000,.revision=7};e.next_owner[0]=1;
-  trend(0,101000,35,100);assert(e.positions[0].qty>0);
+  init();e.policies[0]=(NPolicy){.weights={.6,.3,.1},.threshold=.2,.expires_ms=2000000,.revision=7};e.next_owner[0]=1;
+  history(0,1001000,100);trend(0,1001000,35,100);assert(e.positions[0].qty>0);
   NTradeMeta old=e.ext.trades[0];assert(old.policy.revision==7);
-  nr.proposals[0]=(NPolicy){.weights={0,0,1},.threshold=.65,.expires_ms=900000};
+  nr.proposals[0]=(NPolicy){.weights={0,0,1},.threshold=.65,.expires_ms=2000000};
   nr.proposal_exits[0]=(NExitPolicy){600,90,4};nr.proposal_ready[0]=true;n_publish(&e);
   assert(e.policies[0].revision==8&&e.ext.exits[0].min_hold_s==600);
   assert(memcmp(&old.policy,&e.ext.trades[0].policy,sizeof(NPolicy))==0);
-  assert(e.ext.trades[0].exits.min_hold_s==180);
+  assert(e.ext.trades[0].exits.min_hold_s==600&&e.ext.trades[0].exits.reversal_s==90);
   NPosition *p=&e.positions[0];assert(p->target_bps<150&&p->target_bps>=2*e.ext.trades[0].cost_bps);
   json_object *ctx=n_agent_context(&e,0);assert(json_object_array_length(n_member(ctx,"features"))==3);json_object_put(ctx);
 }
@@ -162,7 +222,7 @@ static void persistent_exit(void) {
   assert(n_number(m,"strategy_version")==3&&n_number(m,"mae_net_bps")<0);json_object_put(o);
 }
 static void migration_and_sampling(void) {
-  init();trend(0,101000,35,100);NEngine *copy=malloc(sizeof(*copy));assert(copy);
+  init();history(0,1001000,100);trend(0,1001000,35,100);NEngine *copy=malloc(sizeof(*copy));assert(copy);
   e.version=2;assert(n_upgrade(copy,&e,offsetof(NEngine,ext)));
   assert(copy->version==N_CHECKPOINT_VERSION&&copy->cash==e.cash&&copy->positions[0].qty==e.positions[0].qty);
   assert(copy->stats[0][0].entries==e.stats[0][0].entries&&copy->ext.performance[0][0].entries==0);
@@ -252,9 +312,9 @@ static void paper_resume(void) {
   assert(e.stats[4][0].net==-100&&e.stats[4][0].closed==3&&e.ext.performance[4][0].net==-100);
   assert(!strcmp(e.events[0].kind,"risk_resume")&&!strcmp(e.events[0].symbol,"PORTFOLIO"));
   assert(e.ext.event_meta[0].strategy_version==0&&!n_resume_paper(&e));
-  uint64_t seq=e.event_seq;trend(0,101000,35,100);
+  uint64_t seq=e.event_seq;history(0,1001000,100);trend(0,1001000,35,100);
   assert(e.event_seq>seq&&e.stats[0][0].entries>0); /* normal entry flow resumes */
-  e.cash-=300;n_tick(&e,140000);assert(e.halted); /* the same 2% protection re-arms */
+  e.cash-=300;n_tick(&e,1040000);assert(e.halted); /* the same 2% protection re-arms */
 }
 static void daily_risk(void) {
   const uint64_t day=86400000;
@@ -274,7 +334,7 @@ static void daily_risk(void) {
   e.storage_ok=false;n_tick(&e,2*day);assert(e.halted&&e.daily_risk.next_reset_ms==2*day);
   e.storage_ok=true;n_tick(&e,5*day+1);assert(!e.halted&&e.daily_risk.next_reset_ms==6*day&&e.peak==8000);
   /* Legacy checkpoints migrate without enabling renewals or changing active management. */
-  init();trend(0,101000,35,100);e.halted=true;e.version=3;
+  init();history(0,1001000,100);trend(0,1001000,35,100);e.halted=true;e.version=3;
   NEngine *copy=malloc(sizeof(*copy));assert(copy);
   assert(n_upgrade(copy,&e,offsetof(NEngine,daily_risk)));
   assert(copy->version==N_CHECKPOINT_VERSION&&!copy->daily_risk.enabled&&copy->halted);
@@ -282,7 +342,7 @@ static void daily_risk(void) {
   assert(!memcmp(&copy->ext,&e.ext,sizeof(e.ext)));
   assert(!n_upgrade(copy,&e,offsetof(NEngine,daily_risk)-1));free(copy);
   /* Open positions cannot be forgiven at midnight. New intents wait until flat. */
-  init();trend(0,101000,35,100);assert(e.positions[0].qty>0);
+  init();history(0,1001000,100);trend(0,1001000,35,100);assert(e.positions[0].qty>0);
   NPosition before=e.positions[0];double peak=e.peak;
   assert(n_configure_daily_risk(&e,10));assert(!memcmp(&before,&e.positions[0],sizeof(before))&&e.peak==peak);
   n_tick(&e,day);assert(n_daily_risk_pending(&e));
@@ -290,7 +350,7 @@ static void daily_risk(void) {
   assert(!strcmp(e.stats[1][0].reason,"Daily renewal waiting for flat account"));
   quote(0,100,day+36000);quote(0,100,day+37000); /* expired holding time closes original position */
   assert(e.stats[0][0].closed==1&&!n_daily_risk_pending(&e));
-  trend(1,day+38000,35,100);assert(e.stats[1][0].entries>0);
+  history(1,day+938000,100);trend(1,day+938000,35,100);assert(e.stats[1][0].entries>0);
   /* Queued entries crossing midnight are cancelled before renewal, never filled. */
   /* Build a deterministic pending intent explicitly to isolate the boundary. */
   init();e.now_ms=day-1000;assert(n_configure_daily_risk(&e,10));
@@ -435,6 +495,6 @@ static void contract_horizons(void) {
   }
 }
 int main(void){accounting();independent();validity();options();puts_and_session();ai_and_risk();timeouts();paper_resume();daily_risk();entry_feedback();
-  spy_fill_revalidation();durable_rule_totals();contract_horizons();
+  selective_crypto();spy_fill_revalidation();durable_rule_totals();contract_horizons();
   sparse_liquidity();futures_short_and_funding();kraken_routing();policy_freeze();persistent_exit();migration_and_sampling();qqq_entries();
   json_object *o=n_json(&e);assert(o);json_object_put(o);puts("NOVA: accounting, costs, losses, independent SPY/QQQ policies, whole contracts, puts, sessions, AI validation, drawdown, freshness and reconnect tests passed");return 0;}

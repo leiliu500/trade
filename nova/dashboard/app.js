@@ -20,7 +20,7 @@ function resultRow(label,stats,kind){
   const count=stats.closed ? num(stats.wins)+' / '+num(stats.closed) : '0 closed';
   return `<tr class="${kind}"><th scope="row">${label}</th><td>${count}</td><td>${winRate(stats)}</td><td class="${cls(stats.net)}">${stats.closed?money(stats.net):'—'}</td></tr>`;
 }
-function optionResults(a){
+function ruleResults(a){
   const current=a.entry_rule_performance, earlier=a.earlier_entry_rule_performance;
   const complete=current?.history_complete && earlier?.history_complete;
   const rows=complete ? resultRow('Current',current,'current-rule')+resultRow('Earlier',earlier,'earlier-rule') : '';
@@ -34,22 +34,17 @@ function optionResults(a){
 }
 function agentCard(a,version,expanded){
   const id=`${a.group}-${a.agent}`, strategy=a.current_strategy;
-  const results=a.group>=3 ? optionResults(a) :
-    `<div class="agent-stats"><div><span>Lifetime net realized</span><strong class="${cls(a.net)}">${money(a.net)}</strong></div>
-    <div><span>Entries / closed</span><strong>${num(a.entries)} / ${num(a.closed)}</strong></div>
-    <div><span>Lifetime win rate</span><strong>${winRate(a)}</strong></div></div>`;
   const strategySummary=`Strategy v${num(version)} · ${num(strategy?.closed)} closed · ${strategy?.closed?winRate(strategy)+' wins':'no closed results'} · ${money(strategy?.net)} net`;
   return `<article class="agent">
     <div class="agent-title">${esc(a.name)}<span class="tag">${a.agent?'AI':'C17'}</span></div>
-    ${results}
+    ${ruleResults(a)}
     ${a.closed?`<div class="payoff-summary">Lifetime · <span class="positive">${money(a.win_sum)} won</span> · <span class="negative">${money(a.loss_sum)} lost</span></div>`:''}
-    ${a.group<3?`<div class="reason">${strategySummary}</div>`:''}
     <div class="reason">Score ${num(a.signal,3)} · ${esc(a.reason)}</div>
     <div class="signal"><i data-strength="${Math.min(100,Math.abs(a.signal)*100)}"></i></div>
     <details data-agent="${id}" ${expanded.has(id)?'open':''}>
       <summary>Lifetime results, costs &amp; decision skips</summary>
       ${outcomeBreakdown(a)}
-      ${a.group>=3?`<div class="reason">${strategySummary}</div>`:''}
+      <div class="reason">${strategySummary}</div>
       <dl>${kv('Lifetime entries / closed',num(a.entries)+' / '+num(a.closed))}
       ${kv('Lifetime fees',money(a.fees))}${kv('Estimated funding',money(a.funding))}
       ${kv('Average lifetime closed trade',money(a.mean_trade_net))}
@@ -57,6 +52,11 @@ function agentCard(a,version,expanded){
       ${Object.entries(a.skips).filter(([,v])=>v).sort((a,b)=>b[1]-a[1]).map(([k,v])=>kv(k,num(v))).join('')}</dl>
     </details>
   </article>`;
+}
+function cryptoHistory(g){
+  const seconds=Math.floor(g.trend_observed_s||0);
+  if(seconds<900)return `Trend warmup · ${Math.floor(seconds/60)}m ${seconds%60}s of 15m`;
+  return `15m move ${num(g.trend_bps,1)} bps · minimum ${num(2*g.entry_cost_bps,1)} bps · 60s range ${num(g.observed_range_bps,1)} bps · cost ${num(g.entry_cost_bps,1)} bps`;
 }
 function render(s){
   const expanded=new Set([...document.querySelectorAll('details[open][data-agent]')].map(el=>el.dataset.agent));
@@ -77,7 +77,7 @@ function render(s){
   $('markets').className=`markets ${tab}`;
   $('markets').innerHTML=groups.map(g=>{const m=g.market_snapshot,fresh=m.fresh&&now-m.recv_ms<=5000,spread=m.mid?(m.ask-m.bid)/m.mid*10000:0;
     const contracts=s.assets.filter(a=>a.group===m.group&&a.kind===2&&a.eligible);
-    return `<article class="market"><div class="market-top"><span class="symbol">${esc(g.asset)}</span><span class="${fresh?'fresh':'stale'}">${fresh?'● STREAMING':m.samples?'● STALE / CLOSED':'○ WAITING'}</span></div><div class="price">${m.mid?money(m.mid):'—'}</div><div class="spread">${tab==='crypto'?'Kraken perpetual':'IEX underlying'} · ${num(spread,2)} bps spread · ${m.recv_ms?num(Math.max(0,(now-m.recv_ms)/1000),1)+'s since quote':'no quotes yet'}</div><div class="feature-grid">${(g.features||[]).map(f=>`<div><span>${esc(f.name)}</span><strong>${num(f.value,3)}</strong></div>`).join('')}</div><div class="contract-note">${tab==='crypto'?`${num(m.samples)} valid quotes · ${money(s.crypto_size)} maximum position`:`${contracts.length} selected contracts · ${contracts.filter(c=>c.fresh&&now-c.recv_ms<=5000).length} fresh quotes · ${money(s.option_size)} premium cap`}</div></article>`;}).join('');
+    return `<article class="market"><div class="market-top"><span class="symbol">${esc(g.asset)}</span><span class="${fresh?'fresh':'stale'}">${fresh?'● STREAMING':m.samples?'● STALE / CLOSED':'○ WAITING'}</span></div><div class="price">${m.mid?money(m.mid):'—'}</div><div class="spread">${tab==='crypto'?'Kraken perpetual':'IEX underlying'} · ${num(spread,2)} bps spread · ${m.recv_ms?num(Math.max(0,(now-m.recv_ms)/1000),1)+'s since quote':'no quotes yet'}</div><div class="feature-grid">${(g.features||[]).map(f=>`<div><span>${esc(f.name)}</span><strong>${num(f.value,3)}</strong></div>`).join('')}</div><div class="contract-note">${tab==='crypto'?`${num(m.samples)} valid quotes · ${money(s.crypto_size)} maximum position<br>${cryptoHistory(g)}`:`${contracts.length} selected contracts · ${contracts.filter(c=>c.fresh&&now-c.recv_ms<=5000).length} fresh quotes · ${money(s.option_size)} premium cap`}</div></article>`;}).join('');
   $('agents').className=`agents ${tab}`;
   $('agents').innerHTML=groups.map(g=>`<div class="agent-group"><h3>${esc(g.asset)}</h3>
     ${g.performance.map(a=>agentCard(a,s.strategy_version,expanded)).join('')}</div>`).join('');
