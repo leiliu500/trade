@@ -13,6 +13,8 @@ build/test-nova: $(NCORE) nova/tests/core.c nova/include/nova.h nova/Makefile | 
 	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tests/core.c -o $@ $(NLIBS)
 test: build/test-nova
 	./build/test-nova
+build/audit-nova-spy: $(NCORE) nova/tools/audit_spy.c nova/include/nova.h nova/Makefile | build
+	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tools/audit_spy.c -o $@ $(NLIBS) -Wl,--wrap=n_features
 build/audit-nova-qqq: $(NCORE) nova/tools/audit_qqq_entries.c nova/include/nova.h nova/Makefile | build
 	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tools/audit_qqq_entries.c -o $@ $(NLIBS)
 build/audit-nova-crypto: $(NCORE) nova/tools/audit_crypto.c nova/include/nova.h nova/Makefile | build

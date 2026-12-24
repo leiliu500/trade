@@ -74,7 +74,8 @@ void n_entry_rule_stats(const NEngine *e,int g,int agent,const char *rule,NStats
 static json_object *rule_stats_json(const NEngine *e,int g,int agent,const char *rule) {
   const NRuleTotals *totals=N_TOTALS(e,g);
   NStats s;n_rule_stats(e,g,agent,rule,&s);
-  json_object *o=json_object_new_object();STR(o,"entry_rule",rule);
+  json_object *o=json_object_new_object();STR(o,"entry_rule",g==3&&!agent&&!strcmp(rule,N_EARLIER_ENTRY_RULE)?
+    "Earlier SPY deterministic rules":rule);
   STR(o,"scope","Full-ledger entry-rule totals, retained across restarts; not a controlled comparison");
   BOOL(o,"history_complete",totals->ready);
   NUM(o,"unmatched_closes",totals->stats[2][agent].closed);
@@ -123,7 +124,20 @@ json_object *n_agent_context(const NEngine *e, int g) {
     NUM(o,"entry_cost_bps",e->assets[g].valid?n_crypto_cost(e,g):0);
     NUM(o,"cooldown_s",N_CRYPTO_COOLDOWN_MS/1000);
   }
-  if(g==3)STR(o,"entry_rules",N_SPY_ENTRY_RULE ". The full frozen signal threshold is checked again at fill. Earlier fills are reported separately.");
+  if(g==3) {
+    STR(o,"entry_rules","Deterministic " N_SPY_ENTRY_RULE " requires aligned acceptance or a sustained reclaim. "
+        "AI uses " N_SPY_RECHECK_RULE ". Both recheck the frozen threshold at fill.");
+    const NFeatures *sample=&e->ext.features[g];
+    double values[3];n_spy_indicators(sample,values);
+    json_object_object_add(o,"deterministic_features",vector(values));
+    NSpyPath path=n_spy_path(sample);
+    json_object *metrics=json_object_new_object();
+    BOOL(metrics,"ready",path.ready&&e->assets[g].valid&&e->now_ms-sample->sampled_ms<=2000);
+    NUM(metrics,"signed_r2_20s",path.trend);
+    NUM(metrics,"momentum_noise_5s",path.momentum);
+    NUM(metrics,"range_location_20s",path.location);
+    json_object_object_add(o,"spy_path",metrics);
+  }
   if(g==4)STR(o,"entry_rules","QQQ sustained entry v3.1: observed 20s path, directional efficiency >=0.20, move established 5s earlier above noise/spread, no material retracement; frozen threshold rechecked at fill. Existing v3 totals include earlier entry rules; use entry-event reason for cohorts.");
   const NFeatures *f=&e->ext.features[g];json_object *features=json_object_new_array();
   for(int k=0;k<3;k++){json_object *v=json_object_new_object();STR(v,"name",n_feature_name(g,k));NUM(v,"value",f->features[k]);json_object_array_add(features,v);}
@@ -169,7 +183,7 @@ json_object *n_agent_context(const NEngine *e, int g) {
     NUM(v3,"entries",cur->entries);NUM(v3,"closed",cur->closed);NUM(v3,"wins",cur->wins);NUM(v3,"net",cur->net);
     NUM(v3,"gross",cur->gross);NUM(v3,"fees",cur->fees);NUM(v3,"funding",cur->funding);NUM(v3,"win_sum",cur->win_sum);NUM(v3,"loss_sum",cur->loss_sum);
     json_object_object_add(a,"current_strategy",v3);
-    json_object_object_add(a,"entry_rule_performance",rule_stats_json(e,g,j,n_current_rule(g)));
+    json_object_object_add(a,"entry_rule_performance",rule_stats_json(e,g,j,n_current_rule(g,j)));
     json_object_object_add(a,"earlier_entry_rule_performance",rule_stats_json(e,g,j,N_EARLIER_ENTRY_RULE));
     NUM(a,"group",g); NUM(a,"agent",j); STR(a,"name",j ? "AI policy agent" : "Deterministic specialist");
     NUM(a,"entries",s->entries); NUM(a,"closed",s->closed); NUM(a,"wins",s->wins);

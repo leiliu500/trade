@@ -2,11 +2,14 @@
 #include <math.h>
 #include <string.h>
 
-const char *n_current_rule(int group) {
-  return group<3?N_CRYPTO_ENTRY_RULE:group==3?N_SPY_ENTRY_RULE:N_QQQ_ENTRY_RULE;
+const char *n_current_rule(int group,int agent) {
+  if(group==3)return agent?N_SPY_RECHECK_RULE:N_SPY_ENTRY_RULE;
+  return group<3?N_CRYPTO_ENTRY_RULE:N_QQQ_ENTRY_RULE;
 }
-static int bucket(int group,const char *rule) {
-  return !strcmp(rule,N_EARLIER_ENTRY_RULE)?0:!strcmp(rule,n_current_rule(group))?1:2;
+static int bucket(int group,int agent,const char *rule) {
+  if(!strcmp(rule,N_EARLIER_ENTRY_RULE)||
+     (group==3&&!agent&&(!strcmp(rule,N_SPY_RECHECK_RULE)||!strcmp(rule,N_SPY_DIRECTIONAL_RULE))))return 0;
+  return !strcmp(rule,n_current_rule(group,agent))?1:2;
 }
 static bool close_enough(double a,double b) { return isfinite(a)&&isfinite(b)&&fabs(a-b)<1e-7; }
 
@@ -21,14 +24,14 @@ bool n_rule_record(NRuleTotals *t,const NEvent *v,uint64_t entry_seq) {
   if(!strcmp(v->kind,"entry")) {
     if(t->open)return false;
     t->entry=*v;t->open=true;t->last_seq=v->seq;
-    t->stats[bucket(v->group,v->reason)][v->agent].entries++;return true;
+    t->stats[bucket(v->group,v->agent,v->reason)][v->agent].entries++;return true;
   }
   const NEvent *entry=&t->entry;
   if(!t->open||entry_seq!=entry->seq||entry->group!=v->group||entry->agent!=v->agent||entry->side!=v->side||
       entry->qty!=v->qty||strcmp(entry->symbol,v->symbol))return false;
   double gross=(v->price-entry->price)*v->qty*(v->group<3?1:100)*v->side,fees=entry->fee+v->fee;
   if(!isfinite(v->funding)||v->funding<0||!close_enough(gross-fees-v->funding,v->net))return false;
-  NStats *s=&t->stats[bucket(entry->group,entry->reason)][v->agent];
+  NStats *s=&t->stats[bucket(entry->group,entry->agent,entry->reason)][v->agent];
   s->closed++;s->wins+=v->net>0;s->net+=v->net;s->gross+=gross;s->fees+=fees;s->funding+=v->funding;
   s->win_sum+=fmax(0,v->net);s->loss_sum+=fmax(0,-v->net);s->sum_sq+=v->net*v->net;
   t->open=false;t->last_seq=v->seq;return true;
@@ -37,7 +40,7 @@ void n_rule_stats(const NEngine *e,int group,int agent,const char *rule,NStats *
   memset(s,0,sizeof(*s));
   if(group<0||group>=N_GROUPS)return;
   const NRuleTotals *t=N_TOTALS(e,group);
-  if(t->ready&&agent>=0&&agent<2)*s=t->stats[bucket(group,rule)][agent];
+  if(t->ready&&agent>=0&&agent<2)*s=t->stats[bucket(group,agent,rule)][agent];
 }
 static bool valid_group(const NEngine *e,int group,const NRuleTotals *t) {
   const NPosition *p=&e->positions[group];

@@ -205,15 +205,15 @@ static void persistent_exit(void) {
   NAsset a={.kind=OPTION,.group=3,.direction=1,.strike=101,.expiry_ms=90000000};strcpy(a.symbol,"SPY261224C00101000");int i=n_contract(&e,&a);
   for(int k=0;k<40;k++){uint64_t t=101000+k*1000;quote(i,2,t);quote(3,100+k*.02,t);}
   NPosition *p=&e.positions[3];assert(p->qty>0);uint64_t start=p->opened_ms+130000;
-  /* Stable executable premium isolates the reversal timer from stop/target exits. */
-  for(int k=0;k<30;k++) {
-    uint64_t t=start+k*1000;e.calendar_checked_ms=t;e.assets[3].recv_ms=e.assets[3].source_ms=t;
-    for(int j=0;j<3;j++)e.ext.features[3].features[j]=k==10?1:-1;
+  /* Establish a falling underlying while holding the option premium flat.
+     One neutral feature sample must restart reversal confirmation. */
+  for(int k=-30;k<33;k++) {
+    uint64_t t=start+k*1000;e.calendar_checked_ms=t;
+    quote(3,99-k*.02,t);
+    if(k<0)continue;
+    if(k==10)memset(e.ext.features[3].features,0,sizeof(e.ext.features[3].features));
     quote(i,2,t);
-  }
-  assert(p->qty>0&&p->pending==0); /* one contrary observation restarts confirmation */
-  for(int k=30;k<33;k++) {
-    uint64_t t=start+k*1000;e.assets[3].recv_ms=e.assets[3].source_ms=t;quote(i,2,t);
+    if(k==30)assert(p->qty>0&&!p->pending);
   }
   assert(e.stats[3][0].closed==1&&e.ext.performance[3][0].closed==1);
   const NEvent *v=&e.events[(e.event_seq-1)%N_EVENTS];assert(!strcmp(v->reason,"Persistent reversal"));
@@ -396,7 +396,7 @@ static int spy_pending(int direction,int agent) {
   for(int k=0;k<40;k++)quote(3,100+direction*k*.02,101000+k*1000);
   NAsset a={.kind=OPTION,.group=3,.direction=direction,.strike=100,.expiry_ms=90000000};
   strcpy(a.symbol,direction>0?"SPY261224C00100000":"SPY261224P00100000");
-  int i=n_contract(&e,&a);quote(i,2,140001);
+  int i=n_contract(&e,&a);quote(i,2,140000);
   assert(e.positions[3].pending==1&&e.positions[3].owner==agent);return i;
 }
 static void spy_fill_revalidation(void) {
@@ -404,16 +404,19 @@ static void spy_fill_revalidation(void) {
     int i=spy_pending(direction,agent);uint64_t intent=e.event_seq;
     NEvent before=e.events[(intent-1)%N_EVENTS];NTradeMeta meta=e.ext.event_meta[(intent-1)%N_EVENTS];
     for(int k=0;k<3;k++)e.ext.features[3].features[k]=direction*.8;
-    double actual=n_signal(&e,3,&e.ext.trades[3].policy);quote(i,2,140201);
+    double expected[3];
+    double actual=n_decision_score(3,agent,&e.ext.trades[3].policy,&e.ext.features[3],expected);
+    quote(i,2,140201);
     assert(e.positions[3].qty>=1&&e.positions[3].signal==actual);
-    assert(!memcmp(e.ext.trades[3].entry_features,e.ext.features[3].features,sizeof(meta.entry_features)));
+    assert(!memcmp(e.ext.trades[3].entry_features,expected,sizeof(meta.entry_features)));
     assert(!memcmp(&before,&e.events[(intent-1)%N_EVENTS],sizeof(before)));
     assert(!memcmp(&meta,&e.ext.event_meta[(intent-1)%N_EVENTS],sizeof(meta)));
     assert(e.events[(e.ext.trades[3].entry_seq-1)%N_EVENTS].signal==actual);
     assert(n_rule_totals_valid(&e)&&e.spy_rule_totals.open&&!e.rule_totals.open);
-    assert(!strcmp(e.spy_rule_totals.entry.reason,N_SPY_ENTRY_RULE));
+    const char *rule=agent?N_SPY_RECHECK_RULE:N_SPY_ENTRY_RULE;
+    assert(!strcmp(e.spy_rule_totals.entry.reason,rule));
     /* Open fills are entries, never wins. Exercise both profit and loss. */
-    NStats stats;n_rule_stats(&e,3,agent,N_SPY_ENTRY_RULE,&stats);
+    NStats stats;n_rule_stats(&e,3,agent,rule,&stats);
     assert(stats.entries==1&&!stats.closed&&!stats.wins);
     double mark=direction>0?2.5:1.5;
     quote(i,mark,141000);quote(i,mark,141201);
@@ -421,7 +424,7 @@ static void spy_fill_revalidation(void) {
     json_object *ctx=n_agent_context(&e,3);
     json_object *a=json_object_array_get_idx(n_member(ctx,"performance"),agent);
     json_object *current=n_member(a,"entry_rule_performance");
-    assert(!strcmp(n_string(current,"entry_rule"),N_SPY_ENTRY_RULE));
+    assert(!strcmp(n_string(current,"entry_rule"),rule));
     assert(n_number(current,"closed")==1&&n_number(current,"wins")==(direction>0));
     assert(fabs(n_number(current,"net")-e.stats[3][agent].net)<1e-8);
     assert(n_number(n_member(a,"earlier_entry_rule_performance"),"closed")==0);
@@ -429,12 +432,117 @@ static void spy_fill_revalidation(void) {
     for(int scenario=0;scenario<3;scenario++) {
       i=spy_pending(direction,agent);e.policies[3].threshold=.18;
       /* Same-direction subthreshold, zero, and opposite direction all cancel. */
-      for(int k=0;k<3;k++)e.ext.features[3].features[k]=direction*(scenario==0?.2:scenario==1?0:-.8);
+      for(int k=0;k<3;k++)e.ext.features[3].features[k]=direction*(scenario==0?.1:scenario==1?0:-.8);
       double cash=e.cash;quote(i,2,140201);
       assert(e.positions[3].asset==-1&&e.stats[3][agent].entries==0&&e.cash==cash);
       assert(n_rule_totals_valid(&e)&&!e.spy_rule_totals.stats[1][agent].entries);
       assert(!strcmp(e.events[(e.event_seq-1)%N_EVENTS].reason,"SPY score below frozen threshold"));
     }
+  }
+}
+static void spy_directional(void) {
+  for(int side=-1;side<=1;side+=2) {
+    /* A falling path above VWAP (or rising path below) used to qualify
+       on absolute efficiency alone. Exercise the actual indicator pipeline. */
+    init();e.market_open_ms=100000;e.market_close_ms=10000000;e.calendar_checked_ms=100000;
+    quote(3,100,101000);n_trade(&e,3,100,100,101000);
+    for(int k=1;k<=80;k++)quote(3,100+side*(3-k*.02),101000+k*1000);
+    NFeatures *f=&e.ext.features[3];
+    assert(f->features[0]*side>.9&&f->efficiency*side<0);
+    NPolicy policy=n_baseline(3);
+    assert(fabs(e.stats[3][0].signal)<.25&&n_signal(&e,3,&policy)==e.stats[3][0].signal);
+    double values[3];f->features[1]=side*.9;
+    n_spy_indicators(f,values);assert(!values[0]&&!values[1]);
+    spy_pending(side,0);
+    f->features[1]=side*.9;n_spy_indicators(f,values);
+    assert(values[0]*side>0&&values[1]*side>.8);
+    f->anchor=100+side*2;n_spy_indicators(f,values);assert(!values[1]);
+    /* A new underlying quote between samples invalidates a pending fill.
+       Preview cannot advance history or overwrite the original intent. */
+    int i=spy_pending(side,0);NFeatures saved=*f;
+    quote(3,100-side,140050);quote(i,2,140201);
+    assert(!e.stats[3][0].entries&&e.positions[3].asset==-1&&!memcmp(f,&saved,sizeof(saved)));
+    i=spy_pending(side,0);quote(3,100-side,140000);quote(i,2,140201);
+    assert(!e.stats[3][0].entries);
+    i=spy_pending(side,0);quote(i,2,142001);
+    assert(!e.stats[3][0].entries&&!strcmp(e.events[(e.event_seq-1)%N_EVENTS].reason,"SPY sampled path stale"));
+    i=spy_pending(side,0);
+    quote(3,100+side,146000);
+    assert(n_spy_entry_block(&e,side,f,values,&policy));
+    quote(i,2,146201);assert(!e.stats[3][0].entries);
+    /* An aligned fill takes the refreshed score and leaves the sample intact. */
+    i=spy_pending(side,0);saved=*f;
+    quote(3,100+side*.72,140050);quote(i,2,140201);
+    assert(e.positions[3].qty>0&&!memcmp(f,&saved,sizeof(saved)));
+    assert(e.ext.trades[3].entry_features[0]!=saved.features[0]);
+    assert(e.positions[3].signal==n_score_values(e.ext.trades[3].entry_features,&e.ext.trades[3].policy));
+  }
+}
+static void spy_path_decisions(void) {
+  for(int side=-1;side<=1;side+=2) {
+    int i=spy_pending(side,0);
+    NFeatures *f=&e.ext.features[3];NSpyPath path=n_spy_path(f);
+    assert(path.ready&&fabs(path.trend-side)<1e-8&&path.momentum*side>1&&path.location==side);
+    NPolicy policy=n_baseline(3);
+    double reclaim[]={0,.9*side,.1*side};
+    assert(!n_spy_entry_block(&e,side,f,reclaim,&policy));
+    assert(strstr(policy.rationale,"Anchor reclaim"));
+    NAsset *a=&e.assets[3];double bid=a->bid,ask=a->ask;
+    a->bid=a->mid-.2;a->ask=a->mid+.2;
+    assert(strstr(n_spy_entry_block(&e,side,f,reclaim,&policy),"below spread"));
+    a->bid=bid;a->ask=ask;
+    quote(i,2,140201);
+    assert(strstr(e.ext.trades[3].policy.rationale,"Trend continuation"));
+    assert(strstr(e.ext.event_meta[(e.event_seq-1)%N_EVENTS].policy.rationale,"signed R2"));
+    /* A complete adverse path with a real premium loss may exit before
+       the one-minute timeout. A stale signal may not. */
+    for(int k=1;k<=21;k++) {
+      uint64_t t=140000+k*1000;
+      quote(3,100+side*(.78-.02*k),t);
+      if(k==20){quote(i,1.92,t);assert(!e.positions[3].pending);}
+    }
+    path=n_spy_path(f);
+    assert(path.trend*side<-.99&&path.momentum*side<-1&&path.location*side<-.99);
+    assert(n_spy_invalidated(&e,side)&&!n_spy_invalidated(&e,-side));
+    quote(i,2.01,161001);assert(!e.positions[3].pending);
+    quote(i,1.92,163001);assert(!e.positions[3].pending);
+    quote(3,100+side*.30,164000);
+    quote(i,1.92,164001);assert(e.positions[3].pending==-1);
+    assert(!strcmp(e.positions[3].exit_reason,"SPY trend invalidated"));
+    quote(i,1.91,164201);assert(e.stats[3][0].closed==1&&n_rule_totals_valid(&e));
+  }
+  init();e.market_open_ms=100000;e.market_close_ms=10000000;
+  for(int k=0;k<150;k++)quote(3,100,101000+k*1000);
+  NSpyPath flat=n_spy_path(&e.ext.features[3]);
+  assert(flat.ready&&!flat.trend&&!flat.location&&!flat.momentum);
+  quote(3,102,256000);assert(!n_spy_path(&e.ext.features[3]).ready);
+}
+static void spy_follow_through(void) {
+  for(int side=-1;side<=1;side+=2) {
+    int i=spy_pending(side,0);quote(i,2,140201);
+    NPosition *p=&e.positions[3];uint64_t at=p->opened_ms+N_SPY_FOLLOW_MS;
+    quote(i,1.92,at-1);assert(!p->pending);
+    quote(i,1.92,at);assert(p->pending==-1&&!strcmp(p->exit_reason,"SPY no follow-through"));
+    quote(i,1.92,at+99);assert(p->qty>0);
+    n_quote(&e,i,1.89,1.91,0,1,at+100,at+100);assert(p->qty>0);
+    quote(i,1.9,at+200);assert(!p->qty&&e.stats[3][0].net<0&&n_rule_totals_valid(&e));
+    /* Do not apply the new exit to AI, existing positions, profitable
+       positions or a previously armed trade. Stops still take precedence. */
+    for(int mode=0;mode<4;mode++) {
+      i=spy_pending(side,mode==0);quote(i,2,140201);
+      if(mode==1)e.ext.trades[3].policy.revision=1;
+      if(mode==2)quote(i,2.10,141000);
+      quote(i,mode==3?2.01:1.92,at);assert(!p->pending&&p->qty>0);
+      quote(i,1.6,at+100);assert(p->pending==-1&&!strcmp(p->exit_reason,"Protective stop"));
+    }
+  }
+  NRuleTotals totals={.ready=true};
+  for(int agent=0;agent<2;agent++) {
+    NEvent entry={.group=3,.agent=agent,.seq=1+2*agent,.side=1,.price=2,.qty=1};
+    strcpy(entry.kind,"entry");strcpy(entry.reason,N_SPY_RECHECK_RULE);
+    NEvent exit=entry;strcpy(exit.kind,"exit");exit.seq++;exit.price=1.8;exit.net=-20;
+    assert(n_rule_record(&totals,&entry,0)&&n_rule_record(&totals,&exit,entry.seq));
+    assert(totals.stats[agent][agent].net==-20&&!totals.stats[2][agent].closed);
   }
 }
 static void durable_rule_totals(void) {
@@ -495,6 +603,6 @@ static void contract_horizons(void) {
   }
 }
 int main(void){accounting();independent();validity();options();puts_and_session();ai_and_risk();timeouts();paper_resume();daily_risk();entry_feedback();
-  selective_crypto();spy_fill_revalidation();durable_rule_totals();contract_horizons();
+  selective_crypto();spy_fill_revalidation();spy_directional();spy_path_decisions();spy_follow_through();durable_rule_totals();contract_horizons();
   sparse_liquidity();futures_short_and_funding();kraken_routing();policy_freeze();persistent_exit();migration_and_sampling();qqq_entries();
   json_object *o=n_json(&e);assert(o);json_object_put(o);puts("NOVA: accounting, costs, losses, independent SPY/QQQ policies, whole contracts, puts, sessions, AI validation, drawdown, freshness and reconnect tests passed");return 0;}

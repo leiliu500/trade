@@ -1,5 +1,6 @@
 #include "nova.h"
 #include <math.h>
+#include <stdio.h>
 #include <string.h>
 static double bounded(double x) { return fmax(-1, fmin(1,x)); }
 const char *n_feature_name(int g,int k) {
@@ -10,18 +11,30 @@ const char *n_feature_name(int g,int k) {
 }
 NPolicy n_baseline(int g) {
   static const double weights[5][3]={{.50,.35,.15},{.45,.35,.20},{.40,.35,.25},{.50,.30,.20},{.45,.35,.20}};
-  NPolicy p={.threshold=.25,.revision=1};memcpy(p.weights,weights[g],sizeof(p.weights));
+  NPolicy p={.threshold=.25,.revision=g==3?N_SPY_POLICY_REVISION:1};memcpy(p.weights,weights[g],sizeof(p.weights));
   strcpy(p.model,"C specialist v3");return p;
 }
 NExitPolicy n_exit_defaults(int g) {
   return (NExitPolicy){.min_hold_s=g<3?600:g==3?120:180,.reversal_s=g<3?90:g==3?20:30,.target_cost_multiple=g<3?2.5:2};
 }
-double n_feature_score(const NFeatures *features,const NPolicy *p) {
-  const double *f=features->features;
+double n_score_values(const double f[3],const NPolicy *p) {
   return bounded(p->weights[0]*f[0]+p->weights[1]*f[1]+p->weights[2]*f[2]);
 }
+double n_feature_score(const NFeatures *features,const NPolicy *p) {
+  return n_score_values(features->features,p);
+}
+bool n_directional_spy(int g,int agent,const NPolicy *policy) {
+  return g==3&&!agent&&(policy->revision==2||policy->revision==N_SPY_POLICY_REVISION);
+}
+double n_decision_score(int g,int agent,const NPolicy *policy,const NFeatures *f,double values[3]) {
+  if(n_directional_spy(g,agent,policy))n_spy_indicators(f,values);
+  else memcpy(values,f->features,sizeof(f->features));
+  return n_score_values(values,policy);
+}
+/* Convenience for deterministic audits. AI scoring passes its owner explicitly. */
 double n_signal(const NEngine *e,int g,const NPolicy *p) {
-  return n_feature_score(&e->ext.features[g],p);
+  double values[3];
+  return n_decision_score(g,0,p,&e->ext.features[g],values);
 }
 double n_crypto_cost(const NEngine *e,int g) {
   const NAsset *a=&e->assets[g];
@@ -54,13 +67,53 @@ const char *n_crypto_entry_block(const NEngine *e,int g,int side,const NFeatures
   if(f->range_bps<cost)return "60-second range below trading costs";
   return NULL;
 }
-/* Entry-only QQQ confirmation, shared by both agents and repeated at fill.
-   Use observed history only; quote bursts cannot manufacture elapsed evidence.
-   These fixed research defaults are not a calibrated profitability estimate. */
-const char *n_qqq_entry_block(const NEngine *e,int direction) {
-  const NFeatures *f=&e->ext.features[4];const NAsset *a=&e->assets[4];
-  if(!a->valid||!f->sampled_ms||e->now_ms<f->sampled_ms||e->now_ms-f->sampled_ms>2000)
-    return "QQQ sampled path stale";
+/* The shared SPY samples remain unchanged for AI and legacy positions.
+   Acceptance needs a path moving away from the anchor. A reclaim loses
+   its vote if the crossing fails or the five-second move reverses. */
+void n_spy_indicators(const NFeatures *f,double out[3]) {
+  out[0]=f->features[0]*f->efficiency>0?f->features[0]:0;
+  out[1]=0;
+  out[2]=f->features[2];
+  if(!f->count||!f->features[1])return;
+  double mid=f->prices[(f->count-1)%N_PATH],reclaim=f->features[1];
+  if((mid-f->anchor)*reclaim<=0)return;
+  for(uint64_t k=1;k<f->count&&k<N_PATH;k++) {
+    unsigned i=(f->count-1-k)%N_PATH;
+    if(f->sampled_ms-f->times[i]<5000)continue;
+    if(f->sampled_ms-f->times[i]<=10000&&(mid-f->prices[i])*reclaim>0)out[1]=reclaim;
+    break;
+  }
+}
+/* Fit midpoint displacement against actual elapsed seconds. Center both
+   axes on the newest sample for numerical stability. Include the nearest
+   observation at or before each cutoff, never interpolate across gaps. */
+NSpyPath n_spy_path(const NFeatures *f) {
+  NSpyPath empty={0};
+  if(!f->count||!f->sampled_ms)return empty;
+  double mid=f->prices[(f->count-1)%N_PATH],hi=mid,lo=mid,prior=0;
+  double sx=0,sy=0,sxx=0,syy=0,sxy=0;
+  uint64_t last=f->sampled_ms;
+  for(unsigned k=0;k<N_PATH&&k<f->count;k++) {
+    unsigned i=(f->count-1-k)%N_PATH;
+    uint64_t at=f->times[i];
+    if(at>last||last-at>5000||f->prices[i]<=0)return empty;
+    last=at;
+    uint64_t age=f->sampled_ms-at;
+    double px=f->prices[i],x=-(double)age/1000,y=px-mid;
+    hi=fmax(hi,px);lo=fmin(lo,px);
+    if(age>=5000&&!prior)prior=px;
+    sx+=x;sy+=y;sxx+=x*x;syy+=y*y;sxy+=x*y;
+    if(age<20000)continue;
+    double n=k+1,xx=n*sxx-sx*sx,yy=n*syy-sy*sy,xy=n*sxy-sx*sy;
+    double fit=xx>0&&yy>0?bounded(xy*fabs(xy)/(xx*yy)):0;
+    return (NSpyPath){.ready=true,.trend=fit,
+      .momentum=log(mid/prior)*10000/fmax(2,f->noise_bps),
+      .location=hi>lo?bounded(2*(mid-lo)/(hi-lo)-1):0};
+  }
+  return empty;
+}
+/* Only committed samples count toward warmup, even during a fill preview. */
+static bool observed_path(const NEngine *e,const NFeatures *f,double *start,double *recent) {
   uint64_t count=f->count<N_PATH?f->count:N_PATH,first_ms=0,last_ms=0;
   double first=0,prior=0;unsigned observations=0;
   for(uint64_t k=f->count-count;k<f->count;k++) {
@@ -71,8 +124,51 @@ const char *n_qqq_entry_block(const NEngine *e,int direction) {
     last_ms=at;observations++;
     if(e->now_ms-at>=5000)prior=f->prices[i];
   }
-  if(observations<20||!first_ms||last_ms-first_ms<20000||prior<=0||first<=0)
-    return "QQQ needs observed path warmup";
+  *start=first;*recent=prior;
+  return observations>=20&&first_ms&&last_ms-first_ms>=20000&&prior>0&&first>0;
+}
+/* Require all three observations to agree before invalidating a setup.
+   A wide quote or one adverse tick by itself cannot force an exit. */
+static bool opposing_path(const NAsset *a,const NFeatures *f,NSpyPath path,int direction) {
+  double spread=(a->ask-a->bid)/a->mid*10000;
+  double impulse=-direction*path.momentum;
+  return path.ready&&direction*path.trend<=-.5&&direction*path.location<=-.5&&
+         impulse>=1&&impulse*fmax(2,f->noise_bps)>=spread;
+}
+bool n_spy_invalidated(const NEngine *e,int direction) {
+  const NFeatures *f=&e->ext.features[3];
+  const NAsset *a=&e->assets[3];
+  if(!a->valid||!f->count||e->now_ms-f->sampled_ms>2000||
+     f->sampled_ms<e->positions[3].opened_ms+20000)return false;
+  return opposing_path(a,f,n_spy_path(f),direction);
+}
+const char *n_spy_entry_block(const NEngine *e,int direction,const NFeatures *book,
+                              const double values[3],NPolicy *policy) {
+  const NFeatures *f=&e->ext.features[3];const NAsset *a=&e->assets[3];
+  if(!a->valid||!f->sampled_ms||e->now_ms<f->sampled_ms||e->now_ms-f->sampled_ms>2000)
+    return "SPY sampled path stale";
+  double first,prior;
+  if(!observed_path(e,f,&first,&prior))return "SPY needs observed path warmup";
+  if(book->anchor<=0||direction*(a->mid-book->anchor)<=0)return "SPY lost anchor";
+  NSpyPath path=n_spy_path(book);
+  if(!path.ready)return "SPY needs continuous 20s history";
+  if(opposing_path(a,book,path,direction))return "SPY opposing trend";
+  bool reclaim=direction*values[1]*policy->weights[1]>direction*values[0]*policy->weights[0];
+  if(reclaim&&direction*path.momentum*fmax(2,book->noise_bps)<(a->ask-a->bid)/a->mid*10000)
+    return "SPY watching reclaim below spread";
+  const char *setup=reclaim?"Anchor reclaim":"Trend continuation";
+  /* Intent and fill each keep a snapshot of the evidence used at that time. */
+  snprintf(policy->rationale,sizeof(policy->rationale),
+    "%s | signed R2 %+.3f | 5s move %+.2f noise | range location %+.2f",
+    setup,path.trend,path.momentum,path.location);
+  return NULL;
+}
+const char *n_qqq_entry_block(const NEngine *e,int direction) {
+  const NFeatures *f=&e->ext.features[4];const NAsset *a=&e->assets[4];
+  if(!a->valid||!f->sampled_ms||e->now_ms<f->sampled_ms||e->now_ms-f->sampled_ms>2000)
+    return "QQQ sampled path stale";
+  double first,prior;
+  if(!observed_path(e,f,&first,&prior))return "QQQ needs observed path warmup";
   if(direction*f->features[1]<.20)return "QQQ direction too noisy";
   double noise=fmax(2,f->noise_bps),spread=(a->ask-a->bid)/a->mid*10000;
   double established=direction*log(prior/first)*10000;
@@ -161,7 +257,11 @@ void n_features(NEngine *e,int g,bool reset) {
 }
 /* A fill can arrive between one-second samples. Include that book without
    advancing any of the evidence windows or overwriting the intent record. */
-void n_crypto_fill_features(NEngine *e,int g,NFeatures *preview) {
+void n_fill_features(NEngine *e,int g,NFeatures *preview) {
   *preview=e->ext.features[g];
-  if(preview->sampled_ms!=e->now_ms)compute_features(e,g,false,preview,true);
+  const NAsset *a=&e->assets[g];
+  bool changed=a->recv_ms>preview->sampled_ms||
+    (preview->count&&a->mid!=preview->prices[(preview->count-1)%N_PATH]);
+  if(g<3?preview->sampled_ms!=e->now_ms:changed)
+    compute_features(e,g,false,preview,true);
 }

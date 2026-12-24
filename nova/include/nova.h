@@ -17,7 +17,11 @@
 #define N_CRYPTO_TREND_MS 900000ULL
 #define N_CRYPTO_COOLDOWN_MS 300000ULL
 #define N_TREND_POINTS (N_CRYPTO_TREND_MS/1000+2)
-#define N_SPY_ENTRY_RULE "SPY fill threshold recheck"
+#define N_SPY_RECHECK_RULE "SPY fill threshold recheck"
+#define N_SPY_DIRECTIONAL_RULE "SPY directional anchor v3.1"
+#define N_SPY_ENTRY_RULE "SPY trend and reclaim v3.2"
+#define N_SPY_POLICY_REVISION 3
+#define N_SPY_FOLLOW_MS 60000ULL
 #define N_QQQ_ENTRY_RULE "QQQ sustained entry v3.1"
 #define N_EARLIER_ENTRY_RULE "Next-quote paper fill"
 typedef enum { CRYPTO, UNDERLYING, OPTION } AssetClass;
@@ -176,7 +180,19 @@ void n_features(NEngine *e, int group, bool reset);
 double n_signal(const NEngine *e, int group, const NPolicy *policy);
 double n_crypto_cost(const NEngine *e,int group);
 double n_crypto_trend(const NEngine *e,int group);
-void n_crypto_fill_features(NEngine *e,int group,NFeatures *preview);
+void n_fill_features(NEngine *e,int group,NFeatures *preview);
+bool n_directional_spy(int group,int agent,const NPolicy *policy);
+double n_decision_score(int group,int agent,const NPolicy *policy,const NFeatures *features,double values[3]);
+typedef struct {
+  double trend, momentum, location;
+  bool ready;
+} NSpyPath;
+bool n_spy_invalidated(const NEngine *e,int direction);
+NSpyPath n_spy_path(const NFeatures *f);
+void n_spy_indicators(const NFeatures *f,double out[3]);
+const char *n_spy_entry_block(const NEngine *e,int direction,const NFeatures *f,
+                              const double values[3],NPolicy *policy);
+double n_score_values(const double values[3],const NPolicy *policy);
 double n_feature_score(const NFeatures *f,const NPolicy *policy);
 const char *n_crypto_entry_block(const NEngine *e,int group,int side,const NFeatures *f);
 const char *n_qqq_entry_block(const NEngine *e, int direction);
@@ -188,7 +204,7 @@ json_object *n_event_detail(const NEngine *e, const NEvent *v);
 const char *n_entry_rule(const NEngine *e, const NEvent *event);
 void n_entry_rule_stats(const NEngine *e, int group, int agent, const char *rule,
                        NStats *stats, uint64_t *unmatched_closes);
-const char *n_current_rule(int group);
+const char *n_current_rule(int group,int agent);
 bool n_rule_record(NRuleTotals *totals, const NEvent *event, uint64_t entry_seq);
 bool n_rule_totals_valid(const NEngine *e);
 void n_rule_stats(const NEngine *e, int group, int agent, const char *rule, NStats *stats);
