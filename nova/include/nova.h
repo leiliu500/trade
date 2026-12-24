@@ -22,6 +22,8 @@
 #define N_SPY_ENTRY_RULE "SPY trend and reclaim v3.2"
 #define N_SPY_POLICY_REVISION 3
 #define N_SPY_FOLLOW_MS 60000ULL
+#define N_QQQ_TREND_RULE "QQQ trend and breakout v3.2"
+#define N_QQQ_REVISION 2
 #define N_QQQ_ENTRY_RULE "QQQ sustained entry v3.1"
 #define N_EARLIER_ENTRY_RULE "Next-quote paper fill"
 typedef enum { CRYPTO, UNDERLYING, OPTION } AssetClass;
@@ -115,6 +117,15 @@ typedef struct {
   double mid[N_TREND_POINTS];
   unsigned first, count;
 } NCryptoTrend;
+typedef struct { uint64_t at; double mid; } NPoint;
+typedef struct {
+  NPoint stock[182],premium[N_ASSETS-5][62];
+  uint64_t count,quotes[N_ASSETS-5],session;
+} NQQQHistory;
+typedef struct {
+  double move5,move20,move60,move180,acceleration,noise;
+  bool short_ready,ready,failed_up,failed_down;
+} NQQQPath;
 typedef struct {
   unsigned version;
   NConfig cfg;
@@ -136,6 +147,7 @@ typedef struct {
   /* Derived from the execution ledger on restore. Keep the v5 disk format. */
   NRuleTotals spy_rule_totals;
   NRuleTotals crypto_rule_totals[3];
+  NQQQHistory qqq; /* Derived observations, outside the checkpoint prefix. */
   NCryptoTrend trend[3]; /* New observations required after reconnect or restart. */
 #ifdef NOVA_CRYPTO_AUDIT
   bool legacy_crypto;
@@ -195,6 +207,12 @@ const char *n_spy_entry_block(const NEngine *e,int direction,const NFeatures *f,
 double n_score_values(const double values[3],const NPolicy *policy);
 double n_feature_score(const NFeatures *f,const NPolicy *policy);
 const char *n_crypto_entry_block(const NEngine *e,int group,int side,const NFeatures *f);
+void n_qqq_observe(NEngine *e,int asset,bool reset);
+NQQQPath n_qqq_path(const NEngine *e);
+const char *n_qqq_trend_block(const NEngine *e,int side,NPolicy *policy);
+double n_option_cost(const NEngine *e,const NAsset *a);
+double n_qqq_range(const NEngine *e,int asset);
+const char *n_qqq_exit(const NEngine *e,int direction,double net_bps);
 const char *n_qqq_entry_block(const NEngine *e, int direction);
 NPolicy n_baseline(int group);
 NExitPolicy n_exit_defaults(int group);

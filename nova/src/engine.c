@@ -192,7 +192,12 @@ static double legacy_signal(const NEngine *e, int g, int agent) {
 static const char *entry_block(const NEngine *e,int g,int agent,int direction,const NFeatures *features,
                                const double values[3],NPolicy *policy) {
   if(n_selective_crypto(e,g))return n_crypto_entry_block(e,g,direction,features);
-  if(g==4)return n_qqq_entry_block(e,direction);
+  if(g==4) {
+    const char *why=n_qqq_entry_block(e,direction);
+    if(why||agent)return why;
+    if(direction*features->features[1]<.20)return "QQQ direction too noisy";
+    return n_qqq_trend_block(e,direction,policy);
+  }
   if(g==3&&!agent)return n_spy_entry_block(e,direction,features,values,policy);
   return NULL;
 }
@@ -201,7 +206,7 @@ static bool session(const NEngine *e, bool entry) {
     e->now_ms - e->calendar_checked_ms <= 120000 && e->now_ms >= e->market_open_ms &&
     e->now_ms + (entry ? 900000 : 300000) < e->market_close_ms;
 }
-static int select_asset(NEngine *e, int g, double s) {
+static int select_asset(NEngine *e, int g, int agent, double s, bool *cost_blocked) {
   if (g < 3) return g;
   int best = -1; double score = 1e30;
   for (int i = 5; i < N_ASSETS; i++) {
@@ -211,6 +216,9 @@ static int select_asset(NEngine *e, int g, double s) {
         a->aq < 1 || a->ask * 100 + e->cfg.option_fee > e->cfg.option_size) continue;
     double spread = (a->ask - a->bid) / a->mid;
     if (spread > .08) continue;
+    if(g==4&&!agent&&n_qqq_range(e,i)<2*n_option_cost(e,a)) {
+      *cost_blocked=true;continue;
+    }
     /* Penalize expensive spread and distant strikes/expiry independently of underlying score.
        No synthetic Greeks or option-flow signal is inferred from indicative data. */
     double dte=(double)(a->expiry_ms-e->now_ms)/86400000;
@@ -232,10 +240,11 @@ static void manage(NEngine *e, int g, int quote_asset) {
   NStats *st = &e->stats[g][p->owner];
   NTradeMeta *m=&e->ext.trades[g];
   bool spy=n_directional_spy(g,p->owner,&m->policy)&&m->strategy_version==N_VERSION;
+  bool qqq=g==4&&!p->owner&&m->strategy_version==N_VERSION&&m->policy.revision==N_QQQ_REVISION;
   if (p->pending == 1 && e->now_ms >= p->due_ms) {
     NFeatures preview;
     const NFeatures *features=&e->ext.features[g];
-    if(spy||n_selective_crypto(e,g)) {
+    if(spy||qqq||n_selective_crypto(e,g)) {
       n_fill_features(e,g,&preview);
       features=&preview;
     }
@@ -258,19 +267,29 @@ static void manage(NEngine *e, int g, int quote_asset) {
         (g >= 3 && (!a->eligible || a->expiry_ms <= e->now_ms + 3600000))) {
       clear_pending(e, g, "Entry eligibility changed"); return;
     }
+    double range=qqq?n_qqq_range(e,p->asset):0;
+    if(qqq&&range<2*n_option_cost(e,a)) {
+      skip(e,g,p->owner,WIDE_SPREAD);clear_pending(e,g,"QQQ premium range below twice cost");return;
+    }
     double price = (p->side>0?a->ask:a->bid) * (1 + p->side*e->cfg.slippage_bps / 10000), mult = multiplier(a);
     double cap = fmin(g < 3 ? e->cfg.crypto_size : e->cfg.option_size, available(e,g));
     double unit_fee = fee(e, a, price, 1);
     double liquidity=p->side>0?a->aq:a->bq;
     double qty = fmin(cap / (price * mult + unit_fee), liquidity * (g < 3 ? .25 : 1));
     qty = g < 3 ? floor(qty * 1e8) / 1e8 : floor(qty);
+    if(qqq) {
+      bool reduced=range<4*n_option_cost(e,a)||range>=750;
+      if(reduced)qty=fmin(qty,1);
+      size_t used=strlen(m->policy.rationale);
+      snprintf(m->policy.rationale+used,sizeof(m->policy.rationale)-used,
+        " | premium range/cost %.1f/%.1f bps%s",range,n_option_cost(e,a),reduced?" | one-contract cap":"");
+    }
     if (qty <= 0 || (g < 3 && qty * price < 1)) {
       skip(e, g, p->owner, NO_LIQUIDITY); clear_pending(e, g, "Insufficient fill liquidity or cash"); return;
     }
     p->qty = qty; p->entry = price; p->entry_fee = fee(e, a, price, qty);
     p->opened_ms = p->accrued_ms = e->now_ms; p->pending = 0;
-    double costs=g<3?n_crypto_cost(e,g):2*e->cfg.option_fee/(a->mid*100)*10000+
-      2*e->cfg.slippage_bps+(a->ask-a->bid)/a->mid*10000;
+    double costs=g<3?n_crypto_cost(e,g):n_option_cost(e,a);
     m->cost_bps=costs;m->entry_price=p->entry;m->entry_fee=p->entry_fee;m->opened_ms=p->opened_ms;m->entry_underlying=e->assets[g].mid;
     m->entry_spread_bps=(a->ask-a->bid)/a->mid*10000;
     p->stop_bps=g<3?fmin(100,fmax(costs*2,features->noise_bps*4)):(g==3?1200:1500);
@@ -319,6 +338,7 @@ static void manage(NEngine *e, int g, int quote_asset) {
       m->reversal_since_ms && e->now_ms-m->reversal_since_ms>=(uint64_t)(m->exits.reversal_s*1000))why="Persistent reversal";
     else if(m->strategy_version==N_VERSION && m->mfe_bps>=m->cost_bps*1.5 && net_bps>0 &&
       net_bps<=m->mfe_bps-fmax(m->cost_bps,m->mfe_bps*.5))why="Protect net gain";
+    if(!why&&qqq&&fresh(e,&e->assets[4]))why=n_qqq_exit(e,a->direction,net_bps);
     if (why) {
       p->pending = -1; p->due_ms = e->now_ms + e->cfg.fill_delay_ms; p->intent_ms = e->now_ms;
       snprintf(p->exit_reason, 32, "%s", why);
@@ -362,8 +382,13 @@ static void decide(NEngine *e, int g) {
     if (fabs(s) < policy.threshold) { skip(e, g, j, WEAK_SIGNAL); continue; }
     const char *blocked=entry_block(e,g,j,s>0?1:-1,&e->ext.features[g],values,&policy);
     if(blocked){skip(e,g,j,WEAK_SIGNAL);snprintf(e->stats[g][j].reason,64,"%s",blocked);continue;}
-    int i = select_asset(e, g, s);
-    if (i < 0) { skip(e, g, j, NO_CONTRACT); continue; }
+    bool cost_blocked=false;
+    int i=select_asset(e,g,j,s,&cost_blocked);
+    if(i<0) {
+      skip(e,g,j,cost_blocked?WIDE_SPREAD:NO_CONTRACT);
+      if(cost_blocked)snprintf(e->stats[g][j].reason,64,"QQQ needs 20s premium range covering twice cost");
+      continue;
+    }
     NAsset *x = &e->assets[i];
     if ((x->ask - x->bid) / x->mid > (g < 3 ? .005 : .08)) { skip(e, g, j, WIDE_SPREAD); continue; }
     int side=g<3&&s<0?-1:1;
@@ -414,6 +439,7 @@ void n_quote(NEngine *e, int i, double bid, double ask, double bq, double aq, ui
   a->bid = bid; a->ask = ask; a->bq = bq; a->aq = aq; a->mid = mid;
   a->source_ms = source; a->recv_ms = recv; a->valid = true; a->samples++; e->ticks++;
   if(i<N_GROUPS)n_features(e,i,reset);
+  if(a->group==4)n_qqq_observe(e,i,reset);
   /* Bounded sampled capture; the storage worker performs all JSON/SQL work. */
   if(!e->ext.capture_at[i]||recv-e->ext.capture_at[i]>=1000) {
     NCapture *c=&e->ext.captures[e->ext.capture_seq%N_CAPTURE];
@@ -462,6 +488,8 @@ bool n_resume_paper(NEngine *e) {
 void n_disconnect(NEngine *e, int ch) {
   e->stream_up[ch] = false;
   if(ch==0)memset(e->trend,0,sizeof(e->trend));
+  if(ch==UNDERLYING)e->qqq.count=0;
+  if(ch==OPTION)memset(e->qqq.quotes,0,sizeof(e->qqq.quotes));
   for (int i = 0; i < N_ASSETS; i++) if ((int)e->assets[i].kind == ch) e->assets[i].valid = false;
   for (int g = 0; g < N_GROUPS; g++) if (e->positions[g].pending == 1 &&
     ((g < 3 && ch == 0) || (g >= 3 && ch != 0))) clear_pending(e, g, "Stream disconnected");

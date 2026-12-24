@@ -3,11 +3,13 @@
 #include <string.h>
 
 const char *n_current_rule(int group,int agent) {
+  if(group==4&&!agent)return N_QQQ_TREND_RULE;
   if(group==3)return agent?N_SPY_RECHECK_RULE:N_SPY_ENTRY_RULE;
   return group<3?N_CRYPTO_ENTRY_RULE:N_QQQ_ENTRY_RULE;
 }
 static int bucket(int group,int agent,const char *rule) {
   if(!strcmp(rule,N_EARLIER_ENTRY_RULE)||
+     (group==4&&!agent&&!strcmp(rule,N_QQQ_ENTRY_RULE))||
      (group==3&&!agent&&(!strcmp(rule,N_SPY_RECHECK_RULE)||!strcmp(rule,N_SPY_DIRECTIONAL_RULE))))return 0;
   return !strcmp(rule,n_current_rule(group,agent))?1:2;
 }

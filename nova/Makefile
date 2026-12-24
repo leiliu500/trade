@@ -1,7 +1,7 @@
 CC ?= cc
 NFLAGS = -Inova/include $(shell pkg-config --cflags json-c libpq libcurl) -std=c17 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700 -Wall -Wextra -Wpedantic -Werror
 NLIBS = $(shell pkg-config --libs json-c libpq libcurl) -lm -lpthread
-NCORE = nova/src/engine.c nova/src/strategy.c nova/src/state.c nova/src/feed.c nova/src/cohorts.c nova/src/selection.c
+NCORE = nova/src/engine.c nova/src/qqq.c nova/src/strategy.c nova/src/state.c nova/src/feed.c nova/src/cohorts.c nova/src/selection.c
 NSRC = $(NCORE) nova/src/codec.c nova/src/api.c nova/src/catalog.c nova/src/stream.c nova/src/ai.c nova/src/storage.c nova/src/http.c nova/src/main.c
 .PHONY: all test sanitize bench
 all: build/nova build/test-nova-pg
@@ -15,6 +15,8 @@ test: build/test-nova
 	./build/test-nova
 build/audit-nova-spy: $(NCORE) nova/tools/audit_spy.c nova/include/nova.h nova/Makefile | build
 	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tools/audit_spy.c -o $@ $(NLIBS) -Wl,--wrap=n_features
+build/audit-nova-qqq-options: $(NCORE) nova/tools/audit_spy.c nova/include/nova.h nova/Makefile | build
+	$(CC) $(NFLAGS) -DAUDIT_QQQ -O2 -g $(NCORE) nova/tools/audit_spy.c -o $@ $(NLIBS) -Wl,--wrap=n_features
 build/audit-nova-qqq: $(NCORE) nova/tools/audit_qqq_entries.c nova/include/nova.h nova/Makefile | build
 	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tools/audit_qqq_entries.c -o $@ $(NLIBS)
 build/audit-nova-crypto: $(NCORE) nova/tools/audit_crypto.c nova/include/nova.h nova/Makefile | build

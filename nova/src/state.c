@@ -75,7 +75,8 @@ static json_object *rule_stats_json(const NEngine *e,int g,int agent,const char 
   const NRuleTotals *totals=N_TOTALS(e,g);
   NStats s;n_rule_stats(e,g,agent,rule,&s);
   json_object *o=json_object_new_object();STR(o,"entry_rule",g==3&&!agent&&!strcmp(rule,N_EARLIER_ENTRY_RULE)?
-    "Earlier SPY deterministic rules":rule);
+    "Earlier SPY deterministic rules":g==4&&!agent&&!strcmp(rule,N_EARLIER_ENTRY_RULE)?
+    "Earlier QQQ deterministic rules":rule);
   STR(o,"scope","Full-ledger entry-rule totals, retained across restarts; not a controlled comparison");
   BOOL(o,"history_complete",totals->ready);
   NUM(o,"unmatched_closes",totals->stats[2][agent].closed);
@@ -138,7 +139,17 @@ json_object *n_agent_context(const NEngine *e, int g) {
     NUM(metrics,"range_location_20s",path.location);
     json_object_object_add(o,"spy_path",metrics);
   }
-  if(g==4)STR(o,"entry_rules","QQQ sustained entry v3.1: observed 20s path, directional efficiency >=0.20, move established 5s earlier above noise/spread, no material retracement; frozen threshold rechecked at fill. Existing v3 totals include earlier entry rules; use entry-event reason for cohorts.");
+  if(g==4) {
+    STR(o,"entry_rules","Both agents use " N_QQQ_ENTRY_RULE " checks. Deterministic " N_QQQ_TREND_RULE
+        " additionally checks 20/60/180s alignment, momentum, breakout failure and premium costs at intent and fill.");
+    NQQQPath p=n_qqq_path(e);
+    json_object *path=json_object_new_object();
+    BOOL(path,"ready",p.ready);
+    NUM(path,"move_20s_bps",p.move20);NUM(path,"move_60s_bps",p.move60);NUM(path,"move_180s_bps",p.move180);
+    NUM(path,"acceleration_bps",p.acceleration);NUM(path,"move_5s_bps",p.move5);
+    BOOL(path,"failed_up",p.failed_up);BOOL(path,"failed_down",p.failed_down);
+    json_object_object_add(o,"qqq_path",path);
+  }
   const NFeatures *f=&e->ext.features[g];json_object *features=json_object_new_array();
   for(int k=0;k<3;k++){json_object *v=json_object_new_object();STR(v,"name",n_feature_name(g,k));NUM(v,"value",f->features[k]);json_object_array_add(features,v);}
   json_object_object_add(o,"features",features);NUM(o,"noise_bps",f->noise_bps);NUM(o,"observed_range_bps",f->range_bps);
@@ -146,7 +157,15 @@ json_object *n_agent_context(const NEngine *e, int g) {
   STR(o,"anchor_source",g<3?"Not used":f->volume>0?"Observed IEX trade VWAP (single venue)":"Observed quote average (no trade volume)");
   BOOL(o,"partial_session",f->partial_session);
   json_object *contracts=json_object_new_array();
-  if(g>=3)for(int i=5;i<N_ASSETS;i++)if(e->assets[i].group==g&&e->assets[i].eligible)json_object_array_add(contracts,asset_json(e,&e->assets[i]));
+  if(g>=3)for(int i=5;i<N_ASSETS;i++)if(e->assets[i].group==g&&e->assets[i].eligible) {
+    const NAsset *a=&e->assets[i];
+    json_object *contract=asset_json(e,a);
+    if(g==4&&a->valid&&e->now_ms-a->recv_ms<=5000) {
+      NUM(contract,"premium_range_bps",n_qqq_range(e,i));
+      NUM(contract,"round_trip_cost_bps",n_option_cost(e,a));
+    }
+    json_object_array_add(contracts,contract);
+  }
   json_object_object_add(o,"option_candidates",contracts);
   STR(o,"option_sensitivity_status","Greeks/IV unavailable; no modeled sensitivity or executable edge claimed");
   json_object *position=meta_json(&e->ext.trades[g]);

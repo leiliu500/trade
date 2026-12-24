@@ -97,6 +97,12 @@ int main(void) {
   strcpy(option.symbol,"QQQ261224C00100000");int instrument=n_contract(restored,&option);assert(instrument>=5);
   option.group=3;strcpy(option.symbol,"SPY261224C00100000");
   int spy=n_contract(restored,&option);assert(spy>=5&&spy!=instrument);
+  base+=180000;restored->calendar_checked_ms=base;
+  for(int k=-180;k<0;k++) {
+    uint64_t at=base+k*1000;
+    n_quote(restored,instrument,1.949,1.951,100,100,at,at);
+    n_quote(restored,4,100+k*.02-.001,100+k*.02+.001,100,100,at,at);
+  }
   for(int k=0;k<40;k++) {
     uint64_t at=base+k*1000;n_quote(restored,instrument,1.999,2.001,100,100,at,at);
     n_quote(restored,4,100+k*.02-.001,100+k*.02+.001,100,100,at,at);
@@ -127,7 +133,7 @@ int main(void) {
   snprintf(query,sizeof(query),"UPDATE %s.nova_perp_checkpoint SET version=4,state=$1 WHERE id=1",schema);
   r=PQexecParams(db,query,1,types,values,lengths,formats,0);assert(PQresultStatus(r)==PGRES_COMMAND_OK);PQclear(r);
   n_init(restored,&c,800000);assert(n_restore(restored));assert(n_rule_totals_valid(restored));
-  NStats earlier,current;n_rule_stats(restored,4,0,N_EARLIER_ENTRY_RULE,&earlier);n_rule_stats(restored,4,0,N_QQQ_ENTRY_RULE,&current);
+  NStats earlier,current;n_rule_stats(restored,4,0,N_EARLIER_ENTRY_RULE,&earlier);n_rule_stats(restored,4,0,N_QQQ_TREND_RULE,&current);
   assert(earlier.closed==1&&current.closed==0&&current.entries==1&&restored->rule_totals.open);
   n_rule_stats(restored,3,0,N_EARLIER_ENTRY_RULE,&earlier);n_rule_stats(restored,3,0,N_SPY_ENTRY_RULE,&current);
   assert(earlier.closed==1&&earlier.wins==0&&earlier.net<0&&current.entries==1&&current.closed==0);

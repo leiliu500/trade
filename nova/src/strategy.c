@@ -11,7 +11,7 @@ const char *n_feature_name(int g,int k) {
 }
 NPolicy n_baseline(int g) {
   static const double weights[5][3]={{.50,.35,.15},{.45,.35,.20},{.40,.35,.25},{.50,.30,.20},{.45,.35,.20}};
-  NPolicy p={.threshold=.25,.revision=g==3?N_SPY_POLICY_REVISION:1};memcpy(p.weights,weights[g],sizeof(p.weights));
+  NPolicy p={.threshold=.25,.revision=g==3?N_SPY_POLICY_REVISION:g==4?N_QQQ_REVISION:1};memcpy(p.weights,weights[g],sizeof(p.weights));
   strcpy(p.model,"C specialist v3");return p;
 }
 NExitPolicy n_exit_defaults(int g) {

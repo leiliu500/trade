@@ -121,11 +121,11 @@ static void options(void) {
 static void puts_and_session(void) {
   init();e.market_open_ms=100000;e.market_close_ms=10000000;e.calendar_checked_ms=100000;
   NAsset a={.kind=OPTION,.group=4,.direction=-1,.strike=100,.expiry_ms=90000000};strcpy(a.symbol,"QQQ261224P00100000");int i=n_contract(&e,&a);
-  for(int k=0;k<50;k++){uint64_t t=101000+k*1000;quote(i,2,t);n_quote(&e,4,100-k*.02-.001,100-k*.02+.001,100,1000,t,t);}
+  for(int k=0;k<200;k++){uint64_t t=101000+k*1000;e.calendar_checked_ms=t;quote(i,k<175?1.95:2,t);n_quote(&e,4,100-k*.02-.001,100-k*.02+.001,100,1000,t,t);}
   assert(e.positions[4].qty>=1&&e.positions[4].asset==i);
-  e.market_close_ms=400000;quote(i,2,153000);quote(i,2,154000);
+  e.market_close_ms=400000;quote(i,2,303000);quote(i,2,304000);
   assert(e.stats[4][0].closed==1);
-  for(int k=0;k<40;k++){uint64_t t=155000+k*1000;quote(i,2,t);quote(4,110+k*.02,t);}
+  for(int k=0;k<40;k++){uint64_t t=305000+k*1000;quote(i,2,t);quote(4,110+k*.02,t);}
   assert(e.stats[4][0].entries==1&&e.stats[4][0].skipped[SESSION_CLOSED]>0);
 }
 static void ai_and_risk(void) {
@@ -239,12 +239,18 @@ static void migration_and_sampling(void) {
   assert(n_exit_validate(o,&exits));json_object_object_add(o,"reversal_s",json_object_new_int(0));assert(!n_exit_validate(o,&exits));json_object_put(o);
 }
 static int qqq_pending(int direction,int agent) {
-  init();e.market_open_ms=100000;e.market_close_ms=10000000;e.calendar_checked_ms=100000;
+  init();e.market_open_ms=100000;e.market_close_ms=10000000;
   if(agent){e.policies[4]=n_baseline(4);e.policies[4].threshold=.4;e.policies[4].expires_ms=900000;e.next_owner[4]=1;}
-  for(int k=0;k<40;k++)quote(4,100+direction*k*.02,101000+k*1000);
   NAsset a={.kind=OPTION,.group=4,.direction=direction,.strike=100,.expiry_ms=90000000};
   strcpy(a.symbol,direction>0?"QQQ261224C00100000":"QQQ261224P00100000");
-  int i=n_contract(&e,&a);quote(i,2,140001);
+  int i=n_contract(&e,&a);
+  /* AI still qualifies after the shorter v3.1 warmup. */
+  for(int k=agent?0:-160;k<40;k++) {
+    uint64_t at=301000+k*1000;
+    quote(4,100+direction*k*.02,at);
+    if(k>=0&&k<39)quote(i,k<20?1.95:2,at);
+  }
+  e.calendar_checked_ms=340000;quote(i,2,340001);
   assert(e.positions[4].pending==1&&e.positions[4].owner==agent);
   return i;
 }
@@ -255,14 +261,14 @@ static void qqq_entries(void) {
     NPolicy frozen=e.ext.trades[4].policy;
     e.ext.features[4].features[0]*=.9;
     double fill_signal=n_signal(&e,4,&frozen);
-    quote(i,2,140201);
+    quote(i,2,340201);
     assert(e.positions[4].qty>=1&&e.stats[4][agent].entries==1);
     assert(e.positions[4].signal==fill_signal);
     assert(!memcmp(e.ext.trades[4].entry_features,e.ext.features[4].features,sizeof(e.ext.trades[4].entry_features)));
     const NEvent *v=&e.events[(e.event_seq-1)%N_EVENTS];
-    assert(!strcmp(v->reason,"QQQ sustained entry v3.1"));
+    assert(!strcmp(v->reason,agent?N_QQQ_ENTRY_RULE:N_QQQ_TREND_RULE));
     /* Hard loss protection still operates without minimum holding time. */
-    quote(i,1.6,141000);quote(i,1.6,141201);
+    quote(i,1.6,341000);quote(i,1.6,341201);
     assert(e.stats[4][agent].closed==1&&e.stats[4][agent].net<0);
   }
   /* Same-direction decay must cancel against the frozen threshold, even if AI lowers it. */
@@ -271,18 +277,18 @@ static void qqq_entries(void) {
     e.policies[4].threshold=.18;
     e.ext.features[4].features[0]=.1;e.ext.features[4].features[1]=.5;e.ext.features[4].features[2]=0;
     double s=n_signal(&e,4,&e.ext.trades[4].policy);assert(s>0&&s<e.ext.trades[4].policy.threshold);
-    quote(i,2,140201);assert(e.positions[4].asset==-1&&e.stats[4][agent].entries==0);
+    quote(i,2,340201);assert(e.positions[4].asset==-1&&e.stats[4][agent].entries==0);
     assert(!strcmp(e.events[(e.event_seq-1)%N_EVENTS].reason,"QQQ score below frozen threshold"));
   }
   int i=qqq_pending(1,0);
   e.ext.features[4].features[0]=1;e.ext.features[4].features[1]=.05;e.ext.features[4].features[2]=1;
-  quote(i,2,140201);assert(e.stats[4][0].entries==0&&e.positions[4].asset==-1);
+  quote(i,2,340201);assert(e.stats[4][0].entries==0&&e.positions[4].asset==-1);
   assert(!strcmp(e.events[(e.event_seq-1)%N_EVENTS].reason,"QQQ direction too noisy"));
   /* An intrasecond reversal can invalidate a setup before sampled features update. */
-  i=qqq_pending(1,0);quote(4,99,140050);quote(i,2,140201);
+  i=qqq_pending(1,0);quote(4,99,340050);quote(i,2,340201);
   assert(e.stats[4][0].entries==0&&e.positions[4].asset==-1);
   assert(!strcmp(e.events[(e.event_seq-1)%N_EVENTS].reason,"QQQ setup retracing"));
-  i=qqq_pending(1,0);e.halted=true;quote(i,2,140201);
+  i=qqq_pending(1,0);e.halted=true;quote(i,2,340201);
   assert(e.halted&&e.stats[4][0].entries==0);
   /* A one-observation spike on an otherwise flat path is not sustained movement. */
   init();e.market_open_ms=100000;e.market_close_ms=10000000;e.calendar_checked_ms=100000;
@@ -293,10 +299,91 @@ static void qqq_entries(void) {
   init();e.market_open_ms=100000;e.market_close_ms=10000000;e.calendar_checked_ms=100000;
   for(int k=0;k<100;k++)quote(4,100+k*.01,101000+k*10);
   assert(!strcmp(n_qqq_entry_block(&e,1),"QQQ needs observed path warmup"));
-  qqq_pending(1,0);n_tick(&e,143000);
+  qqq_pending(1,0);n_tick(&e,343000);
   assert(!strcmp(n_qqq_entry_block(&e,1),"QQQ sampled path stale"));
-  n_disconnect(&e,1);quote(4,101,143001);
+  n_disconnect(&e,1);quote(4,101,343001);
   assert(!strcmp(n_qqq_entry_block(&e,1),"QQQ needs observed path warmup"));
+}
+static void qqq_trend_decisions(void) {
+  for(int side=-1;side<=1;side+=2) {
+    int i=qqq_pending(side,0);
+    NQQQPath path=n_qqq_path(&e);
+    assert(path.ready&&side*path.move180>side*path.move60&&side*path.move60>side*path.move20);
+    assert(n_qqq_range(&e,i)>4*n_option_cost(&e,&e.assets[i]));
+    uint64_t samples=e.qqq.count;
+    quote(4,e.assets[4].mid+side*.005,340050);
+    quote(i,2,340201);
+    assert(e.qqq.count==samples&&e.positions[4].qty==2);
+    NTradeMeta *m=&e.ext.trades[4];
+    assert(strstr(m->policy.rationale,"continuation")&&strstr(m->policy.rationale,"premium range/cost"));
+    assert(!strstr(e.ext.event_meta[(m->entry_seq-2)%N_EVENTS].policy.rationale,"premium range/cost"));
+    assert(!strcmp(e.rule_totals.entry.reason,N_QQQ_TREND_RULE));
+    json_object *ctx=n_agent_context(&e,4);
+    assert(json_object_get_boolean(n_member(n_member(ctx,"qqq_path"),"ready")));
+    json_object_put(ctx);
+    /* Premium weakness alone is insufficient. Give the underlying a full
+       reversal, with two consecutive adverse five-second moves. */
+    for(int k=1;k<=65;k++)quote(4,100+side*(.78+.005*k),340000+k*1000);
+    quote(i,1.90,405000);assert(e.positions[4].pending==0);
+    for(int k=1;k<=65;k++) {
+      e.calendar_checked_ms=405000+k*1000;
+      quote(4,100+side*(1.105-.08*k),e.calendar_checked_ms);
+    }
+    assert(n_qqq_exit(&e,side,-500)&&!n_qqq_exit(&e,side,-1));
+    m->policy.revision=1;quote(i,1.9,470001);assert(!e.positions[4].pending);
+    m->policy.revision=N_QQQ_REVISION;quote(i,1.9,470002);
+    assert(e.positions[4].pending==-1&&!strcmp(e.positions[4].exit_reason,"QQQ momentum reversal"));
+    quote(i,1.89,470050);assert(e.positions[4].qty>0);
+    quote(i,1.89,470102);assert(!e.positions[4].qty&&n_rule_totals_valid(&e));
+    /* Hold the longer path constant while varying the two latest moves. */
+    i=qqq_pending(side,0);
+    NPolicy p=n_baseline(4);
+    double mid=e.assets[4].mid;
+    size_t capacity=sizeof(e.qqq.stock)/sizeof(e.qqq.stock[0]);
+    NPoint *five=&e.qqq.stock[(e.qqq.count-6)%capacity];
+    NPoint *ten=&e.qqq.stock[(e.qqq.count-11)%capacity];
+    five->mid=mid-side*.01;
+    assert(!strcmp(n_qqq_trend_block(&e,side,&p),"QQQ breakout exhausted"));
+    five->mid=mid-side*.20;ten->mid=mid-side*.19;
+    assert(!strcmp(n_qqq_trend_block(&e,side,&p),"QQQ waiting for pullback recovery"));
+    ten->mid=mid-side*.10;
+    assert(!n_qqq_trend_block(&e,side,&p)&&strstr(p.rationale,"pullback recovery"));
+    quote(i,2,340201);assert(e.positions[4].qty==2);
+    e.ext.trades[4].mfe_bps=1000;
+    assert(!n_qqq_exit(&e,side,700));
+    five->mid=mid+side*.02;
+    assert(!n_qqq_exit(&e,side,800));
+    assert(!strcmp(n_qqq_exit(&e,side,700),"QQQ fading momentum"));
+    /* Widening option spreads must cancel a queued fill. A volatile
+       premium can still trade, but only for one whole contract. */
+    i=qqq_pending(side,0);
+    n_quote(&e,i,1.96,2.04,20,20,340201,340201);
+    assert(!e.positions[4].qty&&!strcmp(e.events[(e.event_seq-1)%N_EVENTS].reason,
+           "QQQ premium range below twice cost"));
+    i=qqq_pending(side,0);quote(i,1.8,340201);
+    assert(e.positions[4].qty==1&&strstr(e.ext.trades[4].policy.rationale,"one-contract cap"));
+    n_disconnect(&e,OPTION);assert(!n_qqq_range(&e,i));
+    n_disconnect(&e,UNDERLYING);assert(!e.qqq.count&&!n_qqq_path(&e).ready);
+    /* Exercise both failed breakout directions with a real stock path. */
+    init();e.market_open_ms=100000;e.market_close_ms=10000000;
+    for(int k=0;k<181;k++)quote(4,100,101000+k*1000);
+    quote(4,100+side*.25,282000);quote(4,100-side*.02,283000);
+    assert(!strcmp(n_qqq_trend_block(&e,side,&p),"QQQ failed breakout"));
+    quote(4,100,289000);assert(!n_qqq_path(&e).ready);
+    /* A short-term breakout against a longer trend must wait. */
+    init();e.market_open_ms=100000;e.market_close_ms=10000000;
+    for(int k=0;k<=180;k++)quote(4,100+side*(k<100?2-.02*k:.01*(k-100)),101000+k*1000);
+    assert(strstr(n_qqq_trend_block(&e,side,&p),"conflicting"));
+  }
+  /* Same old rule label has different meaning for the two agents. */
+  NRuleTotals totals={.ready=true};
+  for(int agent=0;agent<2;agent++) {
+    NEvent entry={.seq=1+2*agent,.group=4,.agent=agent,.side=1,.price=2,.qty=1};
+    strcpy(entry.kind,"entry");strcpy(entry.reason,N_QQQ_ENTRY_RULE);
+    NEvent exit=entry;strcpy(exit.kind,"exit");exit.seq++;exit.price=1.8;exit.net=-20;
+    assert(n_rule_record(&totals,&entry,0)&&n_rule_record(&totals,&exit,entry.seq));
+    assert(totals.stats[agent][agent].net==-20&&!totals.stats[2][agent].closed);
+  }
 }
 static void paper_resume(void) {
   init();assert(!n_resume_paper(&e));
@@ -360,13 +447,13 @@ static void daily_risk(void) {
   assert(e.halted&&n_daily_risk_pending(&e));
 }
 static void entry_feedback(void) {
-  int i=qqq_pending(1,1);quote(i,2,140201);
+  int i=qqq_pending(1,1);quote(i,2,340201);
   uint64_t entry_seq=e.ext.trades[4].entry_seq;NEvent *entry=&e.events[(entry_seq-1)%N_EVENTS];
   json_object *ctx=n_agent_context(&e,4),*position=n_member(ctx,"open_position_policy");
   assert(!strcmp(n_string(position,"symbol"),e.assets[i].symbol)&&n_number(position,"option_direction")==1);
   assert(n_number(position,"unrealized_net")<0&&json_object_get_boolean(n_member(position,"mark_fresh")));
   assert(!strcmp(n_string(position,"entry_rule"),N_QQQ_ENTRY_RULE));json_object_put(ctx);
-  quote(i,2.5,141000);quote(i,2.5,141201);assert(e.stats[4][1].closed==1&&e.stats[4][1].net>0);
+  quote(i,2.5,341000);quote(i,2.5,341201);assert(e.stats[4][1].closed==1&&e.stats[4][1].net>0);
   NStats stats;uint64_t unmatched;n_entry_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&stats,&unmatched);
   assert(stats.closed==1&&stats.wins==1&&stats.entries==1&&unmatched==0);
   assert(fabs(stats.net-e.stats[4][1].net)<1e-9&&fabs(stats.fees-e.stats[4][1].fees)<1e-9);
@@ -546,13 +633,13 @@ static void spy_follow_through(void) {
   }
 }
 static void durable_rule_totals(void) {
-  int i=qqq_pending(1,1);quote(i,2,140201);assert(e.rule_totals.open&&n_rule_totals_valid(&e));
+  int i=qqq_pending(1,1);quote(i,2,340201);assert(e.rule_totals.open&&n_rule_totals_valid(&e));
   uint64_t seq=e.ext.trades[4].entry_seq;
   for(int k=0;k<N_EVENTS+5;k++)n_event(&e,0,0,0,"ai_policy","ring rollover",0,0,0,0,0,0);
   assert(e.event_seq-seq>N_EVENTS);
   json_object *ctx=n_agent_context(&e,4);
   assert(!strcmp(n_string(n_member(ctx,"open_position_policy"),"entry_rule"),N_QQQ_ENTRY_RULE));json_object_put(ctx);
-  quote(i,2.5,141000);quote(i,2.5,141201);
+  quote(i,2.5,341000);quote(i,2.5,341201);
   assert(e.stats[4][1].closed==1&&n_rule_totals_valid(&e));
   NStats s;n_rule_stats(&e,4,1,N_QQQ_ENTRY_RULE,&s);assert(s.closed==1&&s.entries==1);
   assert(fabs(s.net-e.stats[4][1].net)<1e-9);
@@ -604,5 +691,5 @@ static void contract_horizons(void) {
 }
 int main(void){accounting();independent();validity();options();puts_and_session();ai_and_risk();timeouts();paper_resume();daily_risk();entry_feedback();
   selective_crypto();spy_fill_revalidation();spy_directional();spy_path_decisions();spy_follow_through();durable_rule_totals();contract_horizons();
-  sparse_liquidity();futures_short_and_funding();kraken_routing();policy_freeze();persistent_exit();migration_and_sampling();qqq_entries();
+  sparse_liquidity();futures_short_and_funding();kraken_routing();policy_freeze();persistent_exit();migration_and_sampling();qqq_entries();qqq_trend_decisions();
   json_object *o=n_json(&e);assert(o);json_object_put(o);puts("NOVA: accounting, costs, losses, independent SPY/QQQ policies, whole contracts, puts, sessions, AI validation, drawdown, freshness and reconnect tests passed");return 0;}

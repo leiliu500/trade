@@ -32,6 +32,8 @@ const assert=require('node:assert/strict');
   assert.equal(await spy.locator('.feature-grid strong').filter({hasText:'C17'}).count(),3);
   assert.equal(await spy.locator('.feature-grid span').filter({hasText:/^AI /}).count(),3);
   assert.match(await page.locator('#agents').textContent(),/SPY trend and reclaim/);
+  assert.match(await page.locator('#agents').textContent(),/QQQ trend and breakout v3.2/);
+  assert.match(await page.locator('#markets').textContent(),/180s move.*5s acceleration.*Failed breakout.*Range ≥ 2× cost/);
   assert.doesNotMatch(await page.locator('#markets').textContent(),/Cost-scaled displacement/);
   assert.equal(await page.locator('#agents .results .current-rule').count(),4);
   assert.equal(await page.locator('#agents .results .lifetime').count(),4);
