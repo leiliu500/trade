@@ -44,8 +44,8 @@ static json_object *current(bool *healthy) {
   uint64_t now=n_wall();
   *healthy=e->stream_up[0]&&!atomic_load(&nr.storage_failed)&&now>=e->now_ms&&now-e->now_ms<3000;
   for(int g=0;g<3;g++)if(!e->assets[g].valid||now<e->assets[g].recv_ms||now-e->assets[g].recv_ms>5000)*healthy=false;
-  bool calendar_fresh=e->calendar_checked_ms&&now>=e->calendar_checked_ms&&now-e->calendar_checked_ms<=120000;
-  bool options_open=calendar_fresh&&now>=e->market_open_ms&&now<e->market_close_ms;
+  bool calendar_fresh=n_calendar_fresh(e,now);
+  bool options_open=n_options_open(e,now);
   bool options_ready=e->stream_up[1]&&e->stream_up[2]&&calendar_fresh;
   if(options_open)for(int g=3;g<5;g++) {
     bool call=false,put=false;

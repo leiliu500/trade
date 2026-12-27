@@ -107,7 +107,13 @@ PostgreSQL transactions commit events and the versioned native-ABI checkpoint to
 
 `/api/state` exposes dashboard state without credentials. `/health` checks engine freshness, persistence, crypto quotes and, during an open options session, option data readiness. The dashboard labels stale data and unavailable session clocks. Pending entries, exits, fee-inclusive P&L, each agent's skips, policies and C timing are visible in separate Crypto and Options tabs. Feature labels are market-specific, and lifetime and version-3 results appear together so the upgrade cannot hide previous losses.
 
+WebSocket connections have 15 seconds to connect and another 15 seconds to confirm subscriptions. A minute with no incoming messages forces a reconnect. Kraken also reconnects if any of its three contracts goes a minute without a valid quote, even when heartbeats continue. Only the affected connection is restarted. Retries back off up to 60 seconds. The dashboard marks crypto quotes older than five seconds as **STALE**, or **STALE / DISCONNECTED** when the stream is down. Each crypto reconnect restarts the 15-minute history requirement for new entries.
+
+During a confirmed open session, Alpaca gets a minute of grace after the open or reconnect. The stock stream reconnects when SPY or QQQ goes a minute without a valid quote. The options stream checks calls and puts separately for each root. A full minute without quotes across a selected side or on a held contract triggers a reconnect. One quiet unheld strike does not. Quote silence outside the session or with an unavailable clock does not trigger this check. The five-second execution cutoff remains in effect.
+
 ## Validation and replay
+
+Run `make -f nova/Makefile stream-test` to simulate failed handshakes, missing callbacks, partial subscriptions and stalled tickers without a network connection.
 
 Tests additionally cover short-sale cash accounting, buy-to-cover P&L, estimated funding accrual without double counting, Kraken taker-side flow, trade-ID deduplication, snapshot exclusion, and rejection of Alpaca crypto updates. Tests cover nonzero entries on qualifying synthetic paths, losing trades, fee/cash accounting, one-contract liquidity, sparse quote cadence, independent SPY/QQQ features, bearish puts, session exits, risk latching, malformed AI output, stale/future/duplicate quotes, reconnect warmup and MessagePack decoding. Docker builds run those tests plus address/undefined-behavior sanitizers. `build/test-nova-pg` additionally tests checkpoint/event restoration, open positions, latched risk and configuration-change rejection; it requires `NOVA_TEST_DATABASE_URL` pointing to `nova_test` or `flux_test` and creates its own verification schema.
 

@@ -11,12 +11,64 @@ typedef struct {
   bool connecting;
   size_t used;
   unsigned backoff,subscription_mask;
-  uint64_t retry_ms,last_rx,last_ping;
+  uint64_t retry_ms,phase_ms,last_rx,last_ping;
   char frame[1024*1024];
 } Stream;
 static Stream feeds[3];
 static struct lws_context *context;
 static lws_sorted_usec_list_t timer;
+static uint64_t monotonic_ms(void){return n_mono()/1000000;}
+static void retry(Stream *s,const char *reason) {
+  NEngine *e=s->engine;
+  int ch=s->channel;
+  s->wsi=NULL;s->connecting=false;s->stage=0;s->used=0;
+  n_disconnect(e,ch);
+  if(reason)snprintf(e->stream_status[ch],128,"%s %.84s; retrying in %us",
+                     ch==0?"Kraken":"Alpaca",reason,s->backoff);
+  fprintf(stderr,"NOVA %s: %s\n",ch==CRYPTO?"crypto":ch==UNDERLYING?"stock":"options",e->stream_status[ch]);
+  s->retry_ms=monotonic_ms()+(uint64_t)s->backoff*1000;
+  s->backoff=s->backoff<30?s->backoff*2:60;
+}
+static bool quote_recent(const NAsset *a,uint64_t wall) {
+  return a->valid&&wall>=a->recv_ms&&wall-a->recv_ms<60000;
+}
+static const char *alpaca_quote_timeout(const NEngine *e,int channel,uint64_t wall) {
+  if(!n_options_open(e,wall)||wall-e->market_open_ms<60000)return NULL;
+  for(int g=3;g<N_GROUPS;g++) {
+    if(channel==UNDERLYING) {
+      if(!quote_recent(&e->assets[g],wall))return g==3?"SPY stock quote timeout":"QQQ stock quote timeout";
+      continue;
+    }
+    /* A quiet strike is normal. Check each subscribed side as a group,
+       plus the specific contract needed to manage a held position. */
+    bool calls=false,puts=false,call_recent=false,put_recent=false;
+    for(int i=5;i<N_ASSETS;i++) {
+      const NAsset *a=&e->assets[i];
+      if(a->group!=g||!a->eligible)continue;
+      if(a->direction>0){calls=true;call_recent|=quote_recent(a,wall);}
+      else {puts=true;put_recent|=quote_recent(a,wall);}
+    }
+    if(calls&&!call_recent)return g==3?"SPY call quote timeout":"QQQ call quote timeout";
+    if(puts&&!put_recent)return g==3?"SPY put quote timeout":"QQQ put quote timeout";
+    const NPosition *p=&e->positions[g];
+    if(p->qty>0&&p->asset>=5&&p->asset<N_ASSETS&&!quote_recent(&e->assets[p->asset],wall))
+      return g==3?"held SPY option quote timeout":"held QQQ option quote timeout";
+  }
+  return NULL;
+}
+static const char *timeout_reason(const Stream *s,uint64_t now) {
+  if(s->connecting)return now-s->phase_ms>=15000?"connection timeout":NULL;
+  if(!s->engine->stream_up[s->channel]&&now-s->phase_ms>=15000)return "subscription timeout";
+  if(now-s->last_rx>=60000)return "receive timeout";
+  /* Heartbeats and trades can continue after the ticker stops. Allow a
+     full grace period for the new socket, regardless of the previous quote. */
+  if(now-s->phase_ms>=60000) {
+    uint64_t wall=n_wall();
+    if(s->channel!=CRYPTO)return alpaca_quote_timeout(s->engine,s->channel,wall);
+    for(int g=0;g<3;g++)if(!quote_recent(&s->engine->assets[g],wall))return "ticker timeout";
+  }
+  return NULL;
+}
 static void wake(lws_sorted_usec_list_t *t){lws_sul_schedule(context,0,t,wake,100*LWS_US_PER_MS);}
 static void pack_string(msgpack_packer *p,const char *s){msgpack_pack_str(p,strlen(s));msgpack_pack_str_body(p,s,strlen(s));}
 static void pack_json(msgpack_packer *p,json_object *o) {
@@ -38,7 +90,7 @@ static int send_object(struct lws *wsi,json_object *o,bool packed) {
   memset(buf,0,sizeof(buf));msgpack_sbuffer_destroy(&sb);return result;
 }
 static int callback(struct lws *wsi,enum lws_callback_reasons reason,void *user,void *in,size_t len) {
-  (void)user;Stream *s=lws_get_opaque_user_data(wsi);if(!s)return 0;
+  (void)user;Stream *s=lws_get_opaque_user_data(wsi);if(!s||s->wsi!=wsi)return 0;
   NEngine *e=s->engine;
   switch(reason) {
   case LWS_CALLBACK_CLIENT_APPEND_HANDSHAKE_HEADER:
@@ -49,7 +101,8 @@ static int callback(struct lws *wsi,enum lws_callback_reasons reason,void *user,
     }
     break;
   case LWS_CALLBACK_CLIENT_ESTABLISHED:
-    s->connecting=false;s->stage=1;s->used=0;s->subscription_mask=0;s->last_rx=n_wall();s->last_ping=s->last_rx;
+    s->connecting=false;s->stage=1;s->used=0;s->subscription_mask=0;
+    s->phase_ms=s->last_rx=s->last_ping=monotonic_ms();
     snprintf(e->stream_status[s->channel],128,"%s",s->channel?"Connected; authenticating Alpaca":"Connected; subscribing Kraken derivatives");
     lws_callback_on_writable(wsi);break;
   case LWS_CALLBACK_CLIENT_WRITEABLE: {
@@ -65,13 +118,13 @@ static int callback(struct lws *wsi,enum lws_callback_reasons reason,void *user,
         json_object_object_add(params,"snapshot",json_object_new_boolean(s->stage==1));
         json_object_object_add(o,"params",params);s->stage++;
       }
-      int rc=send_object(wsi,o,false);json_object_put(o);s->last_ping=n_wall();
+      int rc=send_object(wsi,o,false);json_object_put(o);s->last_ping=monotonic_ms();
       if(rc)return -1;
       if(s->stage<3)lws_callback_on_writable(wsi);
       break;
     }
     if(s->stage==3) {
-      unsigned char ping[LWS_PRE+1]={0};s->last_ping=n_wall();
+      unsigned char ping[LWS_PRE+1]={0};s->last_ping=monotonic_ms();
       if(lws_write(wsi,ping+LWS_PRE,0,LWS_WRITE_PING)<0)return -1;
       break;
     }
@@ -95,8 +148,9 @@ static int callback(struct lws *wsi,enum lws_callback_reasons reason,void *user,
   }
   case LWS_CALLBACK_CLIENT_RECEIVE:
     if(s->used+len>sizeof(s->frame))return -1;
-    memcpy(s->frame+s->used,in,len);s->used+=len;s->last_rx=n_wall();
+    memcpy(s->frame+s->used,in,len);s->used+=len;s->last_rx=monotonic_ms();
     if(lws_is_final_fragment(wsi)&&!lws_remaining_packet_payload(wsi)) {
+      uint64_t recv=n_wall();
       json_object *o=n_decode(s->frame,s->used,s->channel==2);s->used=0;if(!o)return -1;
       bool fatal=false;
       if(s->channel==0) {
@@ -113,7 +167,7 @@ static int callback(struct lws *wsi,enum lws_callback_reasons reason,void *user,
             snprintf(e->stream_status[0],128,"Kraken perpetual futures subscribed; local paper execution");
           }
         }
-        if(!fatal)n_kraken_feed(e,o,s->last_rx);
+        if(!fatal)n_kraken_feed(e,o,recv);
         json_object_put(o);if(fatal)return -1;break;
       }
       size_t count=json_object_is_type(o,json_type_array)?json_object_array_length(o):0;
@@ -130,22 +184,18 @@ static int callback(struct lws *wsi,enum lws_callback_reasons reason,void *user,
           s->backoff=60;fatal=true;
         }
       }
-      if(!fatal)n_feed(e,o,s->last_rx);
+      if(!fatal)n_feed(e,o,recv);
       json_object_put(o);if(fatal)return -1;
     }
     break;
-  case LWS_CALLBACK_CLIENT_RECEIVE_PONG:s->last_rx=n_wall();break;
+  case LWS_CALLBACK_CLIENT_RECEIVE_PONG:s->last_rx=monotonic_ms();break;
   case LWS_CALLBACK_CLIENT_CONNECTION_ERROR:
+    retry(s,s->channel==0&&in?(const char *)in:"connection error");
+    break;
   case LWS_CALLBACK_CLIENT_CLOSED:
-    s->wsi=NULL;s->connecting=false;s->stage=0;s->used=0;
-    n_disconnect(e,s->channel);
-    if(s->channel==0&&reason==LWS_CALLBACK_CLIENT_CONNECTION_ERROR&&in)
-      snprintf(e->stream_status[0],128,"Kraken connection error: %.88s",(const char *)in);
-    else if(strncmp(e->stream_status[s->channel],"Alpaca stream error",19)&&strncmp(e->stream_status[s->channel],"Kraken ",7))
-      snprintf(e->stream_status[s->channel],128,"Disconnected; retrying");
-    else if(s->channel==0&&!strncmp(e->stream_status[0],"Kraken perpetual",16))
-      snprintf(e->stream_status[0],128,"Kraken disconnected; retrying");
-    s->retry_ms=n_wall()+(uint64_t)s->backoff*1000;s->backoff=s->backoff<30?s->backoff*2:60;
+  case LWS_CALLBACK_WSI_DESTROY:
+    retry(s,!strncmp(e->stream_status[s->channel],"Alpaca stream error",19)||
+            !strncmp(e->stream_status[s->channel],"Kraken subscription error",25)?NULL:"disconnected");
     break;
   default:break;
   }
@@ -175,18 +225,26 @@ int n_stream(NEngine *e,unsigned seconds) {
       Stream *s=&feeds[ch];
       if(ch!=0&&!nr.credentials)continue; /* Kraken public futures needs no Alpaca key. */
       if(ch==2&&!catalog.count) {snprintf(e->stream_status[ch],128,"Waiting for SPY/QQQ contract discovery");continue;}
-      if(!s->wsi&&!s->connecting&&now>=s->retry_ms) {
+      if(!s->wsi&&monotonic_ms()>=s->retry_ms) {
         struct lws_client_connect_info cc={0};cc.context=context;cc.address=ch==0?"uws.kraken.com":"stream.data.alpaca.markets";
         cc.host=cc.address;cc.origin=cc.address;cc.port=443;cc.ssl_connection=LCCSCF_USE_SSL;
         cc.path=ch==0?"/v2/public":ch==1?"/v2/iex":"/v1beta1/indicative";
         cc.local_protocol_name="nova";cc.opaque_user_data=s;cc.pwsi=&s->wsi;s->connecting=true;
-        if(!lws_client_connect_via_info(&cc)){s->connecting=false;s->retry_ms=now+5000;}
+        s->phase_ms=monotonic_ms();
+        /* A synchronous failure may already have run the error callback.
+           A NULL return never leaves us owning a usable connection. */
+        if(!lws_client_connect_via_info(&cc)&&s->connecting)retry(s,"connect failed");
       }
-      now=n_wall(); /* Connect callbacks can advance timestamps synchronously. */
-      if(s->wsi&&!s->connecting) {
-        if(now-s->last_rx>60000)lws_set_timeout(s->wsi,PENDING_TIMEOUT_USER_OK,LWS_TO_KILL_ASYNC);
-        else if(s->stage==3&&now-s->last_ping>20000)lws_callback_on_writable(s->wsi);
-        else if(s->stage!=3&&now-s->last_rx>15000)lws_set_timeout(s->wsi,PENDING_TIMEOUT_USER_OK,LWS_TO_KILL_ASYNC);
+      if(s->wsi) {
+        uint64_t ms=monotonic_ms();
+        const char *reason=timeout_reason(s,ms);
+        if(reason) {
+          /* Outside lws_service: detach before closing so a close callback
+             can't schedule a second retry, even if no callback arrives. */
+          struct lws *expired=s->wsi;
+          retry(s,reason);
+          lws_set_timeout(expired,PENDING_TIMEOUT_USER_OK,LWS_TO_KILL_SYNC);
+        } else if(s->stage==3&&ms-s->last_ping>20000)lws_callback_on_writable(s->wsi);
       }
     }
     lws_service(context,0);n_tick(e,n_wall());e->storage_ok=!atomic_load(&nr.storage_failed);

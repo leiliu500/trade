@@ -34,3 +34,11 @@ sanitize: | build
 	ASAN_OPTIONS=detect_leaks=1 ./build/test-nova-codec-san
 bench: build/nova
 	./build/nova bench
+
+STREAM_MOCKS = n_mono n_wall lws_create_context lws_client_connect_via_info lws_get_opaque_user_data \
+  lws_service lws_set_timeout lws_callback_on_writable lws_is_final_fragment lws_remaining_packet_payload
+build/test-nova-stream: $(NCORE) nova/src/codec.c nova/src/stream.c nova/tests/stream.c nova/include/nova.h nova/Makefile | build
+	$(CC) $(NFLAGS) -O2 -g $(filter %.c,$^) -o $@ $(NLIBS) -lmsgpackc -lwebsockets $(foreach fn,$(STREAM_MOCKS),-Wl,--wrap=$(fn))
+.PHONY: stream-test
+stream-test: build/test-nova-stream
+	./build/test-nova-stream

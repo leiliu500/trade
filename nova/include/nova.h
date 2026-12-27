@@ -153,6 +153,12 @@ typedef struct {
   bool legacy_crypto;
 #endif
 } NEngine;
+static inline bool n_calendar_fresh(const NEngine *e,uint64_t now) {
+  return e->calendar_checked_ms&&now>=e->calendar_checked_ms&&now-e->calendar_checked_ms<=120000;
+}
+static inline bool n_options_open(const NEngine *e,uint64_t now) {
+  return n_calendar_fresh(e,now)&&e->market_open_ms&&now>=e->market_open_ms&&now<e->market_close_ms;
+}
 #define N_CHECKPOINT_BYTES offsetof(NEngine,spy_rule_totals)
 /* QQQ lives in the checkpoint prefix. Other totals are derived on restore. */
 #define N_TOTALS(e,g) ((g)==4?&(e)->rule_totals:(g)==3?&(e)->spy_rule_totals:&(e)->crypto_rule_totals[g])

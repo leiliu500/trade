@@ -99,11 +99,20 @@ function render(s){
   $('metrics').innerHTML=metrics.map(([label,value,note,c])=>`<article class="metric"><div class="metric-label">${label}</div><div class="metric-value ${c}">${value}</div><div class="metric-note">${note}</div></article>`).join('');
   $('market-title').textContent=tab==='crypto'?'Crypto specialists':'SPY & QQQ option specialists';
   $('market-description').textContent=tab==='crypto'?'Long/short Kraken perpetual futures · independent BTC, ETH and SOL policies':'SPY anchor/reclaim · QQQ expansion/pullback · long calls and puts';
-  $('market-status').textContent=s.streams[tab==='crypto'?0:2]?.status||'Waiting';
+  const feed=tab==='crypto'?0:!s.streams[1]?.connected?1:2;
+  $('market-status').textContent=s.streams[feed]?.status||'Waiting';
   $('markets').className=`markets ${tab}`;
   $('markets').innerHTML=groups.map(g=>{const m=g.market_snapshot,fresh=m.fresh&&now-m.recv_ms<=5000,spread=m.mid?(m.ask-m.bid)/m.mid*10000:0;
     const contracts=s.assets.filter(a=>a.group===m.group&&a.kind===2&&a.eligible);
-    return `<article class="market"><div class="market-top"><span class="symbol">${esc(g.asset)}</span><span class="${fresh?'fresh':'stale'}">${fresh?'● STREAMING':m.samples?'● STALE / CLOSED':'○ WAITING'}</span></div><div class="price">${m.mid?money(m.mid):'—'}</div><div class="spread">${tab==='crypto'?'Kraken perpetual':'IEX underlying'} · ${num(spread,2)} bps spread · ${m.recv_ms?num(Math.max(0,(now-m.recv_ms)/1000),1)+'s since quote':'no quotes yet'}</div>${marketFeatures(g)}<div class="contract-note">${tab==='crypto'?`${num(m.samples)} valid quotes · ${money(s.crypto_size)} maximum position<br>${cryptoHistory(g)}`:`${contracts.length} selected contracts · ${contracts.filter(c=>c.fresh&&now-c.recv_ms<=5000).length} fresh quotes · ${money(s.option_size)} premium cap`}</div></article>`;}).join('');
+    const recent=contracts.filter(c=>c.fresh&&now-c.recv_ms<=5000);
+    let label=fresh?'● STREAMING':!m.samples?'○ WAITING':s.streams[0]?.connected?'● STALE':'● STALE / DISCONNECTED';
+    if(tab==='options'){
+      const ready=recent.some(c=>c.direction>0)&&recent.some(c=>c.direction<0);
+      label=!s.calendar_fresh?'○ CLOCK UNAVAILABLE':!open?'○ CLOSED':
+        !s.streams[1]?.connected||!s.streams[2]?.connected?'● STALE / DISCONNECTED':
+        !fresh?(m.samples?'● STOCK STALE':'○ WAITING'):!ready?'● OPTIONS STALE':'● STREAMING';
+    }
+    return `<article class="market"><div class="market-top"><span class="symbol">${esc(g.asset)}</span><span class="${label==='● STREAMING'?'fresh':'stale'}">${label}</span></div><div class="price">${m.mid?money(m.mid):'—'}</div><div class="spread">${tab==='crypto'?'Kraken perpetual':'IEX underlying'} · ${num(spread,2)} bps spread · ${m.recv_ms?num(Math.max(0,(now-m.recv_ms)/1000),1)+'s since quote':'no quotes yet'}</div>${marketFeatures(g)}<div class="contract-note">${tab==='crypto'?`${num(m.samples)} valid quotes · ${money(s.crypto_size)} maximum position<br>${cryptoHistory(g)}`:`${contracts.length} selected contracts · ${recent.length} fresh quotes · ${money(s.option_size)} premium cap`}</div></article>`;}).join('');
   $('agents').className=`agents ${tab}`;
   $('agents').innerHTML=groups.map(g=>`<div class="agent-group"><h3>${esc(g.asset)}</h3>
     ${g.performance.map(a=>agentCard(a,s.strategy_version,expanded)).join('')}</div>`).join('');
