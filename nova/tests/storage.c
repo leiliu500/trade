@@ -16,7 +16,10 @@ int main(void) {
   snprintf(options,sizeof(options),"-c search_path=%s",schema);setenv("PGOPTIONS",options,1);setenv("FLUX_DATABASE_URL",url,1);
   NConfig c;n_defaults(&c);NEngine *e=malloc(sizeof(*e)),*restored=malloc(sizeof(*e));assert(e&&restored);
   n_init(e,&c,100000);assert(n_restore(e));
-  for(int k=0;k<900;k+=3)n_quote(e,0,100,100.001,100,100,101000+k*1000,101000+k*1000);
+  for(int k=20;k<900;k+=3) {
+    double px=k<300?99.5:100;
+    n_quote(e,0,px,px+.001,100,100,101000+k*1000,101000+k*1000);
+  }
   for(int k=0;k<35;k++)n_quote(e,0,100+k*.02,100.001+k*.02,100,100,1001000+k*1000,1001000+k*1000);
   assert(e->positions[0].qty>0);e->halted=true;
   n_publish(e);atomic_store(&nr.workers_stop,true);n_storage_worker(NULL);assert(!atomic_load(&nr.storage_failed));n_storage_finish();

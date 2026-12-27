@@ -13,7 +13,9 @@
 #define N_CHECKPOINT_VERSION 5
 #define N_CAPTURE 2048
 #define N_PATH 120
-#define N_CRYPTO_ENTRY_RULE "Crypto 15-minute trend v3.1"
+#define N_CRYPTO_TREND_RULE "Crypto 15-minute trend v3.1"
+#define N_CRYPTO_RESUME_RULE "Crypto trend resumption v3.2"
+#define N_CRYPTO_ENTRY_RULE "Crypto adaptive v3.3"
 #define N_CRYPTO_TREND_MS 900000ULL
 #define N_CRYPTO_COOLDOWN_MS 300000ULL
 #define N_TREND_POINTS (N_CRYPTO_TREND_MS/1000+2)
@@ -117,6 +119,7 @@ typedef struct {
   double mid[N_TREND_POINTS];
   unsigned first, count;
 } NCryptoTrend;
+typedef enum { N_WAIT, N_PULLBACK, N_MOMENTUM, N_RANGE_REVERSAL, N_SETUPS } NCryptoSetup;
 typedef struct { uint64_t at; double mid; } NPoint;
 typedef struct {
   NPoint stock[182],premium[N_ASSETS-5][62];
@@ -148,9 +151,10 @@ typedef struct {
   NRuleTotals spy_rule_totals;
   NRuleTotals crypto_rule_totals[3];
   NQQQHistory qqq; /* Derived observations, outside the checkpoint prefix. */
+  NCryptoSetup pending_setup[3]; /* Pending orders are cancelled on restore. */
   NCryptoTrend trend[3]; /* New observations required after reconnect or restart. */
 #ifdef NOVA_CRYPTO_AUDIT
-  bool legacy_crypto;
+  bool legacy_crypto,trend_only,resume_only;
 #endif
 } NEngine;
 static inline bool n_calendar_fresh(const NEngine *e,uint64_t now) {
@@ -196,6 +200,15 @@ extern NRuntime nr;
 const char *n_feature_name(int group, int index);
 void n_features(NEngine *e, int group, bool reset);
 double n_signal(const NEngine *e, int group, const NPolicy *policy);
+typedef struct {
+  bool ready;
+  double move15,move60,prior4,prior14,location,prior_high,prior_low,range_start,mid15;
+} NCryptoPath;
+NCryptoPath n_crypto_path(const NEngine *e,int group);
+const char *n_crypto_setup_name(NCryptoSetup setup);
+const char *n_crypto_setup(const NEngine *e,int g,int side,const NFeatures *f,NPolicy *policy,NCryptoSetup *setup);
+const char *n_crypto_gain_exit(const NEngine *e,int g,double net_bps);
+const char *n_crypto_rule(const NEngine *e);
 double n_crypto_cost(const NEngine *e,int group);
 double n_crypto_trend(const NEngine *e,int group);
 void n_fill_features(NEngine *e,int group,NFeatures *preview);
@@ -212,7 +225,6 @@ const char *n_spy_entry_block(const NEngine *e,int direction,const NFeatures *f,
                               const double values[3],NPolicy *policy);
 double n_score_values(const double values[3],const NPolicy *policy);
 double n_feature_score(const NFeatures *f,const NPolicy *policy);
-const char *n_crypto_entry_block(const NEngine *e,int group,int side,const NFeatures *f);
 void n_qqq_observe(NEngine *e,int asset,bool reset);
 NQQQPath n_qqq_path(const NEngine *e);
 const char *n_qqq_trend_block(const NEngine *e,int side,NPolicy *policy);

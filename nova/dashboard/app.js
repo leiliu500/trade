@@ -56,7 +56,10 @@ function agentCard(a,version,expanded){
 function cryptoHistory(g){
   const seconds=Math.floor(g.trend_observed_s||0);
   if(seconds<900)return `Trend warmup · ${Math.floor(seconds/60)}m ${seconds%60}s of 15m`;
-  return `15m move ${num(g.trend_bps,1)} bps · minimum ${num(2*g.entry_cost_bps,1)} bps · 60s range ${num(g.observed_range_bps,1)} bps · cost ${num(g.entry_cost_bps,1)} bps`;
+  const p=g.crypto_path;
+  const setup=p?.long_setup&&p.long_setup!=='Wait'?`Long · ${esc(p.long_setup)}`
+    :p?.short_setup&&p.short_setup!=='Wait'?`Short · ${esc(p.short_setup)}`:'Wait';
+  return `15m move ${num(g.trend_bps,1)} bps · 60s range ${num(g.observed_range_bps,1)} bps · cost ${num(g.entry_cost_bps,1)} bps<br>Setup before score · ${setup}`;
 }
 function marketFeatures(g){
   const split=Array.isArray(g.deterministic_features);
@@ -66,6 +69,14 @@ function marketFeatures(g){
       : `<strong>${num(f.value,3)}</strong>`;
     return `<div><span>${esc(f.name)}</span>${values}</div>`;
   });
+  const crypto=g.crypto_path;
+  if(crypto){
+    const metric=(label,value)=>`<div><span>${label}</span><strong>${crypto.ready?num(value,2):'—'}</strong></div>`;
+    cells.push(metric('Prior 14m (bps)',crypto.prior_14m_bps),metric('Prior 4m (bps)',crypto.prior_4m_bps),
+      metric('60s move (bps)',crypto.move_60s_bps),metric('15s move (bps)',crypto.move_15s_bps),
+      metric('60s efficiency',crypto.efficiency_60s),metric('60s range position',crypto.location_60s),
+      metric('Prior low',crypto.prior_low),metric('Prior high',crypto.prior_high),metric('15s ago',crypto.mid_15s_ago));
+  }
   const path=g.spy_path;
   if(path){
     const metric=(label,value)=>`<div><span>${label}</span><strong>${path.ready?num(value,2):'—'}</strong></div>`;
@@ -121,7 +132,7 @@ function render(s){
   $('positions').innerHTML=positions.length?positions.map(p=>`<div class="position"><div class="row"><strong>${esc(p.symbol)}</strong><span class="${cls(p.unrealized)}">${money(p.unrealized)}</span></div><p>${p.agent?'AI':'Deterministic'} · ${num(p.qty,8)} ${p.group<3?'units':'contracts'} @ ${money(p.entry)} · ${p.pending===1?'Entry pending':p.pending===-1?'Exit pending':(p.side<0?'Open short':'Open long')}</p></div>`).join(''):'<div class="empty">No positions in this market. Entry and skip reasons appear above.</div>';
   $('telemetry').innerHTML=`<dl>${kv('Average C decision',num(s.mean_decision_ns,0)+' ns')}${kv('p99 decision bucket upper bound',num(s.p99_decision_upper_ns)+' ns')}${kv('Maximum observed decision',num(s.max_decision_ns)+' ns')}${kv('Mean simulated intent-to-fill',num(s.mean_fill_delay_ms,1)+' ms')}${kv('Processed quotes / rejected input',`${num(s.ticks)} / ${num(s.invalid)}`)}${kv('Persistent state',s.storage_ok?'Connected':'FAILED')}${kv('Strategy version',s.strategy_version)}${kv('Current risk peak',money(s.risk_peak))}${kv('Risk renewal',s.risk_reset_schedule||'Operator resume')}${s.risk_next_reset_ms?kv('Next renewal (UTC)',new Date(s.risk_next_reset_ms).toISOString()):''}${kv('Drawdown from current risk peak',num(s.current_drawdown_pct,2)+'%')}${kv('Recorded market samples',num(s.captured_samples))}${kv('Kraken futures fee per side',num(s.crypto_fee_bps)+' bps')}${kv('Estimated funding cost',money(s.estimated_funding)+' · '+num(s.funding_bps_hour)+' bp/hour')}${kv('Option fee per contract / side',money(s.option_fee_per_contract))}</dl><p class="metric-note">Decision timing excludes parsing, TLS, network, AI calls and exchange latency.</p>`;
   const events=s.events.filter(v=>v.symbol==='PORTFOLIO'||relevant(v.group));$('event-count').textContent=`${events.length} VISIBLE`;
-  $('events').innerHTML=events.length?events.map(v=>`<tr><td>${time(v.at_ms)}</td><td>${esc(v.symbol)}</td><td>${v.symbol==='PORTFOLIO'?(v.kind==='risk_daily_reset'?'System':'Operator'):v.agent?'AI':'Deterministic'}</td><td><span class="event-badge">${esc(v.kind.replaceAll('_',' ')+(v.side&&['entry','exit','entry_intent','exit_intent'].includes(v.kind)?v.side<0?' · short':' · long':''))}</span></td><td>${v.price?money(v.price):'—'} / ${num(v.qty,6)}</td><td class="${cls(v.net)}">${v.kind==='exit'?money(v.net):'—'}</td><td>${esc(v.reason)}${v.group>=3&&!v.agent&&v.decision?.rationale&&['entry','entry_intent'].includes(v.kind)?' · '+esc(v.decision.rationale):''}${v.decision?.strategy_version?` · v${num(v.decision.strategy_version)}${v.kind==='exit'?` · ${num(v.held_ms/1000)}s held`:''}`:''}</td></tr>`).join(''):'<tr><td colspan="7" class="empty">No execution events yet. Waiting for qualifying market activity.</td></tr>';
+  $('events').innerHTML=events.length?events.map(v=>`<tr><td>${time(v.at_ms)}</td><td>${esc(v.symbol)}</td><td>${v.symbol==='PORTFOLIO'?(v.kind==='risk_daily_reset'?'System':'Operator'):v.agent?'AI':'Deterministic'}</td><td><span class="event-badge">${esc(v.kind.replaceAll('_',' ')+(v.side&&['entry','exit','entry_intent','exit_intent'].includes(v.kind)?v.side<0?' · short':' · long':''))}</span></td><td>${v.price?money(v.price):'—'} / ${num(v.qty,6)}</td><td class="${cls(v.net)}">${v.kind==='exit'?money(v.net):'—'}</td><td>${esc(v.reason)}${!v.agent&&v.decision?.rationale&&['entry','entry_intent'].includes(v.kind)?' · '+esc(v.decision.rationale):''}${v.decision?.strategy_version?` · v${num(v.decision.strategy_version)}${v.kind==='exit'?` · ${num(v.held_ms/1000)}s held`:''}`:''}</td></tr>`).join(''):'<tr><td colspan="7" class="empty">No execution events yet. Waiting for qualifying market activity.</td></tr>';
   $('ai-status').textContent=`${s.ai_status} · ${num(s.ai_calls)} calls / ${num(s.ai_errors)} errors / ${num(s.ai_tokens)} tokens this process`;
   $('policies').innerHTML=groups.map(g=>{const p=g.ai_policy;return `<article class="policy"><strong>${esc(g.asset)} · ${p.revision?'Revision '+num(p.revision):'Awaiting first review'}</strong><p>${p.model?esc(p.model):'Model router: routine review / loss diagnosis'}</p><p>${p.revision?`${(g.features||[]).map((f,i)=>esc(f.name)+' '+num(p.weights[i],2)).join(' · ')} · threshold ${num(p.threshold,2)}`:'Deterministic policies operate independently of AI availability.'}</p><p>${esc(p.rationale)}</p><p>Minimum hold ${num(p.min_hold_s)}s · reversal confirmation ${num(p.reversal_s)}s · target ${num(p.target_cost_multiple,1)}× estimated costs. Open positions retain their entry policy.</p><small>${p.expires_ms?`Policy ${p.expires_ms>now?'valid until':'expired at'} ${time(p.expires_ms)} ET`:'No approved AI policy'}</small></article>`;}).join('');
 }

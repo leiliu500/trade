@@ -9,6 +9,7 @@ const char *n_current_rule(int group,int agent) {
 }
 static int bucket(int group,int agent,const char *rule) {
   if(!strcmp(rule,N_EARLIER_ENTRY_RULE)||
+     (group<3&&(!strcmp(rule,N_CRYPTO_TREND_RULE)||!strcmp(rule,N_CRYPTO_RESUME_RULE)))||
      (group==4&&!agent&&!strcmp(rule,N_QQQ_ENTRY_RULE))||
      (group==3&&!agent&&(!strcmp(rule,N_SPY_RECHECK_RULE)||!strcmp(rule,N_SPY_DIRECTIONAL_RULE))))return 0;
   return !strcmp(rule,n_current_rule(group,agent))?1:2;

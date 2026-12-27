@@ -27,8 +27,15 @@ const assert=require('node:assert/strict');
   assert.match(await page.locator('#markets').textContent(),/Cost-scaled displacement/);
   assert.match(await page.locator('#agents').textContent(),/Strategy v3/);
   assert.equal(await page.locator('#agents .current-rule').count(),6);
-  assert.match(await page.locator('#agents').textContent(),/Crypto 15-minute trend/);
+  assert.match(await page.locator('#agents').textContent(),/Crypto adaptive v3\.3/);
   assert.match(await page.locator('#markets').textContent(),/Trend warmup|15m move/);
+  assert.equal(await page.locator('#markets .market').filter({hasText:/Prior 14m.*Prior 4m.*60s move.*15s move.*60s efficiency.*60s range position.*Prior low.*Prior high/}).count(),3);
+  const setupLabels=await page.evaluate(()=>['Momentum continuation','Pullback recovery','Range reversal','Wait'].map(
+    label=>cryptoHistory({trend_observed_s:900,crypto_path:{short_setup:label,long_setup:'Wait'}})));
+  assert.match(setupLabels[0],/Short · Momentum continuation/);
+  assert.match(setupLabels[1],/Short · Pullback recovery/);
+  assert.match(setupLabels[2],/Short · Range reversal/);
+  assert.match(setupLabels[3],/Setup before score · Wait/);
   await page.locator('#agents').screenshot({path:'/tmp/nova-crypto-rules.png'});
   await page.locator('details summary').first().click();
   await page.waitForTimeout(2000);

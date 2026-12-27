@@ -95,6 +95,10 @@ def replay(quotes, start, end, slippage):
         info.pop('matching_features')
     for case in cases:
         assert case['wins'] <= case['closed']
+        for asset in case['assets']:
+            assert asset['entries'] == asset['closed'] + int(asset['open'])
+            if case['case'] == 'adaptive':
+                assert sum(asset['setups'].values()) == asset['entries']
         assert math.isclose(sum(a['net'] for a in case['assets']), case['closed_net'], abs_tol=1e-7)
         if not any(a['open'] for a in case['assets']):
             assert math.isclose(case['closed_net'], case['marked_net'], abs_tol=1e-7)
@@ -133,7 +137,7 @@ def main():
             trial = replay(args.quotes, lo, hi, cost)
             results['replay'][label + ('_stress' if cost == 3 else '')] = trial
             print(label, cost, trial['samples'], 'samples')
-            for name in ('v3', 'combined', 'selective'):
+            for name in ('v3', 'combined', 'selective', 'resumption', 'adaptive'):
                 t = trial['cases'][name]
                 print(f"  {name:<12} {t['wins']}/{t['closed']} won, closed {t['closed_net']:.2f}, marked {t['marked_net']:.2f}")
     args.output.write_text(json.dumps(results, indent=2, allow_nan=False)+'\n')

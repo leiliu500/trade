@@ -58,15 +58,6 @@ double n_crypto_trend(const NEngine *e,int g) {
   if(!t->count||e->now_ms-t->at[t->first]<N_CRYPTO_TREND_MS)return 0;
   return log(e->assets[g].mid/t->mid[t->first])*10000;
 }
-const char *n_crypto_entry_block(const NEngine *e,int g,int side,const NFeatures *f) {
-  const NCryptoTrend *t=&e->trend[g];
-  if(!t->count||!e->assets[g].valid||e->now_ms-f->sampled_ms>5000||
-     e->now_ms-t->at[t->first]<N_CRYPTO_TREND_MS)return "Building 15-minute crypto history";
-  double cost=n_crypto_cost(e,g);
-  if(side*n_crypto_trend(e,g)<2*cost)return "15-minute trend below twice trading costs";
-  if(f->range_bps<cost)return "60-second range below trading costs";
-  return NULL;
-}
 /* The shared SPY samples remain unchanged for AI and legacy positions.
    Acceptance needs a path moving away from the anchor. A reclaim loses
    its vote if the crossing fails or the five-second move reverses. */

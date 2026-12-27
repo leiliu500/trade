@@ -9,10 +9,11 @@
 #include <string.h>
 
 enum { BASE, RECHECK, RANGE, TREND, COUNTERTREND, SLOW_REENTRY, EARLY, PATIENT, RUNNER,
-       TREND_LOCK, TREND_PATIENT, COMBINED, SELECTIVE, CASES };
+       TREND_LOCK, TREND_PATIENT, COMBINED, SELECTIVE, RESUMPTION, ADAPTIVE, CASES };
 static const char *names[CASES]={"v3","recheck","range","trend","countertrend","cooldown",
-  "early_lock","patient","runner","trend_lock","trend_patient","combined","selective"};
+  "early_lock","patient","runner","trend_lock","trend_patient","combined","selective","resumption","adaptive"};
 static NEngine cases[CASES];
+static uint64_t entries[3][N_SETUPS];
 typedef struct {
   uint64_t seq,at;
   char symbol[32];
@@ -46,7 +47,7 @@ static double trend_bps(int g,uint64_t at,double mid) {
 
 static void step(int mode,int g,const Quote *q,double trend) {
   NEngine *e=&cases[mode];
-  if(mode==SELECTIVE){apply_quote(e,g,q);return;}
+  if(mode>=SELECTIVE){apply_quote(e,g,q);return;}
   NPosition *p=&e->positions[g];
   const bool aligned=mode==TREND||mode==TREND_LOCK||mode==TREND_PATIENT||mode==COMBINED;
   const bool patient=mode==PATIENT||mode==TREND_PATIENT||mode==COMBINED;
@@ -106,6 +107,12 @@ static void results(int mode) {
     closed+=s->closed;wins+=s->wins;net+=s->net;gains+=s->win_sum;losses+=s->loss_sum;
     json_object *a=json_object_new_object();
     json_object_object_add(a,"symbol",json_object_new_string(n_groups[g]));
+    json_object_object_add(a,"entries",json_object_new_int64(s->entries));
+    if(mode==ADAPTIVE) {
+      json_object *counts=json_object_new_object();
+      for(int k=1;k<N_SETUPS;k++)json_object_object_add(counts,n_crypto_setup_name(k),json_object_new_int64(entries[g][k]));
+      json_object_object_add(a,"setups",counts);
+    }
     json_object_object_add(a,"closed",json_object_new_int64(s->closed));
     json_object_object_add(a,"wins",json_object_new_int64(s->wins));
     json_object_object_add(a,"net",json_object_new_double(s->net));
@@ -131,7 +138,9 @@ int main(int argc,char **argv) {
   if(!start||end<=start||!isfinite(cfg.slippage_bps)||cfg.slippage_bps<0||cfg.slippage_bps>100)return 2;
   for(int j=0;j<CASES;j++) {
     n_init(&cases[j],&cfg,start);
-    cases[j].legacy_crypto=j!=SELECTIVE;
+    cases[j].legacy_crypto=j<SELECTIVE;
+    cases[j].trend_only=j==SELECTIVE;
+    cases[j].resume_only=j==RESUMPTION;
     if(!n_configure_daily_risk(&cases[j],10))return 2;
   }
   cases[SLOW_REENTRY].cfg.cooldown_ms=300000;
@@ -155,7 +164,9 @@ int main(int argc,char **argv) {
     for(int j=0;j<CASES;j++) {
       NEngine *e=&cases[j];
       if(e->positions[g].pending==1&&q.at-e->positions[g].intent_ms>30000)n_tick(e,q.at);
+      uint64_t before=e->stats[g][0].entries;
       step(j,g,&q,trend);
+      if(j==ADAPTIVE&&e->stats[g][0].entries>before)entries[g][e->pending_setup[g]]++;
       if(e->invalid||!e->storage_ok)return 2;
     }
     const NFeatures *f=&cases[BASE].ext.features[g];

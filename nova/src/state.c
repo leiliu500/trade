@@ -75,7 +75,8 @@ static json_object *rule_stats_json(const NEngine *e,int g,int agent,const char 
   const NRuleTotals *totals=N_TOTALS(e,g);
   NStats s;n_rule_stats(e,g,agent,rule,&s);
   json_object *o=json_object_new_object();STR(o,"entry_rule",g==3&&!agent&&!strcmp(rule,N_EARLIER_ENTRY_RULE)?
-    "Earlier SPY deterministic rules":g==4&&!agent&&!strcmp(rule,N_EARLIER_ENTRY_RULE)?
+    "Earlier SPY deterministic rules":g<3&&!strcmp(rule,N_EARLIER_ENTRY_RULE)?
+    "Earlier crypto rules":g==4&&!agent&&!strcmp(rule,N_EARLIER_ENTRY_RULE)?
     "Earlier QQQ deterministic rules":rule);
   STR(o,"scope","Full-ledger entry-rule totals, retained across restarts; not a controlled comparison");
   BOOL(o,"history_complete",totals->ready);
@@ -117,9 +118,25 @@ json_object *n_agent_context(const NEngine *e, int g) {
   STR(o,"asset",n_groups[g]);NUM(o,"strategy_version",N_VERSION);
   if(g<3) {
     const NCryptoTrend *t=&e->trend[g];
-    uint64_t elapsed=t->count&&e->assets[g].valid&&e->now_ms-e->ext.features[g].sampled_ms<=5000?
-      e->now_ms-t->at[t->first]:0;
-    STR(o,"entry_rules",N_CRYPTO_ENTRY_RULE ". Require aligned trend of twice round-trip cost, 60s range covering cost and full score again at fill.");
+    uint64_t last=t->count?t->at[(t->first+t->count-1)%N_TREND_POINTS]:0;
+    uint64_t elapsed=t->count&&e->assets[g].valid&&e->now_ms-last<=5000?last-t->at[t->first]:0;
+    STR(o,"entry_rules",N_CRYPTO_ENTRY_RULE ". Both agents can enter on a pullback recovery, strong momentum "
+        "continuation or sideways range reversal. The same setup and frozen score must qualify at fill.");
+    NCryptoPath p=n_crypto_path(e,g);
+    json_object *path=json_object_new_object();
+    BOOL(path,"ready",p.ready);
+    NUM(path,"prior_14m_bps",p.prior14);NUM(path,"prior_4m_bps",p.prior4);
+    NUM(path,"move_60s_bps",p.move60);NUM(path,"move_15s_bps",p.move15);
+    NUM(path,"location_60s",p.location);NUM(path,"efficiency_60s",e->ext.features[g].efficiency);
+    NUM(path,"prior_high",p.prior_high);NUM(path,"prior_low",p.prior_low);
+    NUM(path,"range_start",p.range_start);NUM(path,"mid_15s_ago",p.mid15);
+    for(int side=-1;side<=1;side+=2) {
+      NCryptoSetup setup;
+      const char *why=n_crypto_setup(e,g,side,&e->ext.features[g],NULL,&setup);
+      STR(path,side>0?"long_setup":"short_setup",n_crypto_setup_name(setup));
+      if(why)STR(path,side>0?"long_block":"short_block",why);
+    }
+    json_object_object_add(o,"crypto_path",path);
     NUM(o,"trend_observed_s",fmin(900,elapsed/1000.));
     NUM(o,"trend_bps",elapsed>=N_CRYPTO_TREND_MS?n_crypto_trend(e,g):0);
     NUM(o,"entry_cost_bps",e->assets[g].valid?n_crypto_cost(e,g):0);
