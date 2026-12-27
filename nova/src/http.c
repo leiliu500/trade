@@ -125,6 +125,21 @@ void *n_http_worker(void *arg) {
       } else if (!strcmp(path, "/app.js")) {
         file = "nova/dashboard/app.js";
         type = "text/javascript";
+      } else if (!strcmp(path, "/lottery.js")) {
+        file = "nova/dashboard/lottery.js";
+        type = "text/javascript";
+      } else if (!strcmp(path, "/lottery/math.mjs")) {
+        file = "nova/dashboard/lottery/math.mjs";
+        type = "text/javascript";
+      } else if (!strcmp(path, "/lottery/powerball.mjs")) {
+        file = "nova/dashboard/lottery/powerball.mjs";
+        type = "text/javascript";
+      } else if (!strcmp(path, "/lottery/mega-millions.mjs")) {
+        file = "nova/dashboard/lottery/mega-millions.mjs";
+        type = "text/javascript";
+      } else if (!strcmp(path, "/lottery/superlotto-plus.mjs")) {
+        file = "nova/dashboard/lottery/superlotto-plus.mjs";
+        type = "text/javascript";
       } else if (!strcmp(path, "/style.css")) {
         file = "nova/dashboard/style.css";
         type = "text/css";

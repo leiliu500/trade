@@ -3,9 +3,59 @@ const $=id=>document.getElementById(id), esc=v=>String(v??'').replace(/[&<>"']/g
 const money=v=>Number(v||0).toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2});
 const num=(v,d=0)=>Number(v||0).toLocaleString('en-US',{maximumFractionDigits:d}), cls=v=>v>0?'positive':v<0?'negative':'';
 const time=t=>t?new Date(t).toLocaleTimeString('en-US',{hour12:false,timeZone:'America/New_York'}):'—';
-let tab='crypto',state;
-function setTab(value){tab=value;for(const b of document.querySelectorAll('[role=tab]')){const selected=b.dataset.tab===tab;b.setAttribute('aria-selected',selected);b.tabIndex=selected?0:-1;}$('market-panel').setAttribute('aria-labelledby',`${tab}-tab`);if(state)render(state);}
-document.querySelectorAll('[role=tab]').forEach(b=>{b.addEventListener('click',()=>setTab(b.dataset.tab));b.addEventListener('keydown',e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key)){e.preventDefault();setTab(e.key==='Home'?'crypto':e.key==='End'?'options':tab==='crypto'?'options':'crypto');$(`${tab}-tab`).focus();}});});
+let tab='crypto',state,lotteryModule;
+const tabs=[...document.querySelectorAll('[role=tab]')];
+// Load the game models only on first use so trading views remain independent.
+async function showLottery(visible){
+  if(!visible&&!lotteryModule)return;
+  try{
+    lotteryModule??=import('./lottery.js');
+    const lottery=await lotteryModule;
+    lottery.setVisible(tab==='lottery');
+    $('lottery-loading').hidden=true;
+  }catch(error){
+    $('lottery-loading').textContent='Unable to load the lottery models. Reload the dashboard to try again.';
+    $('lottery-loading').hidden=false;
+    console.error(error);
+  }
+}
+function setTab(value){
+  tab=value;
+  for(const b of tabs){
+    const selected=b.dataset.tab===tab;
+    b.setAttribute('aria-selected',selected);
+    b.tabIndex=selected?0:-1;
+  }
+  const lottery=tab==='lottery';
+  for(const area of ['intro','status','footer']){
+    $(`trading-${area}`).hidden=lottery;
+    $(`lottery-${area}`).hidden=!lottery;
+  }
+  $('market-panel').hidden=lottery;
+  $('lottery-panel').hidden=!lottery;
+  $('brand-note').textContent=lottery?'DRAW GAMES':'TRADING DESK';
+  document.title=lottery?'NOVA · California Lottery':'NOVA · Trading desk';
+  if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
+  $('feed-label').textContent=lottery?'PACIFIC TIME':'FREE MARKET DATA';
+  if(!lottery)$('market-panel').setAttribute('aria-labelledby',`${tab}-tab`);
+  showLottery(lottery);
+  if(state)render(state);
+}
+tabs.forEach((b,i)=>{
+  b.addEventListener('click',()=>setTab(b.dataset.tab));
+  b.addEventListener('keydown',e=>{
+    const next={Home:0,End:tabs.length-1,ArrowLeft:(i+tabs.length-1)%tabs.length,ArrowRight:(i+1)%tabs.length}[e.key];
+    if(!Number.isInteger(next))return;
+    e.preventDefault();
+    setTab(tabs[next].dataset.tab);
+    tabs[next].focus();
+  });
+});
+function openFragment(){
+  const target=tabs.find(t=>'#'+t.dataset.tab===location.hash);
+  if(target)setTab(target.dataset.tab);
+}
+window.addEventListener('hashchange',openFragment);
 const relevant=g=>tab==='crypto'?g<3:g>=3;
 const kv=(k,v)=>`<div class="kv"><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`;
 function outcomeBreakdown(a){
@@ -101,6 +151,7 @@ function render(s){
   const stats=s.groups.flatMap(g=>g.performance),closed=stats.reduce((a,v)=>a+v.closed,0),entries=stats.reduce((a,v)=>a+v.entries,0),fees=stats.reduce((a,v)=>a+v.fees,0);
   $('connection').textContent=age>3000?'Engine snapshot stale':s.healthy?'Streams active':'Check stream status';
   $('connection').className=s.healthy?'positive':'';
+  if(tab==='lottery')return;
   $('time').textContent=`${time(now)} ET`;
   const paused=s.ai_retry_ms>now;
   const aiStatus=paused?`${s.ai_status}. Next retry at ${time(s.ai_retry_ms)} ET. Deterministic agents operate independently.`:s.ai_status;
@@ -141,4 +192,5 @@ function render(s){
   $('policies').innerHTML=groups.map(g=>{const p=g.ai_policy;return `<article class="policy"><strong>${esc(g.asset)} · ${p.revision?'Revision '+num(p.revision):'Awaiting first review'}</strong><p>${p.model?esc(p.model):'Model router: routine review / loss diagnosis'}</p><p>${p.revision?`${(g.features||[]).map((f,i)=>esc(f.name)+' '+num(p.weights[i],2)).join(' · ')} · threshold ${num(p.threshold,2)}`:'Deterministic policies operate independently of AI availability.'}</p><p>${esc(p.rationale)}</p><p>Minimum hold ${num(p.min_hold_s)}s · reversal confirmation ${num(p.reversal_s)}s · target ${num(p.target_cost_multiple,1)}× estimated costs. Open positions retain their entry policy.</p><small>${p.expires_ms?`Policy ${p.expires_ms>now?'valid until':'expired at'} ${time(p.expires_ms)} ET`:'No approved AI policy'}</small></article>`;}).join('');
 }
 async function poll(){try{const r=await fetch('/api/state',{cache:'no-store',signal:AbortSignal.timeout(5000)});if(!r.ok)throw Error(`HTTP ${r.status}`);state=await r.json();render(state);}catch(e){$('connection').textContent='Connection lost';$('connection').className='negative';$('notice').textContent='Dashboard data is stale. Reconnecting to the engine…';$('notice').className='notice error';}finally{setTimeout(poll,1500);}}
+openFragment();
 poll();

@@ -129,6 +129,26 @@ If three minutes pass without a single accepted Kraken quote across BTC, ETH and
 
 During a confirmed open session, Alpaca gets a minute of grace after the open or reconnect. The stock stream reconnects when SPY or QQQ goes a minute without a valid quote. The options stream checks calls and puts separately for each root. A full minute without quotes across a selected side or on a held contract triggers a reconnect. One quiet unheld strike does not. Quote silence outside the session or with an unavailable clock does not trigger this check. The five-second execution cutoff remains in effect.
 
+## California Lottery tab
+
+Open [Lottery](http://localhost:3001/#lottery) for [Powerball](https://www.calottery.com/en/draw-games/powerball), [Mega Millions](https://www.calottery.com/en/draw-games/mega-millions) and [SuperLotto Plus](https://www.calottery.com/en/draw-games/superlotto-plus). The browser uses its clock and the published weekly schedule in Pacific time. Picks roll over at the scheduled draw.
+
+Each game has its own rules, selection algorithm and explanation in `dashboard/lottery/`. The models load when you first open the Lottery tab. They count all possible five-number sets under a fair draw. No past results are needed. `C(n,k)` is the number of ways to choose k distinct items from n, ignoring order.
+
+| Game | Pattern probability and selection method |
+| --- | --- |
+| [Powerball](dashboard/lottery/powerball.mjs) | Split 1–69 into three bands of 23. The multivariate hypergeometric probability of counts (a,b,c) is `C(23,a) × C(23,b) × C(23,c) / C(69,5)`. Choose among the three tied modes (permutations of 1,2,2), then use a partial Fisher–Yates shuffle within each band. The card reports the probability of the exact ordered split. |
+| [Mega Millions](dashboard/lottery/mega-millions.mjs) | Dynamic programming counts sets of k balls from 1–n with sum s using `D(n,k,s) = D(n−1,k,s) + D(n−1,k−1,s−n)`. The narrowest symmetric interval around 177.5 covering at least half the sets is 147–208. Select a rank among all 6,159,946 sets in that interval and decode it backwards. The card reports `D(70,5,s) / C(70,5)` for the exact sum. |
+| [SuperLotto Plus](dashboard/lottery/superlotto-plus.mjs) | For span r between the smallest and largest ball, the probability is `(47−r) × C(r−1,3) / C(47,5)`. The most common span is 36. Choose one of 11 endpoint pairs and decode a rank among 6,545 interior triples using the combinatorial number system. |
+
+[Shared math](dashboard/lottery/math.mjs) supplies combinations and repeatable pseudorandom choices. The game ID and Pacific draw date seed separate main and bonus streams. **Random pick** uses browser randomness with no pattern constraints. **Show draw pick** restores the original selection.
+
+**Why these numbers?** explains the displayed pattern and its probability. A common pattern gives no advantage to an individual line. For main pool size N and bonus pool size B, the chance of at least one main match is `1 − C(N − 5, 5) / C(N, 5)`. Jackpot odds are one in `C(N, 5) × B` for every valid line.
+
+**Save pick** keeps the game, date, numbers and selection method in this browser. Earlier balanced and random picks retain their original numbers and dates. After the scheduled draw, use **Check against official numbers** to enter the winning line with the bonus ball last. For model picks, the checker compares patterns separately from number matches. The comparison is temporary and does not validate a ticket or award a prize. The tab does not fetch lottery results, buy tickets, call AI or affect the trading account.
+
+Run `node nova/tests/lottery-math.mjs` to verify the formulas against exhaustive enumeration of 24,875,466 main sets and check repeatability across 25 years of scheduled dates. Run `node nova/tests/lottery.cjs` with Playwright and Chromium installed to test the local files offline. Set `NOVA_URL=http://127.0.0.1:3001/` to test the running dashboard.
+
 ## Validation and replay
 
 Run `make -f nova/Makefile stream-test ai-test` to simulate failed handshakes, missing callbacks, partial subscriptions, stalled tickers, prolonged quote loss and AI quota recovery without a network connection.
