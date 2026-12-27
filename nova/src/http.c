@@ -36,6 +36,7 @@ static json_object *current(bool *healthy) {
   *e=nr.snapshot;
   json_object *o=n_json(e);
   json_object_object_add(o,"ai_status",json_object_new_string(nr.ai_status));
+  json_object_object_add(o,"ai_retry_ms",json_object_new_int64((int64_t)nr.ai_retry_ms));
   json_object_object_add(o,"ai_calls",json_object_new_int64((int64_t)nr.ai_calls));
   json_object_object_add(o,"ai_errors",json_object_new_int64((int64_t)nr.ai_errors));
   json_object_object_add(o,"ai_tokens",json_object_new_int64((int64_t)nr.ai_tokens));

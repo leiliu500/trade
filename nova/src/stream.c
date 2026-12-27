@@ -201,17 +201,49 @@ static int callback(struct lws *wsi,enum lws_callback_reasons reason,void *user,
   }
   return 0;
 }
+/* The shared context also owns the Alpaca sockets. Keep those intact if
+   the session may be active or an option still needs management. */
+static bool can_rebuild(const NEngine *e,uint64_t wall) {
+  for(int g=3;g<N_GROUPS;g++)if(e->positions[g].asset>=0)return false;
+  if(!nr.credentials)return true;
+  if(!n_calendar_fresh(e,wall)||!e->market_open_ms)return false;
+  return e->market_open_ms>wall+60000||(e->market_close_ms&&wall>=e->market_close_ms);
+}
+static void close_context(NEngine *e) {
+  lws_sul_cancel(&timer);
+  for(int ch=0;ch<3;ch++) {
+    feeds[ch].wsi=NULL;
+    n_disconnect(e,ch);
+  }
+  lws_context_destroy(context);context=NULL;
+}
 int n_stream(NEngine *e,unsigned seconds) {
   struct lws_protocols protocols[]={{"nova",callback,0,65536,0,NULL,0},{NULL,NULL,0,0,0,NULL,0}};
   struct lws_context_creation_info ci={0};ci.port=CONTEXT_PORT_NO_LISTEN;ci.protocols=protocols;ci.options=LWS_SERVER_OPTION_DO_SSL_GLOBAL_INIT;
-  lws_set_log_level(LLL_ERR|LLL_WARN,NULL);context=lws_create_context(&ci);if(!context)return 1;
-  for(int ch=0;ch<3;ch++)feeds[ch]=(Stream){.engine=e,.channel=ch,.backoff=1};
-  lws_sul_schedule(context,0,&timer,wake,100*LWS_US_PER_MS);
+  lws_set_log_level(LLL_ERR|LLL_WARN,NULL);
   uint64_t started=n_wall(),published=0,revision=0;
+  uint64_t last_book=monotonic_ms(),last_recv=0,rebuild_delay=180000;
+  int result=0;
   while(!atomic_load(&nr.stop)&&(!seconds||n_wall()-started<(uint64_t)seconds*1000)) {
     uint64_t now=n_wall();NCatalog catalog;
     pthread_mutex_lock(&nr.mu);catalog=nr.catalog;pthread_mutex_unlock(&nr.mu);
     e->market_open_ms=catalog.market_open_ms;e->market_close_ms=catalog.market_close_ms;e->calendar_checked_ms=catalog.checked_ms;
+    /* Unlike socket timers this deadline survives reconnection attempts,
+       subscription replies, heartbeats and rejected quotes. */
+    uint64_t ms=monotonic_ms();
+    if(context&&ms-last_book>=rebuild_delay&&can_rebuild(e,now)) {
+      fprintf(stderr,"NOVA no accepted Kraken quotes for %llus. Rebuilding WebSocket context\n",
+              (unsigned long long)((ms-last_book)/1000));
+      close_context(e);
+      last_book=ms;
+      rebuild_delay=rebuild_delay<900000?rebuild_delay*2:1800000;
+    }
+    if(!context) {
+      context=lws_create_context(&ci);
+      if(!context){result=1;break;}
+      for(int ch=0;ch<3;ch++)feeds[ch]=(Stream){.engine=e,.channel=ch,.backoff=1};
+      lws_sul_schedule(context,0,&timer,wake,100*LWS_US_PER_MS);
+    }
     if(catalog.revision!=revision) {
       char before[N_ASSETS][32];for(int i=0;i<N_ASSETS;i++)snprintf(before[i],32,"%s",e->assets[i].symbol);
       for(int i=5;i<N_ASSETS;i++)e->assets[i].eligible=false;
@@ -247,8 +279,20 @@ int n_stream(NEngine *e,unsigned seconds) {
         } else if(s->stage==3&&ms-s->last_ping>20000)lws_callback_on_writable(s->wsi);
       }
     }
-    lws_service(context,0);n_tick(e,n_wall());e->storage_ok=!atomic_load(&nr.storage_failed);
+    if(lws_service(context,0)<0) {
+      fprintf(stderr,"NOVA WebSocket service failed. Stopping for supervisor restart\n");
+      result=1;break;
+    }
+    n_tick(e,n_wall());e->storage_ok=!atomic_load(&nr.storage_failed);
+    for(int g=0;g<3;g++) {
+      const NAsset *a=&e->assets[g];
+      if(a->valid&&a->recv_ms>last_recv) {
+        last_recv=a->recv_ms;
+        last_book=monotonic_ms();rebuild_delay=180000;
+      }
+    }
     if(now-published>=250){n_publish(e);published=now;}
   }
-  lws_sul_cancel(&timer);lws_context_destroy(context);context=NULL;n_publish(e);return 0;
+  if(context){lws_sul_cancel(&timer);lws_context_destroy(context);context=NULL;}
+  n_publish(e);return result;
 }

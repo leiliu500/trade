@@ -9,7 +9,7 @@ COPY config config
 COPY skills skills
 COPY knowledge knowledge
 COPY nova nova
-RUN make -j2 && make test && make sanitize && make -f nova/Makefile -j2 && make -f nova/Makefile test codec-test stream-test && make -f nova/Makefile sanitize
+RUN make -j2 && make test && make sanitize && make -f nova/Makefile -j2 && make -f nova/Makefile test codec-test stream-test ai-test && make -f nova/Makefile sanitize
 FROM debian:bookworm-slim
 RUN apt-get update && apt-get install -y --no-install-recommends libcurl4 libjson-c5 libpq5 libwebsockets17 libmsgpackc2 curl ca-certificates && rm -rf /var/lib/apt/lists/* && useradd --uid 10001 --create-home trader
 WORKDIR /app

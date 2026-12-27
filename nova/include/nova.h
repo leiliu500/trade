@@ -193,7 +193,7 @@ typedef struct {
   bool proposal_ready[N_GROUPS];
   atomic_bool stop, workers_stop, storage_failed;
   char ai_status[128];
-  uint64_t ai_calls, ai_errors, ai_tokens;
+  uint64_t ai_calls, ai_errors, ai_tokens, ai_retry_ms;
   bool credentials, ai_enabled;
 } NRuntime;
 extern NRuntime nr;
@@ -279,7 +279,7 @@ int n_kraken_feed(NEngine *e, json_object *message, uint64_t recv);
 json_object *n_decode(const void *data, size_t len, bool packed);
 int n_stream(NEngine *e, unsigned seconds);
 json_object *n_get(const char *url, long *status);
-json_object *n_response(json_object *body, long *status);
+json_object *n_response(json_object *body, long *status, uint64_t *retry_after_s);
 void *n_catalog_worker(void *arg);
 void *n_ai_worker(void *arg);
 void *n_http_worker(void *arg);

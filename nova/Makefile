@@ -42,3 +42,9 @@ build/test-nova-stream: $(NCORE) nova/src/codec.c nova/src/stream.c nova/tests/s
 .PHONY: stream-test
 stream-test: build/test-nova-stream
 	./build/test-nova-stream
+
+build/test-nova-ai: $(NCORE) nova/src/ai.c nova/tests/ai.c nova/include/nova.h nova/Makefile | build
+	$(CC) $(NFLAGS) -O2 -g $(filter %.c,$^) -o $@ $(NLIBS) -Wl,--wrap=n_wall -Wl,--wrap=usleep
+.PHONY: ai-test
+ai-test: build/test-nova-ai
+	./build/test-nova-ai

@@ -32,8 +32,44 @@ static json_object *output(json_object *response) {
   }
   return NULL;
 }
+/* A single API key serves all assets. Never put provider messages, request
+   bodies or identifiers into the public snapshot or logs. Called under nr.mu. */
+static void failed_review(int g,long status,json_object *response,uint64_t retry_after_s,
+                          uint64_t *rate_delay_s) {
+  json_object *error=n_member(response,"error");
+  const char *code=n_string(error,"code"),*type=n_string(error,"type");
+  const char *reason=NULL;
+  uint64_t pause=0;
+  if(!strcmp(code,"credit_balance_exhausted")||!strcmp(code,"insufficient_quota")||
+     !strcmp(type,"insufficient_quota")||!strcmp(code,"billing_hard_limit_reached")) {
+    reason=!strcmp(code,"credit_balance_exhausted")?"OpenAI credits exhausted. Add API credits":
+      "OpenAI quota exhausted. Check API billing and limits";
+    pause=1800;
+  } else if(status==401||status==403) {
+    reason="OpenAI access denied. Check API key and permissions";
+    pause=1800;
+  } else if(status==429) {
+    reason="OpenAI rate limit";
+    pause=*rate_delay_s;
+    *rate_delay_s=pause<900?pause*2:1800;
+  } else if(status==503&&retry_after_s) {
+    reason="OpenAI temporarily unavailable";
+    pause=120;
+  }
+  nr.ai_errors++;
+  if(pause) {
+    if(retry_after_s>pause)pause=retry_after_s;
+    nr.ai_retry_ms=n_wall()+pause*1000;
+    snprintf(nr.ai_status,sizeof(nr.ai_status),"AI reviews paused (HTTP %ld). %s",status,reason);
+    fprintf(stderr,"NOVA %s. Retrying in %llus\n",nr.ai_status,(unsigned long long)pause);
+  } else {
+    const char *detail=status==200?"invalid or incomplete policy":status?"API request failed":"network request failed";
+    snprintf(nr.ai_status,sizeof(nr.ai_status),"%s %s (HTTP %ld). Deterministic agents continue",n_groups[g],detail,status);
+  }
+}
 void *n_ai_worker(void *arg) {
   (void)arg;uint64_t next[N_GROUPS]={0};
+  uint64_t rate_delay_s=120;
   const char *files[N_GROUPS]={"btc","eth","sol","spy","qqq"};
   char skill[6000];
   if(!read_text("nova/skills/ai-policy.md",skill,sizeof(skill))) {
@@ -41,7 +77,9 @@ void *n_ai_worker(void *arg) {
   }
   while(!atomic_load(&nr.workers_stop)) {
     for(int g=0;g<N_GROUPS&&!atomic_load(&nr.workers_stop);g++) {
-      uint64_t now=n_wall();if(!nr.ai_enabled||now<next[g])continue;
+      uint64_t now=n_wall();
+      if(!nr.ai_enabled||now<nr.ai_retry_ms)break;
+      if(now<next[g])continue;
       NEngine *e=malloc(sizeof(*e));if(!e)return NULL;
       pthread_mutex_lock(&nr.mu);*e=nr.snapshot;pthread_mutex_unlock(&nr.mu);
       if(e->assets[g].samples<20||!e->assets[g].valid||now-e->assets[g].recv_ms>5000||!e->storage_ok){free(e);continue;}
@@ -62,16 +100,19 @@ void *n_ai_worker(void *arg) {
       json_object_object_add(format,"name",json_object_new_string("asset_policy"));
       json_object_object_add(format,"strict",json_object_new_boolean(true));
       json_object_object_add(format,"schema",schema());json_object_object_add(text,"format",format);json_object_object_add(body,"text",text);
-      pthread_mutex_lock(&nr.mu);snprintf(nr.ai_status,128,"Reviewing %s using %s",n_groups[g],model);nr.ai_calls++;pthread_mutex_unlock(&nr.mu);
-      long status;json_object *response=n_response(body,&status),*proposal=response?output(response):NULL;
+      pthread_mutex_lock(&nr.mu);nr.ai_retry_ms=0;snprintf(nr.ai_status,128,"Reviewing %s using %s",n_groups[g],model);nr.ai_calls++;pthread_mutex_unlock(&nr.mu);
+      long status;uint64_t retry_after_s;
+      json_object *response=n_response(body,&status,&retry_after_s);
+      json_object *proposal=status==200&&response?output(response):NULL;
       NPolicy p={0};NExitPolicy exits={0};bool valid=proposal&&n_policy_validate(proposal,&p)&&n_exit_validate(proposal,&exits);
       pthread_mutex_lock(&nr.mu);
+      if(status==200)rate_delay_s=120;
       if(valid) {
         p.expires_ms=n_wall()+3600000;snprintf(p.model,64,"%s",model);
         nr.proposals[g]=p;nr.proposal_exits[g]=exits;nr.proposal_ready[g]=true;
         snprintf(nr.ai_status,128,"%s policy validated; %s",n_groups[g],model);
-      } else {nr.ai_errors++;snprintf(nr.ai_status,128,"%s review failed (HTTP %ld / output validation); deterministic agents continue",n_groups[g],status);}
-      if(response)nr.ai_tokens+=(uint64_t)n_number(n_member(response,"usage"),"total_tokens");
+      } else failed_review(g,status,response,retry_after_s,&rate_delay_s);
+      if(status==200&&response)nr.ai_tokens+=(uint64_t)n_number(n_member(response,"usage"),"total_tokens");
       pthread_mutex_unlock(&nr.mu);
       json_object_put(proposal);json_object_put(response);json_object_put(body);json_object_put(input);free(e);
       next[g]=n_wall()+(valid?600000:120000);
