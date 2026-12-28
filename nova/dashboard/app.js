@@ -3,7 +3,7 @@ const $=id=>document.getElementById(id), esc=v=>String(v??'').replace(/[&<>"']/g
 const money=v=>Number(v||0).toLocaleString('en-US',{style:'currency',currency:'USD',minimumFractionDigits:2,maximumFractionDigits:2});
 const num=(v,d=0)=>Number(v||0).toLocaleString('en-US',{maximumFractionDigits:d}), cls=v=>v>0?'positive':v<0?'negative':'';
 const time=t=>t?new Date(t).toLocaleTimeString('en-US',{hour12:false,timeZone:'America/New_York'}):'—';
-let tab='crypto',state,lotteryModule;
+let tab='crypto',state,lotteryModule,researchModule;
 const tabs=[...document.querySelectorAll('[role=tab]')];
 // Load the game models only on first use so trading views remain independent.
 async function showLottery(visible){
@@ -26,18 +26,27 @@ function setTab(value){
     b.setAttribute('aria-selected',selected);
     b.tabIndex=selected?0:-1;
   }
-  const lottery=tab==='lottery';
+  const lottery=tab==='lottery',research=tab==='research';
   for(const area of ['intro','status','footer']){
     $(`trading-${area}`).hidden=lottery;
     $(`lottery-${area}`).hidden=!lottery;
   }
-  $('market-panel').hidden=lottery;
+  $('trading-intro').hidden=lottery||research;
+  $('market-panel').hidden=lottery||research;
+  $('research-panel').hidden=!research;
   $('lottery-panel').hidden=!lottery;
   $('brand-note').textContent=lottery?'DRAW GAMES':'TRADING DESK';
-  document.title=lottery?'NOVA · California Lottery':'NOVA · Trading desk';
+  document.title=lottery?'NOVA · California Lottery':research?'NOVA · Research benchmark':'NOVA · Trading desk';
   if(location.hash!=='#'+tab)history.replaceState(null,'','#'+tab);
-  $('feed-label').textContent=lottery?'PACIFIC TIME':'FREE MARKET DATA';
-  if(!lottery)$('market-panel').setAttribute('aria-labelledby',`${tab}-tab`);
+  $('feed-label').textContent=lottery?'PACIFIC TIME':research?'FORWARD PAPER TEST':'FREE MARKET DATA';
+  if(!lottery&&!research)$('market-panel').setAttribute('aria-labelledby',`${tab}-tab`);
+  if(research||researchModule){
+    researchModule??=import('./research.js');
+    researchModule.then(module=>module.setVisible(tab==='research')).catch(()=>{
+      $('research-message').textContent='Unable to load the comparison. Reload this page to try again.';
+      $('research-message').hidden=false;
+    });
+  }
   showLottery(lottery);
   if(state)render(state);
 }
@@ -151,7 +160,7 @@ function render(s){
   const stats=s.groups.flatMap(g=>g.performance),closed=stats.reduce((a,v)=>a+v.closed,0),entries=stats.reduce((a,v)=>a+v.entries,0),fees=stats.reduce((a,v)=>a+v.fees,0);
   $('connection').textContent=age>3000?'Engine snapshot stale':s.healthy?'Streams active':'Check stream status';
   $('connection').className=s.healthy?'positive':'';
-  if(tab==='lottery')return;
+  if(tab==='lottery'||tab==='research')return;
   $('time').textContent=`${time(now)} ET`;
   const paused=s.ai_retry_ms>now;
   const aiStatus=paused?`${s.ai_status}. Next retry at ${time(s.ai_retry_ms)} ET. Deterministic agents operate independently.`:s.ai_status;

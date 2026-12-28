@@ -4,7 +4,7 @@ NLIBS = $(shell pkg-config --libs json-c libpq libcurl) -lm -lpthread
 NCORE = nova/src/engine.c nova/src/crypto.c nova/src/qqq.c nova/src/strategy.c nova/src/state.c nova/src/feed.c nova/src/cohorts.c nova/src/selection.c
 NSRC = $(NCORE) nova/src/codec.c nova/src/api.c nova/src/catalog.c nova/src/stream.c nova/src/ai.c nova/src/storage.c nova/src/http.c nova/src/main.c
 .PHONY: all test sanitize bench
-all: build/nova build/test-nova-pg
+all: build/nova build/test-nova-pg build/nova-research
 build:
 	mkdir -p build
 build/nova: $(NSRC) nova/include/nova.h nova/Makefile | build
@@ -48,3 +48,20 @@ build/test-nova-ai: $(NCORE) nova/src/ai.c nova/tests/ai.c nova/include/nova.h n
 .PHONY: ai-test
 ai-test: build/test-nova-ai
 	./build/test-nova-ai
+
+RESEARCH = $(NCORE) nova/src/api.c nova/research/book.c nova/research/options.c nova/research/perps.c nova/research/feeds.c nova/research/ledger.c
+RFLAGS = $(NFLAGS) -Inova/research -ffunction-sections -fdata-sections
+RLIBS = $(NLIBS) -Wl,--gc-sections -lsqlite3
+build/nova-research: $(RESEARCH) nova/research/main.c nova/research/research.h nova/include/nova.h nova/Makefile | build
+	$(CC) $(RFLAGS) -O2 -g $(filter %.c,$^) -o $@ $(RLIBS)
+build/test-nova-research: $(RESEARCH) nova/tests/native_research.c nova/research/research.h nova/include/nova.h nova/Makefile | build
+	$(CC) $(RFLAGS) -O2 -g $(filter %.c,$^) -o $@ $(RLIBS)
+.PHONY: research-test research-proof research-sanitize
+research-test: build/test-nova-research
+	./build/test-nova-research
+research-sanitize: | build
+	$(CC) $(RFLAGS) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(RESEARCH) nova/tests/native_research.c -o build/test-research-san $(RLIBS)
+	ASAN_OPTIONS=detect_leaks=1 ./build/test-research-san
+LEAN ?= lean
+research-proof:
+	$(LEAN) nova/research/Rules.lean

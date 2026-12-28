@@ -9,7 +9,7 @@ The replacement runs in the **existing `flux` Docker Compose service, PostgreSQL
 Configure the private, untracked `.env` file with `ALPACA_API_KEY`, `ALPACA_API_SECRET`, `OPENAI_API_KEY` and the existing `POSTGRES_PASSWORD`. The supplied Alpaca key ID is stored only there. Do not put secrets in tracked files or command arguments.
 
 ```sh
-docker-compose up -d --build system
+docker-compose up -d --build system research
 docker-compose ps
 docker-compose logs --tail=40 system
 # Existing dashboard: http://localhost:3001/
@@ -17,7 +17,9 @@ docker-compose logs --tail=40 system
 
 `nova/compose.yaml` is an optional isolated development harness; it is not needed by the existing deployment. During this implementation it was used temporarily on port 3002. Its services are stopped when the replacement moves to port 3001. It does not replace or delete the original database.
 
-Native dependencies: C17 compiler, make, pkg-config, json-c, libcurl, libpq, libwebsockets and msgpack-c. Build from the repository root:
+The [Research tab](http://localhost:3001/#research) compares the two existing paper agents together against five new per-asset strategies. Its [C17 worker and verification notes](research/README.md) describe the data requirements, costs, independent books, comparison method and offline replay.
+
+Native builds use a C17 compiler, make, pkg-config, json-c, libcurl, libpq, libwebsockets, msgpack-c and SQLite 3. Build from the repository root.
 
 ```sh
 make nova

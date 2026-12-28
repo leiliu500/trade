@@ -125,6 +125,12 @@ void *n_http_worker(void *arg) {
       } else if (!strcmp(path, "/app.js")) {
         file = "nova/dashboard/app.js";
         type = "text/javascript";
+      } else if (!strcmp(path, "/research.js")) {
+        file = "nova/dashboard/research.js";
+        type = "text/javascript";
+      } else if (!strcmp(path, "/api/research")) {
+        file = "research-status/report.json";
+        type = "application/json";
       } else if (!strcmp(path, "/lottery.js")) {
         file = "nova/dashboard/lottery.js";
         type = "text/javascript";
@@ -148,7 +154,9 @@ void *n_http_worker(void *arg) {
         respond(fd, 404, "text/plain", "Not found");
       else {
         FILE *f = fopen(file, "rb");
-        if (!f)
+        if (!f && !strcmp(path, "/api/research"))
+          respond(fd, 503, type, "{\"error\":\"Research snapshot unavailable\"}");
+        else if (!f)
           respond(fd, 404, "text/plain", "Not found");
         else {
           fseek(f, 0, SEEK_END);

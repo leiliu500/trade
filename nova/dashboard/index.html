@@ -7,7 +7,7 @@
   <div><div class="eyebrow">CALIFORNIA · DRAW GAMES</div><h1>California Lottery</h1>
     <p>Each game uses its own method to generate a repeatable pick for each draw. Percentages describe patterns. Every line in a game has the same jackpot odds.</p></div>
 </div>
-<nav class="tabs" role="tablist" aria-label="Dashboard"><button id="crypto-tab" role="tab" aria-selected="true" aria-controls="market-panel" data-tab="crypto">Crypto <span>24 / 7</span></button><button id="options-tab" role="tab" aria-selected="false" aria-controls="market-panel" tabindex="-1" data-tab="options">Options <span>SPY + QQQ</span></button><button id="lottery-tab" role="tab" aria-selected="false" aria-controls="lottery-panel" tabindex="-1" data-tab="lottery">Lottery <span>CA</span></button><div id="feed-label">FREE MARKET DATA</div></nav>
+<nav class="tabs" role="tablist" aria-label="Dashboard"><button id="crypto-tab" role="tab" aria-selected="true" aria-controls="market-panel" data-tab="crypto">Crypto <span>24 / 7</span></button><button id="options-tab" role="tab" aria-selected="false" aria-controls="market-panel" tabindex="-1" data-tab="options">Options <span>SPY + QQQ</span></button><button id="research-tab" role="tab" aria-selected="false" aria-controls="research-panel" tabindex="-1" data-tab="research">Research <span>BENCHMARK</span></button><button id="lottery-tab" role="tab" aria-selected="false" aria-controls="lottery-panel" tabindex="-1" data-tab="lottery">Lottery <span>CA</span></button><div id="feed-label">FREE MARKET DATA</div></nav>
 <div id="market-panel" role="tabpanel" aria-labelledby="crypto-tab">
 <div class="notice" id="notice">Loading execution state…</div>
 <div class="notice" id="ai-notice" role="status" hidden></div>
@@ -18,6 +18,43 @@
 <section class="panel"><div class="section-head"><div><h2>Execution ledger</h2><p>Signals, intents, cancellations and fills · latest 150 events</p></div><span class="small-label" id="event-count">0 EVENTS</span></div><div class="table-scroll"><table><thead><tr><th>Time</th><th>Instrument</th><th>Agent</th><th>Event</th><th>Price / Qty</th><th>Net P&amp;L</th><th>Reason</th></tr></thead><tbody id="events"></tbody></table></div></section>
 <section class="panel"><div class="section-head"><div><h2>Agent memory &amp; policy reviews</h2><p>Asset-specific knowledge, bounded AI proposals, persistent execution outcomes.</p></div></div><p id="ai-status"></p><div id="policies" class="policies"></div></section>
 </div>
+<section id="research-panel" role="tabpanel" aria-labelledby="research-tab" hidden>
+  <div class="intro">
+    <div><div class="eyebrow">RESEARCH / PAPER TRADING</div>
+      <h1>Strategy benchmark</h1>
+      <p>New strategies alongside NOVA’s deterministic and AI agents. All results are simulated.</p>
+    </div>
+    <div class="research-time"><span class="small-label">COMPARISON WINDOW · UTC</span>
+      <div id="research-window">Waiting for a snapshot</div></div>
+  </div>
+  <div class="notice" id="research-message" role="status">Loading paper results…</div>
+  <div id="research-data" hidden>
+    <section class="panel comparison">
+      <div class="section-head"><div><h2>Closed trades by asset</h2>
+        <p>Net P&amp;L includes trading costs. Select an asset to inspect its decisions and fills.</p></div>
+        <span id="research-paired" class="small-label"></span></div>
+      <div class="table-scroll"><table class="benchmark">
+        <thead><tr><th rowspan="2" scope="col">Asset</th><th colspan="3" scope="colgroup">Research</th>
+          <th colspan="3" scope="colgroup">Existing NOVA</th><th rowspan="2" scope="col">Net difference</th></tr>
+          <tr><th>Net P&amp;L</th><th>Won / closed</th><th>Win rate</th><th>Net P&amp;L</th><th>Won / closed</th><th>Win rate</th></tr></thead>
+        <tbody id="research-rows"></tbody>
+      </table></div>
+      <p class="comparison-note">Difference is research minus NOVA. It appears after both have closed trades. A dash means no result. Open marks are excluded.</p>
+    </section>
+    <div class="research-grid">
+      <section class="panel" id="research-detail" aria-live="polite"></section>
+      <section class="panel" id="research-stats"></section>
+    </div>
+    <section class="panel"><div class="section-head"><div><h2 id="research-ledger-title">Recent research closes</h2>
+      <p>Latest ten completed positions · UTC · signed funding</p></div></div><div id="research-ledger"></div></section>
+    <details class="panel research-method"><summary>How to read this comparison</summary>
+      <p id="research-costs"></p>
+      <p>Both columns use exits recorded since the first snapshot, including NOVA trades opened earlier. Each research strategy has independent capital. NOVA shares a portfolio. Sizing, sampling frequency and funding models differ. Compare dollar outcomes with care.</p>
+      <p>Kraken perpetuals use reported hourly funding and a simplified isolated margin model. A gap can skip the planned stop and consume the full margin. Alpaca indicative quotes are modified. Early assignment and expiry settlement are outside the simulation.</p>
+      <p>Missing data blocks new entries. Gaps can hide exits. An interruption over three minutes during an open trade suppresses the difference for that asset. No live orders are placed.</p>
+    </details>
+  </div>
+</section>
 <section id="lottery-panel" role="tabpanel" aria-labelledby="lottery-tab" hidden>
   <div class="section-head">
     <div><h2>Upcoming draws</h2><p>All draw times and entry deadlines are in Pacific time.</p></div>

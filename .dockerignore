@@ -6,3 +6,6 @@
 build
 data
 archives
+research-data/
+research-status/
+**/__pycache__/
