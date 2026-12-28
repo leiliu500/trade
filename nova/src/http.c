@@ -1,4 +1,5 @@
 #include "nova.h"
+#include "../lottery/lottery.h"
 #include <errno.h>
 #include <libpq-fe.h>
 #include <netinet/in.h>
@@ -25,7 +26,7 @@ static void respond(int fd, int code, const char *type, const char *body) {
                    "no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: "
                    "default-src 'self'; style-src 'self'; script-src 'self'; connect-src "
                    "'self'; frame-ancestors 'none'\r\n\r\n",
-                   code, code == 200 ? "OK" : "Unavailable", type, strlen(body));
+                   code, code == 200 ? "OK" : code == 400 ? "Bad Request" : "Unavailable", type, strlen(body));
   send_all(fd, h, (size_t)n);
   send_all(fd, body, strlen(body));
 }
@@ -117,6 +118,15 @@ void *n_http_worker(void *arg) {
       respond(fd, code, "application/json",
               json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN));
       json_object_put(o);
+    } else if (!strcmp(path, "/api/lottery") || !strcmp(path, "/api/lottery/example") ||
+               !strncmp(path, "/api/lottery/model?", sizeof("/api/lottery/model?") - 1)) {
+      json_object *o = !strcmp(path, "/api/lottery") ? l_dashboard()
+                       : !strcmp(path, "/api/lottery/example") ? l_report(L_EXAMPLE_TIME, NULL)
+                       : l_scenario(path);
+      respond(fd, o ? 200 : 400, "application/json",
+              o ? json_object_to_json_string_ext(o, JSON_C_TO_STRING_PLAIN)
+                : "{\"error\":\"Invalid game, jackpot or sales\"}");
+      json_object_put(o);
     } else {
       const char *file = NULL, *type = "text/plain";
       if (!strcmp(path, "/")) {
@@ -133,18 +143,6 @@ void *n_http_worker(void *arg) {
         type = "application/json";
       } else if (!strcmp(path, "/lottery.js")) {
         file = "nova/dashboard/lottery.js";
-        type = "text/javascript";
-      } else if (!strcmp(path, "/lottery/math.mjs")) {
-        file = "nova/dashboard/lottery/math.mjs";
-        type = "text/javascript";
-      } else if (!strcmp(path, "/lottery/powerball.mjs")) {
-        file = "nova/dashboard/lottery/powerball.mjs";
-        type = "text/javascript";
-      } else if (!strcmp(path, "/lottery/mega-millions.mjs")) {
-        file = "nova/dashboard/lottery/mega-millions.mjs";
-        type = "text/javascript";
-      } else if (!strcmp(path, "/lottery/superlotto-plus.mjs")) {
-        file = "nova/dashboard/lottery/superlotto-plus.mjs";
         type = "text/javascript";
       } else if (!strcmp(path, "/style.css")) {
         file = "nova/dashboard/style.css";
@@ -177,5 +175,6 @@ void *n_http_worker(void *arg) {
     close(fd);
   }
   close(sock);
+  l_shutdown();
   return NULL;
 }

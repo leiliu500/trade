@@ -5,7 +5,11 @@
 <main><div class="intro" id="trading-intro"><div><div class="eyebrow">KRAKEN PERPS · ALPACA OPTIONS · C ENGINE</div><h1>Every decision. In view.</h1><p>Independent market specialists, one accountable portfolio.</p></div><div class="clock"><span id="time">—</span><small id="session">Waiting for session clock</small></div></div>
 <div class="intro" id="lottery-intro" hidden>
   <div><div class="eyebrow">CALIFORNIA · DRAW GAMES</div><h1>California Lottery</h1>
-    <p>Each game uses its own method to generate a repeatable pick for each draw. Percentages describe patterns. Every line in a game has the same jackpot odds.</p></div>
+    <p>Each game uses its own number selection method. Every valid line in a game has the same jackpot odds.</p></div>
+  <div id="lottery-mode" role="group" aria-label="Draw window">
+    <button type="button" aria-pressed="true" data-window="upcoming">Upcoming draws</button>
+    <button type="button" aria-pressed="false" data-window="example">Dec 2026 study</button>
+  </div>
 </div>
 <nav class="tabs" role="tablist" aria-label="Dashboard"><button id="crypto-tab" role="tab" aria-selected="true" aria-controls="market-panel" data-tab="crypto">Crypto <span>24 / 7</span></button><button id="options-tab" role="tab" aria-selected="false" aria-controls="market-panel" tabindex="-1" data-tab="options">Options <span>SPY + QQQ</span></button><button id="research-tab" role="tab" aria-selected="false" aria-controls="research-panel" tabindex="-1" data-tab="research">Research <span>BENCHMARK</span></button><button id="lottery-tab" role="tab" aria-selected="false" aria-controls="lottery-panel" tabindex="-1" data-tab="lottery">Lottery <span>CA</span></button><div id="feed-label">FREE MARKET DATA</div></nav>
 <div id="market-panel" role="tabpanel" aria-labelledby="crypto-tab">
@@ -56,12 +60,13 @@
   </div>
 </section>
 <section id="lottery-panel" role="tabpanel" aria-labelledby="lottery-tab" hidden>
-  <div class="section-head">
-    <div><h2>Upcoming draws</h2><p>All draw times and entry deadlines are in Pacific time.</p></div>
-    <button id="new-all" type="button" disabled>Randomize all picks</button>
+  <p id="lottery-loading" role="status">Loading draw information…</p>
+  <div class="notice" id="lottery-message" role="status" hidden></div>
+  <div id="lottery-games" role="group" aria-label="Select a draw game"></div>
+  <div id="lottery-detail" hidden>
+    <section class="panel" id="lottery-lines"></section>
+    <aside id="lottery-analysis" aria-label="Draw analysis"></aside>
   </div>
-  <p id="lottery-loading" role="status">Loading game models…</p>
-  <div id="lottery-games"></div>
   <section class="panel">
     <div class="section-head"><div><h2>Saved picks</h2><p id="lottery-storage" role="status">Saved in this browser. No tickets are purchased.</p></div>
       <span class="small-label" id="saved-count"></span></div>

@@ -4,6 +4,8 @@ The existing Docker service, PostgreSQL database and port-3001 dashboard run the
 
 Run `docker-compose up -d --build system research` for the dashboard and the separate [C17 research worker](nova/research/README.md). The [Research tab](http://localhost:3001/#research) compares SPY, QQQ, BTC, ETH and SOL paper results over a common forward window.
 
+The [California Lottery tab](http://localhost:3001/#lottery) uses [three independent C17 modules](nova/lottery/README.md) for Mega Millions, Powerball and SuperLotto Plus. The December 2026 study reproduces all 73 example lines.
+
 See [NOVA setup, architecture, policies and validation](nova/README.md). Credentials belong in the untracked `.env` file (`ALPACA_API_KEY`, `ALPACA_API_SECRET`, `OPENAI_API_KEY`). The current Kraken/Alpaca ledger uses `nova_perp_*` tables. Earlier `flux_*` and `nova_*` histories remain in the same database.
 
 The documentation below describes the **retained legacy FLUX engine**, not the current dashboard or execution policy. Its executable remains `/app/build/flux` for rollback.

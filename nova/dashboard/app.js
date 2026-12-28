@@ -5,7 +5,7 @@ const num=(v,d=0)=>Number(v||0).toLocaleString('en-US',{maximumFractionDigits:d}
 const time=t=>t?new Date(t).toLocaleTimeString('en-US',{hour12:false,timeZone:'America/New_York'}):'—';
 let tab='crypto',state,lotteryModule,researchModule;
 const tabs=[...document.querySelectorAll('[role=tab]')];
-// Load the game models only on first use so trading views remain independent.
+// Load the draw view on demand. The C server computes the lottery report.
 async function showLottery(visible){
   if(!visible&&!lotteryModule)return;
   try{
@@ -14,7 +14,7 @@ async function showLottery(visible){
     lottery.setVisible(tab==='lottery');
     $('lottery-loading').hidden=true;
   }catch(error){
-    $('lottery-loading').textContent='Unable to load the lottery models. Reload the dashboard to try again.';
+    $('lottery-loading').textContent='Unable to load the lottery view. Reload the dashboard to try again.';
     $('lottery-loading').hidden=false;
     console.error(error);
   }

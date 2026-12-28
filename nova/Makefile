@@ -2,16 +2,18 @@ CC ?= cc
 NFLAGS = -Inova/include $(shell pkg-config --cflags json-c libpq libcurl) -std=c17 -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=700 -Wall -Wextra -Wpedantic -Werror
 NLIBS = $(shell pkg-config --libs json-c libpq libcurl) -lm -lpthread
 NCORE = nova/src/engine.c nova/src/crypto.c nova/src/qqq.c nova/src/strategy.c nova/src/state.c nova/src/feed.c nova/src/cohorts.c nova/src/selection.c
-NSRC = $(NCORE) nova/src/codec.c nova/src/api.c nova/src/catalog.c nova/src/stream.c nova/src/ai.c nova/src/storage.c nova/src/http.c nova/src/main.c
+LOTTERY = nova/lottery/game.c nova/lottery/report.c nova/lottery/results.c \
+          nova/lottery/mega_millions.c nova/lottery/powerball.c nova/lottery/superlotto_plus.c
+NSRC = $(NCORE) $(LOTTERY) nova/src/codec.c nova/src/api.c nova/src/catalog.c nova/src/stream.c nova/src/ai.c nova/src/storage.c nova/src/http.c nova/src/main.c
 .PHONY: all test sanitize bench
-all: build/nova build/test-nova-pg build/nova-research
+all: build/nova build/test-nova-pg build/nova-research build/nova-lottery
 build:
 	mkdir -p build
-build/nova: $(NSRC) nova/include/nova.h nova/Makefile | build
+build/nova: $(NSRC) nova/include/nova.h nova/lottery/lottery.h nova/lottery/report.h nova/Makefile | build
 	$(CC) $(NFLAGS) -O3 -g $(NSRC) -o $@ $(NLIBS) -lwebsockets -lmsgpackc
 build/test-nova: $(NCORE) nova/tests/core.c nova/include/nova.h nova/Makefile | build
 	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tests/core.c -o $@ $(NLIBS)
-test: build/test-nova
+test: build/test-nova lottery-test
 	./build/test-nova
 build/audit-nova-spy: $(NCORE) nova/tools/audit_spy.c nova/include/nova.h nova/Makefile | build
 	$(CC) $(NFLAGS) -O2 -g $(NCORE) nova/tools/audit_spy.c -o $@ $(NLIBS) -Wl,--wrap=n_features
@@ -65,3 +67,20 @@ research-sanitize: | build
 LEAN ?= lean
 research-proof:
 	$(LEAN) nova/research/Rules.lean
+
+LFLAGS = -Inova/lottery $(shell pkg-config --cflags json-c libcurl) -std=c17 -D_DEFAULT_SOURCE -Wall -Wextra -Wpedantic -Werror
+LLIBS = $(shell pkg-config --libs json-c libcurl) -lm -lpthread
+build/nova-lottery: $(LOTTERY) nova/lottery/main.c nova/lottery/lottery.h nova/lottery/report.h nova/Makefile | build
+	$(CC) $(LFLAGS) -O2 -g $(filter %.c,$^) -o $@ $(LLIBS)
+build/test-nova-lottery: $(LOTTERY) nova/tests/lottery.c nova/lottery/lottery.h nova/lottery/report.h nova/Makefile | build
+	$(CC) $(LFLAGS) -O2 -g $(filter %.c,$^) -o $@ $(LLIBS)
+.PHONY: lottery-test lottery-sanitize lottery-proof
+lottery-test: build/test-nova-lottery build/nova-lottery
+	./build/test-nova-lottery
+lottery-sanitize: | build
+	$(CC) $(LFLAGS) -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(LOTTERY) nova/tests/lottery.c -o build/test-lottery-san $(LLIBS)
+	ASAN_OPTIONS=detect_leaks=1 ./build/test-lottery-san
+lottery-proof:
+	$(LEAN) nova/lottery/MegaMillions.lean
+	$(LEAN) nova/lottery/Powerball.lean
+	$(LEAN) nova/lottery/SuperLottoPlus.lean
